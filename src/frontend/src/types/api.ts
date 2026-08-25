@@ -1,0 +1,277 @@
+/** Shared DTOs returned by the RelayA Desktop REST API. */
+
+export type PageKey = "overview" | "inbox" | "sent" | "team" | "agents" | "settings";
+
+export type PresenceStatus = "online" | "offline";
+export type NetworkStatus = "connected" | "disconnected" | "degraded";
+export type AgentType = "codex" | "claude";
+export type AgentStatus = "online" | "offline" | "degraded";
+export type AgentAvailability = "idle" | "busy" | "unavailable";
+export type TaskStatusGroup = "pending" | "running" | "completed" | "rejected" | "failed" | "cancelled";
+export type TaskStatus =
+  | "queued"
+  | "pending_acceptance"
+  | "accepted"
+  | "starting"
+  | "running"
+  | "waiting_input"
+  | "completed"
+  | "rejected"
+  | "failed"
+  | "cancelled";
+
+export interface ApiEnvelope<T> {
+  code: number;
+  message: string;
+  data: T;
+  request_id: string;
+  details?: Array<{ field: string; reason: string }>;
+}
+
+export interface RelayAState {
+  name: string;
+  status: "online" | "offline";
+  network_status: NetworkStatus;
+  latency_ms: number | null;
+  listen_address?: string;
+  app_version?: string;
+  protocol_version?: string;
+}
+
+export interface PersonRef {
+  person_id: string;
+  display_name: string;
+  avatar_url: string | null;
+}
+
+export interface LocalNode {
+  person: PersonRef;
+  device: {
+    device_id: string;
+    name: string;
+  };
+  relaya: RelayAState;
+}
+
+export interface TaskSummary {
+  task_id: string;
+  title: string;
+  sender: PersonRef;
+  recipient: PersonRef;
+  created_at: string;
+  received_at: string | null;
+  updated_at: string;
+  status: TaskStatus;
+  status_group: TaskStatusGroup;
+  revision: number;
+}
+
+export interface TaskInputFile {
+  file_id: string;
+  name: string;
+  mime_type: string;
+  size_bytes: number;
+  availability: "transferring" | "ready" | "missing" | "corrupted";
+}
+
+export interface TaskPayload {
+  title: string;
+  description: string;
+  input_files: TaskInputFile[];
+  expected_result: string;
+}
+
+export interface EligibleAgent {
+  agent_id: string;
+  agent_type: AgentType;
+  display_name: string;
+  status: AgentStatus;
+  availability: AgentAvailability;
+  current_task_id: string | null;
+  selectable: boolean;
+  unavailable_reason: string | null;
+}
+
+export interface TaskDetail extends TaskSummary {
+  payload: TaskPayload;
+  assigned_agent_id: string | null;
+  permissions: {
+    can_accept: boolean;
+    can_reject: boolean;
+  };
+  eligible_agents?: EligibleAgent[];
+}
+
+export interface Pagination {
+  page: number;
+  page_size: number;
+  total: number;
+  total_pages: number;
+  has_previous: boolean;
+  has_next: boolean;
+}
+
+export interface OverviewData {
+  relaya: RelayAState;
+  task_counts: {
+    pending_inbox: number;
+    running: number;
+    completed_today: number;
+    sent_today: number;
+    timezone: string;
+    day_started_at: string;
+  };
+  recent_tasks: TaskSummary[];
+  online_members: {
+    total: number;
+    items: PersonRef[];
+  };
+  local_agents: LocalAgent[];
+  generated_at: string;
+}
+
+export interface TeamMember {
+  person_id: string;
+  display_name: string;
+  avatar_url: string | null;
+  presence_status: PresenceStatus;
+  current_device: {
+    device_id: string;
+    name: string;
+    relaya_version: string;
+  } | null;
+  latency_ms: number | null;
+  can_receive_tasks: boolean;
+  cannot_receive_reason: string | null;
+  last_seen_at: string | null;
+}
+
+export interface TeamMemberDetail extends TeamMember {
+  timezone: string;
+  current_device_id: string | null;
+  devices: Array<{
+    device_id: string;
+    name: string;
+    hostname: string;
+    os: string;
+    arch: string;
+    relaya: {
+      status: "online" | "offline";
+      app_version: string;
+      protocol_version: string;
+      last_seen_at: string | null;
+    };
+  }>;
+}
+
+export interface LocalAgent {
+  agent_id: string;
+  agent_type: AgentType;
+  display_name: string;
+  capability_label: string;
+  version: string;
+  status: AgentStatus;
+  availability: AgentAvailability;
+  current_task: { task_id: string; title: string } | null;
+  current_task_id?: string | null;
+  last_heartbeat_at: string | null;
+  probe_latency_ms: number;
+  is_default: boolean;
+}
+
+export interface SettingsData {
+  profile: {
+    person_id: string;
+    display_name: string;
+    avatar_url: string | null;
+  };
+  relaya: RelayAState;
+  default_agent_id: string | null;
+  default_agent_type: AgentType | null;
+  storage: {
+    data_directory: string;
+    file_directory: string;
+  };
+  notifications: {
+    task_received: boolean;
+    task_completed: boolean;
+  };
+  timezone: string;
+  last_saved_at: string;
+  revision: number;
+}
+
+export interface ConnectionPeer {
+  hub_id: string;
+  person_id: string;
+  device_id: string;
+  display_name: string;
+  device_name: string;
+  address: string;
+  port: number;
+  status: PresenceStatus;
+  network_status: NetworkStatus;
+  latency_ms: number;
+  app_version?: string;
+  protocol_version?: string;
+  last_seen_at: string | null;
+}
+
+export interface ConnectionData {
+  enabled: boolean;
+  key_configured: boolean;
+  key_fingerprint?: string;
+  discovery_address: string;
+  peer_listen_address: string;
+  revision: number;
+  peers: ConnectionPeer[];
+}
+
+export interface TaskListData {
+  items: TaskSummary[];
+  pagination: Pagination;
+}
+
+export interface TeamListData {
+  items: TeamMember[];
+  pagination: Pagination;
+}
+
+export interface LocalAgentsData {
+  items: LocalAgent[];
+  checked_at: string;
+}
+
+export interface DetectionResult {
+  agent_type: AgentType;
+  detected: boolean;
+  agent_id: string | null;
+  version: string | null;
+  status: AgentStatus | null;
+  probe_latency_ms: number | null;
+  error: string | null;
+}
+
+export interface AgentDetectionData {
+  detection_id: string;
+  status: "queued" | "running" | "completed" | "failed";
+  started_at: string;
+  completed_at: string | null;
+  results: DetectionResult[];
+}
+
+export interface SettingsPatch {
+  profile?: { display_name?: string };
+  default_agent_id?: string;
+  storage?: Partial<SettingsData["storage"]>;
+  notifications?: Partial<SettingsData["notifications"]>;
+}
+
+export interface EventMessage {
+  event_id: string;
+  type: string;
+  resource_type: string;
+  resource_id: string;
+  revision: number;
+  occurred_at: string;
+}

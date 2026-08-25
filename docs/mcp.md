@@ -1,0 +1,168 @@
+# RelayA MCP 使用指南
+
+我们通过本机 `stdio` 服务器接入 MCP：Codex 或 Claude 启动 `relay-mcp`，`relay-mcp` 再通过本机 Unix Socket 调用正在运行的 `relay-hub`。
+
+```text
+Codex / Claude → stdio → relay-mcp → Unix Socket → relay-hub
+```
+
+运行约束：
+
+- `relay-mcp` 不提供 HTTP 接口；
+- `relay-mcp` 不作为独立后台服务常驻运行；
+- MCP Client 配置的 `command` 指向安装包内的可执行文件；
+- RelayA Desktop 启动本机 `relay-hub`，MCP Client 启动前先运行 Desktop。
+
+## 1. 找到安装包内的 relay-mcp
+
+macOS：
+
+```text
+/Applications/RelayA.app/Contents/Resources/relay-mcp/relay-mcp
+```
+
+Windows：
+
+```text
+<RelayA 安装目录>\resources\relay-mcp\relay-mcp.exe
+```
+
+Windows 的实际安装目录取决于安装向导的选择；在 RelayA 安装目录中找到 `resources\relay-mcp\relay-mcp.exe` 即可。
+
+源码开发时，路径是：
+
+```text
+bin/relay-mcp
+```
+
+开发二进制需要显式连接开发环境的 socket，例如：
+
+```json
+{
+  "mcpServers": {
+    "relaya": {
+      "command": "/绝对路径/RelayA/bin/relay-mcp",
+      "args": ["-ipc", "/绝对路径/RelayA/var/relaya.sock"]
+    }
+  }
+}
+```
+
+安装包版本默认使用当前用户的 RelayA 数据目录，通常不设置 `-ipc` 参数。环境变量 `RELAYA_IPC` 可覆盖默认 socket 路径。
+
+## 2. 配置 Codex CLI
+
+Codex CLI 支持 `codex mcp` 命令时，使用命令注册本机 stdio 服务：
+
+macOS：
+
+```bash
+codex mcp add relaya -- \
+  /Applications/RelayA.app/Contents/Resources/relay-mcp/relay-mcp
+codex mcp list
+```
+
+Windows PowerShell：
+
+```powershell
+codex mcp add relaya -- `
+  "C:\path\to\RelayA\resources\relay-mcp\relay-mcp.exe"
+codex mcp list
+```
+
+Codex 版本不支持该命令时，将下面的配置加入 Codex 使用的 MCP 配置文件。路径替换为本机绝对路径：
+
+```toml
+[mcp_servers.relaya]
+command = "/Applications/RelayA.app/Contents/Resources/relay-mcp/relay-mcp"
+args = []
+```
+
+配置完成后重启 Codex。使用 `codex mcp get relaya` 或客户端 MCP 列表确认服务已注册。
+
+## 3. 配置 Claude Code
+
+Claude Code 支持通过 CLI 注册本机 stdio MCP 服务：
+
+macOS：
+
+```bash
+claude mcp add relaya --scope user -- \
+  /Applications/RelayA.app/Contents/Resources/relay-mcp/relay-mcp
+claude mcp list
+```
+
+Windows PowerShell：
+
+```powershell
+claude mcp add relaya --scope user -- `
+  "C:\path\to\RelayA\resources\relay-mcp\relay-mcp.exe"
+claude mcp list
+```
+
+也可以使用 Claude Desktop 或其他支持标准 JSON 的 MCP Client：
+
+```json
+{
+  "mcpServers": {
+    "relaya": {
+      "command": "/Applications/RelayA.app/Contents/Resources/relay-mcp/relay-mcp",
+      "args": []
+    }
+  }
+}
+```
+
+添加后重启客户端，在客户端 MCP 状态页确认 `relaya` 已连接。Claude Code 的本机 MCP 配置格式和命令以当前版本的 [Anthropic MCP 文档](https://docs.anthropic.com/en/docs/claude-code/mcp) 为准。
+
+## 4. RelayA 提供的工具
+
+| 工具 | 用途 |
+| --- | --- |
+| `team_profile` | 查看本机 RelayA、用户和设备身份 |
+| `team_members` | 查看已发现的成员、在线状态和是否可接收任务 |
+| `team_agents` | 查看本机已检测到的 Codex/Claude Agent |
+| `team_delegate` | 创建发给另一位成员的单人任务 |
+| `team_tasks` | 分页查看 `inbox` 或 `sent` 任务 |
+| `team_task` | 查看一条任务的详情、状态和结果 |
+| `team_task_wait` | 在限定时间内等待任务进入终态 |
+| `team_task_cancel` | 取消本机发起的任务 |
+
+RelayA 不通过 MCP 暴露 SQLite、局域网连接管理、任意命令执行或 Provider 进程控制。接收任务、选择执行 Agent 和启动本机 Agent 由接收方 Desktop 完成。
+
+## 5. 发起任务的推荐顺序
+
+Agent 按照下面的顺序使用工具：
+
+1. `team_profile`：确认本机 Hub 正常。
+2. `team_members`：查询目标成员的 `person_id`，任务目标使用该 ID。
+3. `team_agents`：确认本机 Agent 可用。
+4. `team_delegate`：创建任务并保存返回的 `task_id`。
+5. `team_task_wait`：等待结果；超时后可再次等待，禁止重复创建同一任务。
+6. `team_task`：需要时查看完整任务和结果。
+
+一个最小任务参数示例：
+
+```json
+{
+  "target_person_id": "person-id-from-team-members",
+  "title": "检查构建状态",
+  "description": "在目标项目中运行测试，仅报告失败项，不修改文件。",
+  "expected_output": "返回测试命令、失败摘要和处理建议。"
+}
+```
+
+需要发送文件时，使用 `context_items` 引用本机允许发送的文件；RelayA 先登记、传输并校验文件，再允许接收方接受任务。密码、API Token 和私钥禁止作为任务输入发送。
+
+## 6. MCP 调用失败时先检查什么
+
+按顺序检查：
+
+1. RelayA Desktop 是否正在运行。
+2. `command` 是否指向安装包内真实存在的 `relay-mcp`。
+3. `relay-mcp` 是否有执行权限。
+4. 客户端是否已重启并加载新配置。
+5. `team_profile` 是否能够返回结果。
+6. 如果能连接但找不到对方，检查两台 RelayA 的共享口令、防火墙和局域网。
+
+更完整的错误处理见 [故障排查](troubleshooting.md)。

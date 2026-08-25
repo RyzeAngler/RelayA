@@ -1,0 +1,230 @@
+// Package task contains the task aggregate and its state machine.
+package task
+
+import (
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/relaya/relaya/src/backend/domain/agent"
+	"github.com/relaya/relaya/src/backend/domain/identity"
+)
+
+// Status is the lifecycle state of a task aggregate.
+type Status string
+
+const (
+	// StatusQueued is the local state before the target Hub acknowledges receipt.
+	StatusQueued Status = "queued"
+	// StatusPendingAcceptance means the target person can act on the task.
+	StatusPendingAcceptance Status = "pending_acceptance"
+	// StatusAccepted means an assignment exists but execution has not started.
+	StatusAccepted Status = "accepted"
+	// StatusStarting means the selected provider is being launched.
+	StatusStarting Status = "starting"
+	// StatusRunning means the task is actively executing.
+	StatusRunning Status = "running"
+	// StatusWaitingInput means execution is paused for a human or agent message.
+	StatusWaitingInput Status = "waiting_input"
+	// StatusCompleted means a result bundle is available.
+	StatusCompleted Status = "completed"
+	// StatusRejected means the target person declined the task.
+	StatusRejected Status = "rejected"
+	// StatusFailed means the current attempt failed and may be retried.
+	StatusFailed Status = "failed"
+	// StatusCancelled means the task will not execute again.
+	StatusCancelled Status = "cancelled"
+)
+
+// AssignmentMode identifies whether a person or provider executes an attempt.
+type AssignmentMode string
+
+const (
+	// AssignmentAgent runs a provider session.
+	AssignmentAgent AssignmentMode = "agent"
+	// AssignmentHuman leaves execution to the target person.
+	AssignmentHuman AssignmentMode = "human"
+)
+
+// ExecutionSpec contains provider-independent execution inputs.
+type ExecutionSpec struct {
+	Profile        string          `json:"profile"`
+	WorkingDir     string          `json:"working_dir"`
+	TimeoutSeconds int             `json:"timeout_seconds"`
+	OutputSchema   json.RawMessage `json:"output_schema,omitempty"`
+}
+
+// Task is the complete collaboration aggregate.
+type Task struct {
+	ID                identity.TaskID
+	TraceID           string
+	OriginPersonID    identity.PersonID
+	OriginDeviceID    identity.DeviceID
+	OriginAgentID     *identity.AgentID
+	OriginSessionID   *identity.SessionID
+	TargetPersonID    identity.PersonID
+	TargetDeviceID    identity.DeviceID
+	PreferredProvider *agent.Provider
+	PreferredAgentID  *identity.AgentID
+	AssignedAgentID   *identity.AgentID
+	AssignmentMode    *AssignmentMode
+	CurrentAttemptID  *identity.AttemptID
+	Title             string
+	Description       string
+	ExpectedOutput    string
+	Execution         ExecutionSpec
+	ContextBundleID   identity.BundleID
+	ResultBundleID    *identity.BundleID
+	Status            Status
+	Revision          uint64
+	FailureCode       string
+	FailureMessage    string
+	CreatedAt         time.Time
+	ReceivedAt        *time.Time
+	UpdatedAt         time.Time
+	AcceptedAt        *time.Time
+	StartedAt         *time.Time
+	CompletedAt       *time.Time
+}
+
+// Attempt is one concrete execution of a task.
+type Attempt struct {
+	ID             identity.AttemptID
+	TaskID         identity.TaskID
+	Number         int
+	Mode           AssignmentMode
+	AgentID        *identity.AgentID
+	SessionID      *identity.SessionID
+	Status         string
+	FailureCode    string
+	FailureMessage string
+	CreatedAt      time.Time
+	StartedAt      *time.Time
+	EndedAt        *time.Time
+}
+
+// ErrInvalidTransition indicates an illegal task state change.
+var ErrInvalidTransition = errors.New("invalid task state transition")
+
+// ErrInvalidAssignment indicates that an assignment does not match the task.
+var ErrInvalidAssignment = errors.New("invalid task assignment")
+
+// New creates a queued task with revision one.
+func New(
+	id identity.TaskID,
+	traceID string,
+	originPersonID identity.PersonID,
+	originDeviceID identity.DeviceID,
+	targetPersonID identity.PersonID,
+	targetDeviceID identity.DeviceID,
+	preferredProvider *agent.Provider,
+	preferredAgentID *identity.AgentID,
+	title string,
+	description string,
+	expectedOutput string,
+	execution ExecutionSpec,
+	contextID identity.BundleID,
+	now time.Time,
+) *Task {
+	return &Task{
+		ID:                id,
+		TraceID:           traceID,
+		OriginPersonID:    originPersonID,
+		OriginDeviceID:    originDeviceID,
+		TargetPersonID:    targetPersonID,
+		TargetDeviceID:    targetDeviceID,
+		PreferredProvider: preferredProvider,
+		PreferredAgentID:  preferredAgentID,
+		Title:             title,
+		Description:       description,
+		ExpectedOutput:    expectedOutput,
+		Execution:         execution,
+		ContextBundleID:   contextID,
+		Status:            StatusQueued,
+		Revision:          1,
+		CreatedAt:         now.UTC(),
+		UpdatedAt:         now.UTC(),
+	}
+}
+
+// NewAttempt creates an accepted attempt awaiting provider or human execution.
+func NewAttempt(taskID identity.TaskID, number int, mode AssignmentMode, agentID *identity.AgentID, now time.Time) *Attempt {
+	return &Attempt{
+		ID:        identity.NewAttemptID(),
+		TaskID:    taskID,
+		Number:    number,
+		Mode:      mode,
+		AgentID:   agentID,
+		Status:    string(StatusAccepted),
+		CreatedAt: now.UTC(),
+	}
+}
+
+// Assign binds the task to one execution mode and, for Agent mode, one endpoint.
+func (t *Task) Assign(mode AssignmentMode, agentID *identity.AgentID, attemptID identity.AttemptID) error {
+	if mode != AssignmentAgent && mode != AssignmentHuman {
+		return ErrInvalidAssignment
+	}
+	if mode == AssignmentAgent && agentID == nil {
+		return ErrInvalidAssignment
+	}
+	if mode == AssignmentHuman && agentID != nil {
+		return ErrInvalidAssignment
+	}
+	t.AssignmentMode = &mode
+	t.AssignedAgentID = agentID
+	t.CurrentAttemptID = &attemptID
+	return nil
+}
+
+// Transition changes the task state and increments its revision.
+func (t *Task) Transition(next Status, now time.Time) error {
+	if !validTransition(t.Status, next) {
+		return ErrInvalidTransition
+	}
+	t.Status = next
+	t.Revision++
+	t.UpdatedAt = now.UTC()
+	if next == StatusAccepted {
+		t.AcceptedAt = timePtr(now)
+	}
+	if next == StatusRunning && t.StartedAt == nil {
+		t.StartedAt = timePtr(now)
+	}
+	if next == StatusCompleted || next == StatusRejected || next == StatusCancelled {
+		t.CompletedAt = timePtr(now)
+	}
+	return nil
+}
+
+// ClearFailure removes a previous attempt failure before retrying.
+func (t *Task) ClearFailure() {
+	t.FailureCode = ""
+	t.FailureMessage = ""
+}
+
+func validTransition(from, to Status) bool {
+	switch from {
+	case StatusQueued:
+		return to == StatusPendingAcceptance || to == StatusCancelled || to == StatusFailed
+	case StatusPendingAcceptance:
+		return to == StatusAccepted || to == StatusRejected || to == StatusCancelled
+	case StatusAccepted:
+		return to == StatusStarting || to == StatusRunning || to == StatusCancelled
+	case StatusStarting:
+		return to == StatusRunning || to == StatusFailed || to == StatusCancelled
+	case StatusRunning:
+		return to == StatusWaitingInput || to == StatusCompleted || to == StatusFailed || to == StatusCancelled
+	case StatusWaitingInput:
+		return to == StatusRunning || to == StatusCompleted || to == StatusFailed || to == StatusCancelled
+	case StatusFailed:
+		return to == StatusAccepted || to == StatusCancelled
+	default:
+		return false
+	}
+}
+
+func timePtr(value time.Time) *time.Time {
+	value = value.UTC()
+	return &value
+}

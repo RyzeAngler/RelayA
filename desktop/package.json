@@ -1,0 +1,72 @@
+{
+  "name": "relaya-desktop",
+  "version": "0.1.0",
+  "description": "RelayA desktop application",
+  "author": "RelayA",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "package": "node ../scripts/package-desktop.mjs",
+    "dist": "electron-builder"
+  },
+  "devDependencies": {
+    "electron": "^39.0.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.relaya.desktop",
+    "productName": "RelayA",
+    "directories": {
+      "output": "../release",
+      "buildResources": "resources"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs"
+    ],
+    "extraResources": [
+      {
+        "from": "../src/frontend/dist",
+        "to": "frontend",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "resources/relay-hub",
+        "to": "relay-hub",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "resources/relay-mcp",
+        "to": "relay-mcp",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        "dmg"
+      ]
+    },
+    "win": {
+      "signAndEditExecutable": false,
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "RelayA"
+    },
+    "artifactName": "RelayA-${version}-${os}-${arch}.${ext}"
+  }
+}

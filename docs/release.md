@@ -1,0 +1,141 @@
+# 发布与安装包
+
+我们按本页执行 macOS DMG 和 Windows 安装程序的构建、发布、安装和升级流程。
+
+## 1. 发布前提
+
+构建机需要：
+
+- Go 1.26 或更高；
+- Node.js 22 或更高；
+- npm；
+- 对应平台的 Electron Builder 运行环境。
+
+这些工具仅用于构建发布包，不属于安装包运行时依赖。
+
+Windows 安装包在 Windows CI Runner 或 Windows 主机生成；macOS 包在 macOS Runner 生成。跨平台构建可能受 Electron 原生依赖、签名和平台工具限制，本地试验产物不作为正式发布包。
+
+## 2. 版本准备
+
+发布前确认以下版本一致：
+
+- `desktop/package.json` 的 Electron 应用版本；
+- `src/backend/cmd/relay-hub/main.go` 的 Hub `buildVersion`；
+- `src/backend/cmd/relay-mcp/main.go` 的 MCP `buildVersion`；
+- `CHANGELOG.md` 对应版本记录。
+
+当前版本号还没有集中到单一配置文件，修改版本时必须同步检查这三个位置。
+
+## 3. 本地构建
+
+安装依赖：
+
+```bash
+make deps
+make frontend-deps
+make desktop-deps
+```
+
+生成 macOS arm64 和 x64 DMG：
+
+```bash
+make package-mac
+```
+
+只生成 Apple Silicon：
+
+```bash
+make package-mac RELAYA_MAC_ARCHES=arm64
+```
+
+Windows x64：
+
+```powershell
+make package-windows
+```
+
+也可以直接调用脚本：
+
+```bash
+npm --prefix desktop run package -- --platform mac --arch arm64,x64
+npm --prefix desktop run package -- --platform windows --arch x64
+```
+
+脚本会依次：
+
+1. 构建 React 前端；
+2. 为目标平台和架构交叉编译 `relay-hub`、`relay-mcp`；
+3. 将临时二进制放入 `desktop/resources/`；
+4. 调用 electron-builder 生成安装包。
+
+产物写入 `release/`，临时的 `desktop/resources/`、`dist/`、`bin/` 和依赖目录都被 Git 忽略，不得提交。
+
+如果 Electron 下载较慢，可在构建环境设置镜像：
+
+```bash
+ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ make package-mac
+```
+
+## 4. 发布前检查
+
+每个平台至少执行以下检查：
+
+```bash
+make test
+make build
+
+cd src/frontend
+npm run test
+npm run build
+```
+
+安装包冒烟测试：
+
+1. 在干净系统环境安装；
+2. 启动 Desktop，确认 Hub 能正常启动；
+3. 设置身份和局域网口令；
+4. 配置安装包内 `relay-mcp`；
+5. 确认 `team_profile` 能返回；
+6. 用另一台电脑完成一次真实任务投递、接受、执行和结果回传；
+7. 关闭并重新启动应用，确认数据仍在；
+8. 升级到新版本，确认用户数据没有被安装目录覆盖。
+
+可选地生成校验文件：
+
+```bash
+shasum -a 256 release/* > release/SHA256SUMS
+```
+
+## 5. CI 发布
+
+`.github/workflows/desktop-release.yml` 包含 macOS 和 Windows 构建任务。推送 `v*` 标签或手动触发 workflow 后，CI 会上传 DMG 和 Windows EXE Artifact。
+
+发布顺序：
+
+1. 更新版本号、CHANGELOG 和文档；
+2. 在本地运行测试和构建；
+3. 创建并推送 `vMAJOR.MINOR.PATCH` 标签；
+4. 等待 macOS/Windows CI 成功；
+5. 下载 CI Artifact 做安装包冒烟测试；
+6. 发布 GitHub Release，并附上安装包和 SHA-256；
+7. 记录已知限制和不兼容变化。
+
+当前 CI 没有配置 Apple 公证、macOS 签名或 Windows 代码签名。未签名安装包可能触发系统安全提示；正式对外分发前应由发布者补齐证书、密钥保管和签名验证流程。
+
+## 6. 安装包运行时
+
+Electron 启动时会：
+
+1. 创建当前用户的数据目录；
+2. 分配一个本机回环 HTTP 端口；
+3. 启动同一安装包内的 `relay-hub`；
+4. 等待 `/api/v1/health` 成功；
+5. 打开 React Desktop 页面。
+
+MCP Client 需要单独按配置启动安装包内的 `relay-mcp`。它默认寻找与 Desktop 相同用户数据目录中的 `data/relaya.sock`，所以 MCP 配置不应指向源码目录或开发环境 `var/`。
+
+## 7. 升级和卸载
+
+升级只替换应用安装目录，用户数据保存在系统用户目录，不被安装程序覆盖。卸载应用不自动删除用户数据。彻底清理时，先退出 RelayA 并备份，再处理操作系统用户数据目录中的 `data/`。
+
+仓库禁止提交 `release/` 中的 DMG/EXE、`desktop/resources/` 中的临时二进制和 `var/` 中的开发数据库。

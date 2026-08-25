@@ -1,0 +1,26 @@
+# Operating-system files
+.DS_Store
+Thumbs.db
+
+# Go and application runtime output
+/bin/
+/var/
+/release/
+*.db
+*.db-shm
+*.db-wal
+*.sock
+*.log
+
+# JavaScript dependencies and build output
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+desktop/resources/
+npm-debug.log*
+
+# Local configuration
+.env
+.env.local
+.env.*.local

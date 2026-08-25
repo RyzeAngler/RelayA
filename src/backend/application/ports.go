@@ -1,0 +1,130 @@
+// Package application contains use cases shared by MCP, Desktop, and Hub entry points.
+package application
+
+import (
+	"context"
+	"time"
+
+	"github.com/relaya/relaya/src/backend/domain/agent"
+	"github.com/relaya/relaya/src/backend/domain/artifact"
+	"github.com/relaya/relaya/src/backend/domain/contextbundle"
+	"github.com/relaya/relaya/src/backend/domain/event"
+	"github.com/relaya/relaya/src/backend/domain/identity"
+	"github.com/relaya/relaya/src/backend/domain/result"
+	"github.com/relaya/relaya/src/backend/domain/task"
+	"github.com/relaya/relaya/src/backend/domain/wire"
+)
+
+// Repositories groups the repositories used inside one database transaction.
+type Repositories struct {
+	Tasks     TaskRepository
+	Attempts  AttemptRepository
+	Sessions  SessionRepository
+	Contexts  ContextRepository
+	Results   ResultRepository
+	Artifacts ArtifactRepository
+	Events    EventRepository
+	Wire      WireRepository
+}
+
+// SessionRepository persists one provider runtime session and its resumable
+// provider identity. Attempts reference these records through session_id.
+type SessionRepository interface {
+	Insert(context.Context, *agent.Session) error
+	Get(context.Context, identity.SessionID) (*agent.Session, error)
+	Update(context.Context, *agent.Session) error
+}
+
+// TransactionManager executes a callback atomically against the local store.
+type TransactionManager interface {
+	WithinTx(context.Context, func(Repositories) error) error
+	Repositories() Repositories
+}
+
+// TaskRepository persists task aggregates.
+type TaskRepository interface {
+	Insert(context.Context, *task.Task) error
+	Get(context.Context, identity.TaskID) (*task.Task, error)
+	Update(context.Context, *task.Task) error
+}
+
+// AttemptRepository persists task attempts.
+type AttemptRepository interface {
+	Insert(context.Context, *task.Attempt) error
+	Get(context.Context, identity.AttemptID) (*task.Attempt, error)
+	Update(context.Context, *task.Attempt) error
+	NextNumber(context.Context, identity.TaskID) (int, error)
+}
+
+// ContextRepository persists context bundles and their items.
+type ContextRepository interface {
+	Insert(context.Context, contextbundle.Bundle) error
+	Get(context.Context, identity.BundleID) (contextbundle.Bundle, error)
+}
+
+// ResultRepository persists structured results.
+type ResultRepository interface {
+	Insert(context.Context, result.Bundle) error
+}
+
+// ArtifactRepository persists file metadata and transfer state. File bytes
+// remain in the configured file directory, not in SQLite.
+type ArtifactRepository interface {
+	Insert(context.Context, *artifact.Artifact) error
+	Get(context.Context, identity.ArtifactID) (*artifact.Artifact, error)
+	Update(context.Context, *artifact.Artifact) error
+}
+
+// EventRepository persists immutable task events.
+type EventRepository interface {
+	Insert(context.Context, *event.Event) error
+}
+
+// WireRepository persists Hub outbox and inbox messages.
+type WireRepository interface {
+	Insert(context.Context, wire.Message) error
+	Get(context.Context, string) (wire.Message, error)
+	ListByAggregate(context.Context, string) ([]wire.Message, error)
+	ListDue(context.Context, time.Time, int) ([]wire.Message, error)
+	MarkSent(context.Context, string, int, time.Time) error
+	MarkRetry(context.Context, string, int, *time.Time, wire.Status) error
+	MarkAcknowledged(context.Context, string, time.Time) error
+	SaveInboundAck(context.Context, string, wire.Ack) error
+	GetInboundAck(context.Context, string) (wire.Ack, bool)
+}
+
+// WireTransport sends encrypted Hub envelopes and exposes received envelopes.
+// The application layer knows nothing about TCP, framing, or LAN discovery.
+type WireTransport interface {
+	Send(context.Context, identity.HubID, wire.Envelope) error
+	Messages() <-chan wire.Envelope
+}
+
+// Route identifies the target device and its serving Hub.
+type Route struct {
+	PersonID identity.PersonID
+	DeviceID identity.DeviceID
+	HubID    identity.HubID
+}
+
+// RouteResolver resolves a person or device to the correct local peer.
+type RouteResolver interface {
+	ResolveTaskRoute(context.Context, identity.PersonID, *identity.AgentID) (Route, error)
+	HubForDevice(context.Context, identity.DeviceID) (identity.HubID, error)
+}
+
+// Clock supplies time to application services and makes state transitions testable.
+type Clock interface {
+	Now() time.Time
+}
+
+// EventBus publishes committed domain events to UI and runtime subscribers.
+type EventBus interface {
+	Publish(*event.Event)
+}
+
+// SystemClock reads the current UTC time.
+type SystemClock struct{}
+
+// Now returns the current UTC time.
+func (SystemClock) Now() time.Time { return time.Now().UTC() }

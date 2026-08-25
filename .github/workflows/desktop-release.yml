@@ -1,0 +1,52 @@
+name: Desktop release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  macos:
+    runs-on: macos-13
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.x"
+          cache: npm
+          cache-dependency-path: |
+            src/frontend/package-lock.json
+            desktop/package-lock.json
+      - run: npm --prefix src/frontend ci
+      - run: npm --prefix desktop ci
+      - run: npm --prefix desktop run package -- --platform mac --arch arm64,x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: relaya-macos
+          path: release/*.dmg
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.x"
+          cache: npm
+          cache-dependency-path: |
+            src/frontend/package-lock.json
+            desktop/package-lock.json
+      - run: npm --prefix src/frontend ci
+      - run: npm --prefix desktop ci
+      - run: npm --prefix desktop run package -- --platform windows --arch x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: relaya-windows
+          path: release/*.exe
