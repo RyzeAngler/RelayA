@@ -16,7 +16,8 @@ function option(name, fallback) {
 }
 
 function run(command, args, options = {}) {
-  execFileSync(command, args, { cwd: root, stdio: "inherit", ...options });
+  const isWindowsCommandScript = hostPlatform === "win32" && command.toLowerCase().endsWith(".cmd");
+  execFileSync(command, args, { cwd: root, stdio: "inherit", shell: isWindowsCommandScript, ...options });
 }
 
 function npmCommand() {
