@@ -108,17 +108,16 @@ shasum -a 256 release/* > release/SHA256SUMS
 
 ## 5. CI 发布
 
-`.github/workflows/desktop-release.yml` 包含 macOS 和 Windows 构建任务。推送 `v*` 标签或手动触发 workflow 后，CI 会上传 DMG 和 Windows EXE Artifact。
+`.github/workflows/desktop-release.yml` 包含 macOS、Windows 构建任务和 GitHub Release 发布任务。推送 `v*` 标签后，CI 会构建 DMG/EXE、上传构建 Artifact，并将安装包自动附加到对应的 GitHub Release。手动触发 workflow 只执行构建，不自动创建 Release。
 
 发布顺序：
 
 1. 更新版本号、CHANGELOG 和文档；
 2. 在本地运行测试和构建；
 3. 创建并推送 `vMAJOR.MINOR.PATCH` 标签；
-4. 等待 macOS/Windows CI 成功；
-5. 下载 CI Artifact 做安装包冒烟测试；
-6. 发布 GitHub Release，并附上安装包和 SHA-256；
-7. 记录已知限制和不兼容变化。
+4. 等待 macOS/Windows CI 和 Release 发布任务成功；
+5. 从 GitHub Release 下载安装包做冒烟测试；
+6. 记录已知限制和不兼容变化。
 
 当前 CI 没有配置 Apple 公证、macOS 签名或 Windows 代码签名。未签名安装包可能触发系统安全提示；正式对外分发前应由发布者补齐证书、密钥保管和签名验证流程。
 
