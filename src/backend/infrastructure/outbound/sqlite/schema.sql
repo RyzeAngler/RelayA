@@ -88,11 +88,14 @@ CREATE TABLE IF NOT EXISTS tasks (
     updated_at TEXT NOT NULL,
     accepted_at TEXT,
     started_at TEXT,
-    completed_at TEXT
+    completed_at TEXT,
+    cancel_requested_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_target_status ON tasks(target_person_id, status);
 CREATE INDEX IF NOT EXISTS idx_tasks_origin_updated ON tasks(origin_person_id, updated_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_active_agent ON tasks(assigned_agent_id)
+    WHERE assigned_agent_id IS NOT NULL AND status IN ('starting', 'running');
 
 CREATE TABLE IF NOT EXISTS task_attempts (
     id TEXT PRIMARY KEY,
@@ -100,6 +103,7 @@ CREATE TABLE IF NOT EXISTS task_attempts (
     number INTEGER NOT NULL,
     mode TEXT NOT NULL,
     agent_id TEXT,
+    local_working_dir TEXT NOT NULL DEFAULT '',
     session_id TEXT,
     status TEXT NOT NULL,
     failure_code TEXT NOT NULL DEFAULT '',
@@ -126,6 +130,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_task_attempts_session ON task_attempts(ses
 CREATE INDEX IF NOT EXISTS idx_agent_sessions_status ON agent_sessions(status, last_event_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_sessions_provider_identity ON agent_sessions(agent_id, provider_session_id) WHERE provider_session_id <> '';
 
+CREATE TABLE IF NOT EXISTS execution_leases (
+    attempt_id TEXT PRIMARY KEY REFERENCES task_attempts(id),
+    owner_id TEXT NOT NULL,
+    acquired_at TEXT NOT NULL,
+    heartbeat_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_execution_leases_heartbeat ON execution_leases(heartbeat_at);
+
 CREATE TABLE IF NOT EXISTS context_bundles (
     id TEXT PRIMARY KEY,
     summary TEXT NOT NULL,
@@ -149,7 +162,6 @@ CREATE TABLE IF NOT EXISTS result_bundles (
     id TEXT PRIMARY KEY,
     attempt_id TEXT NOT NULL UNIQUE,
     summary TEXT NOT NULL,
-    structured_json TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
 
@@ -207,12 +219,13 @@ CREATE TABLE IF NOT EXISTS task_events (
 CREATE TABLE IF NOT EXISTS wire_messages (
     id TEXT PRIMARY KEY,
     peer_hub_id TEXT NOT NULL,
+    stream_key TEXT NOT NULL,
     direction TEXT NOT NULL,
     type TEXT NOT NULL,
     aggregate_id TEXT NOT NULL,
     aggregate_revision INTEGER NOT NULL,
     payload TEXT NOT NULL,
-    status TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'sent', 'acknowledged', 'failed', 'received', 'superseded')),
     attempts INTEGER NOT NULL DEFAULT 0,
     next_retry_at TEXT,
     created_at TEXT NOT NULL,
@@ -220,6 +233,7 @@ CREATE TABLE IF NOT EXISTS wire_messages (
 );
 
 CREATE INDEX IF NOT EXISTS idx_wire_pending ON wire_messages(status, next_retry_at, created_at);
+CREATE INDEX IF NOT EXISTS idx_wire_stream_head ON wire_messages(peer_hub_id, stream_key, aggregate_revision, created_at, id);
 
 CREATE TABLE IF NOT EXISTS inbound_acks (
     message_id TEXT PRIMARY KEY,
@@ -240,8 +254,29 @@ CREATE TABLE IF NOT EXISTS app_settings (
     timezone TEXT NOT NULL DEFAULT 'UTC',
     connection_key TEXT NOT NULL DEFAULT '',
     connection_revision INTEGER NOT NULL DEFAULT 1,
+    identity_private_key BLOB NOT NULL DEFAULT X'',
+    identity_public_key BLOB NOT NULL DEFAULT X'',
     revision INTEGER NOT NULL DEFAULT 1,
     last_saved_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS peer_identities (
+    hub_id TEXT PRIMARY KEY,
+    public_key BLOB NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS peer_snapshot_revisions (
+    hub_id TEXT PRIMARY KEY,
+    revision INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS local_snapshot_revisions (
+    hub_id TEXT PRIMARY KEY,
+    revision INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS media (
@@ -261,6 +296,7 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
     method TEXT NOT NULL,
     path TEXT NOT NULL,
     request_hash TEXT NOT NULL,
+    state TEXT NOT NULL,
     http_status INTEGER NOT NULL,
     response_json TEXT NOT NULL,
     created_at TEXT NOT NULL

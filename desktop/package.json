@@ -7,6 +7,8 @@
   "private": true,
   "main": "main.cjs",
   "scripts": {
+    "dev": "electron .",
+    "test": "node --test provider-environment.test.cjs",
     "package": "node ../scripts/package-desktop.mjs",
     "dist": "electron-builder"
   },
@@ -23,7 +25,8 @@
     },
     "files": [
       "main.cjs",
-      "preload.cjs"
+      "preload.cjs",
+      "provider-environment.cjs"
     ],
     "extraResources": [
       {
@@ -52,7 +55,9 @@
       "category": "public.app-category.productivity",
       "target": [
         "dmg"
-      ]
+      ],
+      "identity": null,
+      "notarize": false
     },
     "win": {
       "signAndEditExecutable": false,

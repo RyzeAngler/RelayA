@@ -13,11 +13,11 @@ func TestNewEnvelopeIncludesRoutingAndAggregateMetadata(t *testing.T) {
 	now := time.Date(2026, time.August, 24, 12, 0, 0, 0, time.UTC)
 	from := identity.NewHubID()
 	to := identity.NewHubID()
-	value, err := hubprotocol.NewEnvelope(from, to, hubprotocol.MessageTaskProgress, "task-1", "trace-1", 4, map[string]string{"status": "running"}, now)
+	value, err := hubprotocol.NewEnvelope(from, to, hubprotocol.MessageTaskStart, "task-1", "trace-1", 4, map[string]string{"status": "running"}, now)
 	if err != nil {
 		t.Fatalf("NewEnvelope: %v", err)
 	}
-	if value.Version != hubprotocol.Version || value.Type != string(hubprotocol.MessageTaskProgress) || value.FromHubID != from || value.ToHubID != to {
+	if value.Version != hubprotocol.Version || value.Type != string(hubprotocol.MessageTaskStart) || value.FromHubID != from || value.ToHubID != to {
 		t.Fatalf("envelope metadata = %#v", value)
 	}
 	if value.AggregateID != "task-1" || value.AggregateRevision != 4 || !value.SentAt.Equal(now) {

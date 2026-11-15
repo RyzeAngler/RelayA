@@ -45,6 +45,8 @@ const (
 	StatusFailed Status = "failed"
 	// StatusReceived means an inbound message was durably recorded.
 	StatusReceived Status = "received"
+	// StatusSuperseded means a newer authoritative message replaced this message.
+	StatusSuperseded Status = "superseded"
 )
 
 const (
@@ -54,14 +56,17 @@ const (
 	AckDuplicate = "duplicate"
 	// AckRejected means the peer rejected the message as invalid for its state.
 	AckRejected = "rejected"
-	// AckFailed means the peer could not apply the message.
-	AckFailed = "failed"
+	// AckRetryLater means the peer could not apply the message yet.
+	AckRetryLater = "retry_later"
+	// AckRevisionGap means the peer needs an earlier task revision.
+	AckRevisionGap = "revision_gap"
 )
 
 // Message is an outbox or inbox record.
 type Message struct {
 	ID                string
 	PeerHubID         identity.HubID
+	StreamKey         string
 	Direction         string
 	Type              string
 	AggregateID       string
@@ -79,6 +84,7 @@ func NewOutbound(peerHubID identity.HubID, messageType, aggregateID string, revi
 	return Message{
 		ID:                string(identity.NewMessageID()),
 		PeerHubID:         peerHubID,
+		StreamKey:         StreamKey(peerHubID, aggregateID),
 		Direction:         "outbound",
 		Type:              messageType,
 		AggregateID:       aggregateID,
@@ -87,4 +93,9 @@ func NewOutbound(peerHubID identity.HubID, messageType, aggregateID string, revi
 		Status:            StatusPending,
 		CreatedAt:         now.UTC(),
 	}
+}
+
+// StreamKey groups messages that must be sent in aggregate order to one Hub.
+func StreamKey(peerHubID identity.HubID, aggregateID string) string {
+	return string(peerHubID) + ":" + aggregateID
 }

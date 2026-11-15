@@ -8,8 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
-	"path/filepath"
 
 	"github.com/relaya/relaya/src/backend/pkg/localapi"
 )
@@ -19,7 +17,7 @@ type Handler interface {
 	Handle(context.Context, localapi.Request) (any, *localapi.Error)
 }
 
-// Server serves local API requests over a Unix domain socket.
+// Server serves local API requests over the platform's private local endpoint.
 type Server struct {
 	Endpoint string
 	Handler  Handler
@@ -30,16 +28,12 @@ func (s *Server) Serve(ctx context.Context) error {
 	if s.Endpoint == "" || s.Handler == nil {
 		return errors.New("localrpc endpoint and handler are required")
 	}
-	if err := os.MkdirAll(filepath.Dir(s.Endpoint), 0o700); err != nil {
-		return fmt.Errorf("create localrpc directory: %w", err)
-	}
-	_ = os.Remove(s.Endpoint)
-	listener, err := net.Listen("unix", s.Endpoint)
+	listener, err := listenEndpoint(s.Endpoint)
 	if err != nil {
 		return fmt.Errorf("listen localrpc: %w", err)
 	}
 	defer listener.Close()
-	defer os.Remove(s.Endpoint)
+	defer cleanupEndpoint(listener, s.Endpoint)
 
 	go func() {
 		<-ctx.Done()

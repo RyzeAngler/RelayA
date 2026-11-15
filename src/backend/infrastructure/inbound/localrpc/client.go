@@ -5,20 +5,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 
 	"github.com/relaya/relaya/src/backend/pkg/localapi"
 )
 
-// Client invokes the local Hub API over a Unix domain socket.
+// Client invokes the local Hub API over the platform's private local endpoint.
 type Client struct {
 	Endpoint string
 }
 
 // Call sends one request and decodes its response into result.
 func (c Client) Call(ctx context.Context, request localapi.Request, result any) error {
-	var dialer net.Dialer
-	connection, err := dialer.DialContext(ctx, "unix", c.Endpoint)
+	connection, err := dialEndpoint(ctx, c.Endpoint)
 	if err != nil {
 		return fmt.Errorf("dial localrpc: %w", err)
 	}

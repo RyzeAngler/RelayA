@@ -32,6 +32,7 @@ func repositories(db executor) application.Repositories {
 	return application.Repositories{
 		Tasks:     taskRepository{db: r.db},
 		Attempts:  attemptRepository{db: r.db},
+		Agents:    agentRepository{db: r.db},
 		Sessions:  sessionRepository{db: r.db},
 		Contexts:  contextRepository{db: r.db},
 		Results:   resultRepository{db: r.db},
@@ -39,6 +40,43 @@ func repositories(db executor) application.Repositories {
 		Events:    eventRepository{db: r.db},
 		Wire:      wireRepository{db: r.db},
 	}
+}
+
+type agentRepository struct{ db executor }
+
+func (r agentRepository) EnsureExecutionAvailable(ctx context.Context, agentID identity.AgentID, deviceID identity.DeviceID) error {
+	var status string
+	var canStart, busy int
+	err := r.db.QueryRowContext(ctx, `SELECT a.status,
+		COALESCE(json_extract(a.capabilities_json, '$.start'), 0),
+		CASE WHEN EXISTS (
+			SELECT 1 FROM tasks t
+			WHERE t.assigned_agent_id = a.id AND t.status IN ('starting', 'running')
+		) THEN 1 ELSE 0 END
+		FROM agents a WHERE a.id=? AND a.device_id=?`, string(agentID), string(deviceID)).Scan(&status, &canStart, &busy)
+	if errors.Is(err, sql.ErrNoRows) {
+		var exists int
+		if lookupErr := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agents WHERE id=?`, string(agentID)).Scan(&exists); lookupErr != nil {
+			return fmt.Errorf("check Agent %s ownership: %w", agentID, lookupErr)
+		}
+		if exists > 0 {
+			return application.ErrAgentNotLocal
+		}
+		return application.ErrAgentNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("check Agent %s availability: %w", agentID, err)
+	}
+	if status != "online" {
+		return application.ErrAgentOffline
+	}
+	if busy != 0 {
+		return application.ErrAgentBusy
+	}
+	if canStart == 0 {
+		return application.ErrAgentUnavailable
+	}
+	return nil
 }
 
 type sessionRepository struct{ db executor }
@@ -106,13 +144,13 @@ func (r taskRepository) Insert(ctx context.Context, value *task.Task) error {
         target_person_id, target_device_id, preferred_provider, preferred_agent_id, assigned_agent_id,
         assignment_mode, current_attempt_id, title, description, expected_output, execution_json,
         context_bundle_id, result_bundle_id, status, revision, failure_code, failure_message,
-        created_at, received_at, updated_at, accepted_at, started_at, completed_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        created_at, received_at, updated_at, accepted_at, started_at, completed_at, cancel_requested_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		string(value.ID), value.TraceID, string(value.OriginPersonID), string(value.OriginDeviceID), optionalID(value.OriginAgentID), optionalID(value.OriginSessionID),
 		string(value.TargetPersonID), string(value.TargetDeviceID), optionalProvider(value.PreferredProvider), optionalID(value.PreferredAgentID), optionalID(value.AssignedAgentID),
 		optionalMode(value.AssignmentMode), optionalID(value.CurrentAttemptID), value.Title, value.Description, value.ExpectedOutput, string(execution),
 		string(value.ContextBundleID), optionalID(value.ResultBundleID), string(value.Status), value.Revision, value.FailureCode, value.FailureMessage,
-		formatTime(value.CreatedAt), optionalTime(value.ReceivedAt), formatTime(value.UpdatedAt), optionalTime(value.AcceptedAt), optionalTime(value.StartedAt), optionalTime(value.CompletedAt),
+		formatTime(value.CreatedAt), optionalTime(value.ReceivedAt), formatTime(value.UpdatedAt), optionalTime(value.AcceptedAt), optionalTime(value.StartedAt), optionalTime(value.CompletedAt), optionalTime(value.CancelRequestedAt),
 	)
 	if err != nil {
 		return fmt.Errorf("insert task %s: %w", value.ID, err)
@@ -126,20 +164,20 @@ func (r taskRepository) Get(ctx context.Context, id identity.TaskID) (*task.Task
         target_person_id, target_device_id, preferred_provider, preferred_agent_id, assigned_agent_id,
         assignment_mode, current_attempt_id, title, description, expected_output, execution_json,
         context_bundle_id, result_bundle_id, status, revision, failure_code, failure_message,
-        created_at, received_at, updated_at, accepted_at, started_at, completed_at
+        created_at, received_at, updated_at, accepted_at, started_at, completed_at, cancel_requested_at
         FROM tasks WHERE id = ?`, string(id))
 
 	var value task.Task
 	var originAgent, originSession, preferredProvider, preferredAgent, assignedAgent, assignmentMode, currentAttempt, resultBundle sql.NullString
 	var execution string
 	var created, updated string
-	var received, accepted, started, completed sql.NullString
+	var received, accepted, started, completed, cancelRequested sql.NullString
 	if err := row.Scan(
 		&value.ID, &value.TraceID, &value.OriginPersonID, &value.OriginDeviceID, &originAgent, &originSession,
 		&value.TargetPersonID, &value.TargetDeviceID, &preferredProvider, &preferredAgent, &assignedAgent,
 		&assignmentMode, &currentAttempt, &value.Title, &value.Description, &value.ExpectedOutput, &execution,
 		&value.ContextBundleID, &resultBundle, &value.Status, &value.Revision, &value.FailureCode, &value.FailureMessage,
-		&created, &received, &updated, &accepted, &started, &completed,
+		&created, &received, &updated, &accepted, &started, &completed, &cancelRequested,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, fmt.Errorf("task %s: %w", id, application.ErrNotFound)
@@ -182,6 +220,7 @@ func (r taskRepository) Get(ctx context.Context, id identity.TaskID) (*task.Task
 	value.AcceptedAt = parseNullableTime(accepted)
 	value.StartedAt = parseNullableTime(started)
 	value.CompletedAt = parseNullableTime(completed)
+	value.CancelRequestedAt = parseNullableTime(cancelRequested)
 	if err := json.Unmarshal([]byte(execution), &value.Execution); err != nil {
 		return nil, fmt.Errorf("decode task execution %s: %w", id, err)
 	}
@@ -196,10 +235,10 @@ func (r taskRepository) Update(ctx context.Context, value *task.Task) error {
 	_, err = r.db.ExecContext(ctx, `UPDATE tasks SET
         assigned_agent_id = ?, assignment_mode = ?, current_attempt_id = ?, result_bundle_id = ?,
         status = ?, revision = ?, failure_code = ?, failure_message = ?, updated_at = ?,
-        received_at = ?, accepted_at = ?, started_at = ?, completed_at = ?, execution_json = ? WHERE id = ?`,
+		received_at = ?, accepted_at = ?, started_at = ?, completed_at = ?, cancel_requested_at = ?, execution_json = ? WHERE id = ?`,
 		optionalID(value.AssignedAgentID), optionalMode(value.AssignmentMode), optionalID(value.CurrentAttemptID), optionalID(value.ResultBundleID),
 		string(value.Status), value.Revision, value.FailureCode, value.FailureMessage, formatTime(value.UpdatedAt),
-		optionalTime(value.ReceivedAt), optionalTime(value.AcceptedAt), optionalTime(value.StartedAt), optionalTime(value.CompletedAt), string(execution), string(value.ID),
+		optionalTime(value.ReceivedAt), optionalTime(value.AcceptedAt), optionalTime(value.StartedAt), optionalTime(value.CompletedAt), optionalTime(value.CancelRequestedAt), string(execution), string(value.ID),
 	)
 	return err
 }
@@ -208,22 +247,23 @@ type attemptRepository struct{ db executor }
 
 func (r attemptRepository) Insert(ctx context.Context, value *task.Attempt) error {
 	_, err := r.db.ExecContext(ctx, `INSERT INTO task_attempts (
-        id, task_id, number, mode, agent_id, session_id, status, failure_code, failure_message,
-        created_at, started_at, ended_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		string(value.ID), string(value.TaskID), value.Number, string(value.Mode), optionalID(value.AgentID), optionalID(value.SessionID), value.Status,
+		id, task_id, number, mode, agent_id, local_working_dir, session_id, status, failure_code, failure_message,
+		created_at, started_at, ended_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		string(value.ID), string(value.TaskID), value.Number, string(value.Mode), optionalID(value.AgentID), value.LocalWorkingDir, optionalID(value.SessionID), value.Status,
 		value.FailureCode, value.FailureMessage, formatTime(value.CreatedAt), optionalTime(value.StartedAt), optionalTime(value.EndedAt),
 	)
 	return err
 }
 
 func (r attemptRepository) Get(ctx context.Context, id identity.AttemptID) (*task.Attempt, error) {
-	row := r.db.QueryRowContext(ctx, `SELECT id, task_id, number, mode, agent_id, session_id, status, failure_code, failure_message, created_at, started_at, ended_at FROM task_attempts WHERE id = ?`, string(id))
+	row := r.db.QueryRowContext(ctx, `SELECT id, task_id, number, mode, agent_id, local_working_dir, session_id, status, failure_code, failure_message, created_at, started_at, ended_at FROM task_attempts WHERE id = ?`, string(id))
 	var value task.Attempt
 	var agentID, sessionID sql.NullString
+	var localWorkingDir string
 	var created string
 	var started, ended sql.NullString
-	if err := row.Scan(&value.ID, &value.TaskID, &value.Number, &value.Mode, &agentID, &sessionID, &value.Status, &value.FailureCode, &value.FailureMessage, &created, &started, &ended); err != nil {
+	if err := row.Scan(&value.ID, &value.TaskID, &value.Number, &value.Mode, &agentID, &localWorkingDir, &sessionID, &value.Status, &value.FailureCode, &value.FailureMessage, &created, &started, &ended); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, fmt.Errorf("attempt %s: %w", id, application.ErrNotFound)
 		}
@@ -232,6 +272,7 @@ func (r attemptRepository) Get(ctx context.Context, id identity.AttemptID) (*tas
 	value.ID = identity.AttemptID(value.ID)
 	value.TaskID = identity.TaskID(value.TaskID)
 	value.Mode = task.AssignmentMode(value.Mode)
+	value.LocalWorkingDir = localWorkingDir
 	if agentID.Valid {
 		value.AgentID = idPtr[identity.AgentID](agentID.String)
 	}
@@ -245,7 +286,7 @@ func (r attemptRepository) Get(ctx context.Context, id identity.AttemptID) (*tas
 }
 
 func (r attemptRepository) Update(ctx context.Context, value *task.Attempt) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE task_attempts SET session_id = ?, status = ?, failure_code = ?, failure_message = ?, started_at = ?, ended_at = ? WHERE id = ?`, optionalID(value.SessionID), value.Status, value.FailureCode, value.FailureMessage, optionalTime(value.StartedAt), optionalTime(value.EndedAt), string(value.ID))
+	_, err := r.db.ExecContext(ctx, `UPDATE task_attempts SET local_working_dir = ?, session_id = ?, status = ?, failure_code = ?, failure_message = ?, started_at = ?, ended_at = ? WHERE id = ?`, value.LocalWorkingDir, optionalID(value.SessionID), value.Status, value.FailureCode, value.FailureMessage, optionalTime(value.StartedAt), optionalTime(value.EndedAt), string(value.ID))
 	return err
 }
 
@@ -275,6 +316,9 @@ func (r contextRepository) Get(ctx context.Context, id identity.BundleID) (conte
 	var value contextbundle.Bundle
 	var created string
 	if err := r.db.QueryRowContext(ctx, `SELECT id, summary, created_at FROM context_bundles WHERE id = ?`, string(id)).Scan(&value.ID, &value.Summary, &created); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return contextbundle.Bundle{}, fmt.Errorf("context bundle %s: %w", id, application.ErrNotFound)
+		}
 		return contextbundle.Bundle{}, err
 	}
 	value.ID = identity.BundleID(value.ID)
@@ -307,7 +351,7 @@ func (r contextRepository) Get(ctx context.Context, id identity.BundleID) (conte
 type resultRepository struct{ db executor }
 
 func (r resultRepository) Insert(ctx context.Context, value result.Bundle) error {
-	if _, err := r.db.ExecContext(ctx, `INSERT INTO result_bundles (id, attempt_id, summary, structured_json, created_at) VALUES (?, ?, ?, ?, ?)`, string(value.ID), string(value.AttemptID), value.Summary, string(value.StructuredJSON), formatTime(value.CreatedAt)); err != nil {
+	if _, err := r.db.ExecContext(ctx, `INSERT INTO result_bundles (id, attempt_id, summary, created_at) VALUES (?, ?, ?, ?)`, string(value.ID), string(value.AttemptID), value.Summary, formatTime(value.CreatedAt)); err != nil {
 		return err
 	}
 	for _, item := range value.Items {
@@ -316,6 +360,41 @@ func (r resultRepository) Insert(ctx context.Context, value result.Bundle) error
 		}
 	}
 	return nil
+}
+
+func (r resultRepository) Get(ctx context.Context, id identity.BundleID) (result.Bundle, error) {
+	row := r.db.QueryRowContext(ctx, `SELECT id, attempt_id, summary, created_at FROM result_bundles WHERE id = ?`, string(id))
+	var value result.Bundle
+	var created string
+	if err := row.Scan(&value.ID, &value.AttemptID, &value.Summary, &created); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return result.Bundle{}, fmt.Errorf("result bundle %s: %w", id, application.ErrNotFound)
+		}
+		return result.Bundle{}, err
+	}
+	value.ID = identity.BundleID(value.ID)
+	value.AttemptID = identity.AttemptID(value.AttemptID)
+	value.CreatedAt = parseTime(created)
+	rows, err := r.db.QueryContext(ctx, `SELECT id, ordinal, kind, title, content, artifact_id FROM result_items WHERE bundle_id = ? ORDER BY ordinal`, string(id))
+	if err != nil {
+		return result.Bundle{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item result.Item
+		var artifactID sql.NullString
+		if err := rows.Scan(&item.ID, &item.Ordinal, &item.Kind, &item.Title, &item.Content, &artifactID); err != nil {
+			return result.Bundle{}, err
+		}
+		if artifactID.Valid {
+			item.ArtifactID = idPtr[identity.ArtifactID](artifactID.String)
+		}
+		value.Items = append(value.Items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return result.Bundle{}, err
+	}
+	return value, nil
 }
 
 type artifactRepository struct{ db executor }
@@ -352,6 +431,21 @@ func (r artifactRepository) Update(ctx context.Context, value *artifact.Artifact
 	return err
 }
 
+func (r artifactRepository) Delete(ctx context.Context, id identity.ArtifactID) error {
+	result, err := r.db.ExecContext(ctx, `DELETE FROM artifacts WHERE id=?`, string(id))
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected != 1 {
+		return fmt.Errorf("artifact %s: %w", id, application.ErrNotFound)
+	}
+	return nil
+}
+
 type eventRepository struct{ db executor }
 
 func (r eventRepository) Insert(ctx context.Context, value *event.Event) error {
@@ -359,12 +453,34 @@ func (r eventRepository) Insert(ctx context.Context, value *event.Event) error {
 	return err
 }
 
+func (r eventRepository) Get(ctx context.Context, taskID identity.TaskID, revision uint64) (*event.Event, error) {
+	row := r.db.QueryRowContext(ctx, `SELECT id, task_id, trace_id, revision, type, actor_type, actor_id, payload, created_at FROM task_events WHERE task_id=? AND revision=?`, string(taskID), revision)
+	var value event.Event
+	var payload, created string
+	if err := row.Scan(&value.ID, &value.TaskID, &value.TraceID, &value.Revision, &value.Type, &value.ActorType, &value.ActorID, &payload, &created); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("task event %s revision %d: %w", taskID, revision, application.ErrNotFound)
+		}
+		return nil, fmt.Errorf("scan task event %s revision %d: %w", taskID, revision, err)
+	}
+	value.ID = identity.EventID(value.ID)
+	value.TaskID = identity.TaskID(value.TaskID)
+	if payload != "" {
+		value.Payload = json.RawMessage(payload)
+	}
+	value.CreatedAt = parseTime(created)
+	return &value, nil
+}
+
 type wireRepository struct{ db executor }
 
-const wireColumns = `id, peer_hub_id, direction, type, aggregate_id, aggregate_revision, payload, status, attempts, next_retry_at, created_at, acknowledged_at`
+const wireColumns = `id, peer_hub_id, stream_key, direction, type, aggregate_id, aggregate_revision, payload, status, attempts, next_retry_at, created_at, acknowledged_at`
 
 func (r wireRepository) Insert(ctx context.Context, value wire.Message) error {
-	_, err := r.db.ExecContext(ctx, `INSERT INTO wire_messages (id, peer_hub_id, direction, type, aggregate_id, aggregate_revision, payload, status, attempts, next_retry_at, created_at, acknowledged_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, value.ID, string(value.PeerHubID), value.Direction, value.Type, value.AggregateID, value.AggregateRevision, string(value.Payload), string(value.Status), value.Attempts, optionalTime(value.NextRetryAt), formatTime(value.CreatedAt), optionalTime(value.AcknowledgedAt))
+	if value.StreamKey == "" {
+		value.StreamKey = wire.StreamKey(value.PeerHubID, value.AggregateID)
+	}
+	_, err := r.db.ExecContext(ctx, `INSERT INTO wire_messages (id, peer_hub_id, stream_key, direction, type, aggregate_id, aggregate_revision, payload, status, attempts, next_retry_at, created_at, acknowledged_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, value.ID, string(value.PeerHubID), value.StreamKey, value.Direction, value.Type, value.AggregateID, value.AggregateRevision, string(value.Payload), string(value.Status), value.Attempts, optionalTime(value.NextRetryAt), formatTime(value.CreatedAt), optionalTime(value.AcknowledgedAt))
 	return err
 }
 
@@ -401,10 +517,14 @@ func (r wireRepository) ListDue(ctx context.Context, now time.Time, limit int) (
 	if limit < 1 {
 		limit = 100
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT `+wireColumns+` FROM wire_messages
+	rows, err := r.db.QueryContext(ctx, `WITH stream_heads AS (
+		SELECT `+wireColumns+`, ROW_NUMBER() OVER (PARTITION BY peer_hub_id, stream_key ORDER BY aggregate_revision, created_at, id) AS stream_position
+		FROM wire_messages
 		WHERE direction='outbound' AND status IN ('pending', 'sent')
-		AND (next_retry_at IS NULL OR next_retry_at <= ?)
-		ORDER BY created_at, rowid LIMIT ?`, formatTime(now), limit)
+	)
+	SELECT `+wireColumns+` FROM stream_heads
+	WHERE stream_position=1 AND (next_retry_at IS NULL OR next_retry_at <= ?)
+	ORDER BY created_at, id LIMIT ?`, formatTime(now), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -421,28 +541,34 @@ func (r wireRepository) ListDue(ctx context.Context, now time.Time, limit int) (
 }
 
 func (r wireRepository) MarkSent(ctx context.Context, messageID string, attempts int, nextRetry time.Time) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE wire_messages SET status='sent', attempts=?, next_retry_at=? WHERE id=? AND status NOT IN ('acknowledged', 'failed')`, attempts, formatTime(nextRetry), messageID)
+	_, err := r.db.ExecContext(ctx, `UPDATE wire_messages SET status='sent', attempts=?, next_retry_at=? WHERE id=? AND status IN ('pending', 'sent')`, attempts, formatTime(nextRetry), messageID)
 	return err
 }
 
 func (r wireRepository) MarkRetry(ctx context.Context, messageID string, attempts int, nextRetry *time.Time, status wire.Status) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE wire_messages SET status=?, attempts=?, next_retry_at=? WHERE id=? AND status <> 'acknowledged'`, string(status), attempts, optionalTime(nextRetry), messageID)
+	_, err := r.db.ExecContext(ctx, `UPDATE wire_messages SET status=?, attempts=?, next_retry_at=? WHERE id=? AND status IN ('pending', 'sent')`, string(status), attempts, optionalTime(nextRetry), messageID)
 	return err
 }
 
 func (r wireRepository) MarkAcknowledged(ctx context.Context, messageID string, acknowledgedAt time.Time) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE wire_messages SET status='acknowledged', next_retry_at=NULL, acknowledged_at=? WHERE id=?`, formatTime(acknowledgedAt), messageID)
+	_, err := r.db.ExecContext(ctx, `UPDATE wire_messages SET status='acknowledged', next_retry_at=NULL, acknowledged_at=? WHERE id=? AND status IN ('pending', 'sent')`, formatTime(acknowledgedAt), messageID)
+	return err
+}
+
+func (r wireRepository) SupersedeStream(ctx context.Context, peerHubID identity.HubID, aggregateID, keepMessageID string) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE wire_messages SET status='superseded', next_retry_at=NULL WHERE direction='outbound' AND peer_hub_id=? AND stream_key=? AND status IN ('pending', 'sent') AND id<>?`, string(peerHubID), wire.StreamKey(peerHubID, aggregateID), keepMessageID)
 	return err
 }
 
 func scanWire(row scanner) (wire.Message, error) {
 	var value wire.Message
-	var peerHubID, payload, status string
+	var peerHubID, streamKey, payload, status string
 	var nextRetry, created, acknowledged sql.NullString
-	if err := row.Scan(&value.ID, &peerHubID, &value.Direction, &value.Type, &value.AggregateID, &value.AggregateRevision, &payload, &status, &value.Attempts, &nextRetry, &created, &acknowledged); err != nil {
+	if err := row.Scan(&value.ID, &peerHubID, &streamKey, &value.Direction, &value.Type, &value.AggregateID, &value.AggregateRevision, &payload, &status, &value.Attempts, &nextRetry, &created, &acknowledged); err != nil {
 		return wire.Message{}, err
 	}
 	value.PeerHubID = identity.HubID(peerHubID)
+	value.StreamKey = streamKey
 	value.Payload = json.RawMessage(payload)
 	value.Status = wire.Status(status)
 	value.NextRetryAt = parseNullableTime(nextRetry)
@@ -456,12 +582,15 @@ func (r wireRepository) SaveInboundAck(ctx context.Context, messageID string, va
 	return err
 }
 
-func (r wireRepository) GetInboundAck(ctx context.Context, messageID string) (wire.Ack, bool) {
+func (r wireRepository) GetInboundAck(ctx context.Context, messageID string) (wire.Ack, bool, error) {
 	var value wire.Ack
 	if err := r.db.QueryRowContext(ctx, `SELECT message_id, status, aggregate_revision, error_code, error_message FROM inbound_acks WHERE message_id = ?`, messageID).Scan(&value.MessageID, &value.Status, &value.AggregateRevision, &value.ErrorCode, &value.Error); err != nil {
-		return wire.Ack{}, false
+		if errors.Is(err, sql.ErrNoRows) {
+			return wire.Ack{}, false, nil
+		}
+		return wire.Ack{}, false, fmt.Errorf("load inbound acknowledgement %s: %w", messageID, err)
 	}
-	return value, true
+	return value, true, nil
 }
 
 func optionalID[T ~string](value *T) any {

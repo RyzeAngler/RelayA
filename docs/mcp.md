@@ -1,9 +1,9 @@
 # RelayA MCP 使用指南
 
-我们通过本机 `stdio` 服务器接入 MCP：Codex 或 Claude 启动 `relay-mcp`，`relay-mcp` 再通过本机 Unix Socket 调用正在运行的 `relay-hub`。
+我们通过本机 `stdio` 服务器接入 MCP：Codex 或 Claude 启动 `relay-mcp`，`relay-mcp` 再通过平台私有 Local IPC 调用正在运行的 `relay-hub`。
 
 ```text
-Codex / Claude → stdio → relay-mcp → Unix Socket → relay-hub
+Codex / Claude → stdio → relay-mcp → Local IPC → relay-hub
 ```
 
 运行约束：
@@ -48,7 +48,7 @@ bin/relay-mcp
 }
 ```
 
-安装包版本默认使用当前用户的 RelayA 数据目录，通常不设置 `-ipc` 参数。环境变量 `RELAYA_IPC` 可覆盖默认 socket 路径。
+安装包版本默认使用当前用户的 RelayA 数据目录，通常不设置 `-ipc` 参数：macOS 使用用户数据目录中的 Unix socket，Windows 使用只允许当前用户的 Named Pipe。环境变量 `RELAYA_IPC` 只用于显式指定本机 IPC 端点，不存在 TCP fallback。
 
 ## 2. 配置 Codex CLI
 
@@ -152,7 +152,18 @@ Agent 按照下面的顺序使用工具：
 }
 ```
 
-需要发送文件时，使用 `context_items` 引用本机允许发送的文件；RelayA 先登记、传输并校验文件，再允许接收方接受任务。密码、API Token 和私钥禁止作为任务输入发送。
+可选的路由约束使用以下字段：
+
+```json
+{
+  "preferred_provider": "codex",
+  "preferred_agent_id": "agent-id-from-team-agents"
+}
+```
+
+`preferred_provider` 只接受对外 Provider 名称 `codex` 或 `claude`；`preferred_agent_id` 必须是目标成员当前可接收任务的精确 Agent ID。提供任一约束后，RelayA 必须找到同时满足约束的在线目标，否则任务创建失败，不会静默改派到其他 Provider 或 Agent。未提供约束时，Hub 按当前在线且具备 `start` 能力的 Agent 选择路由。
+
+需要发送文件时，使用 `context_items` 引用本机允许发送的文件；RelayA 先登记、传输并校验文件，再允许接收方开始执行任务。接收方可以先接受任务认领，再等待输入文件 ready 后选择本机项目目录和 Agent；密码、API Token 和私钥禁止作为任务输入发送。
 
 ## 6. MCP 调用失败时先检查什么
 

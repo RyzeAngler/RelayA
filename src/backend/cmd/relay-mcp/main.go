@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 
 	"github.com/google/uuid"
@@ -34,8 +33,12 @@ func (c hubClient) Call(ctx context.Context, method string, params, result any) 
 }
 
 func main() {
-	ipcDefault := defaultIPCPath()
-	ipcPath := flag.String("ipc", ipcDefault, "relay-hub Unix domain socket path")
+	ipcDefault, err := defaultIPCPath()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "resolve default IPC endpoint:", err)
+		os.Exit(1)
+	}
+	ipcPath := flag.String("ipc", ipcDefault, "relay-hub private local IPC endpoint")
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
@@ -53,12 +56,9 @@ func main() {
 	}
 }
 
-func defaultIPCPath() string {
+func defaultIPCPath() (string, error) {
 	if value := os.Getenv("RELAYA_IPC"); value != "" {
-		return value
+		return value, nil
 	}
-	if value, err := runtimepath.IPCPath(); err == nil {
-		return value
-	}
-	return filepath.Join(".", "relaya.sock")
+	return runtimepath.IPCPath()
 }

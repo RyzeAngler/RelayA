@@ -2,8 +2,10 @@ package provider_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,7 +22,7 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"i
 printf '%s\n' '{"type":"turn.completed"}'
 `)
 	runner := provider.NewCommandRunner()
-	handle, events, err := runner.Start(context.Background(), application.ExecutionJob{AgentType: "codex", Command: script, Prompt: "work", Timeout: 5 * time.Second}, identity.NewSessionID())
+	handle, events, err := runner.Start(context.Background(), application.ExecutionJob{Provider: agent.ProviderCodex, Command: script, Prompt: "work", Timeout: 5 * time.Second}, identity.NewSessionID())
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -44,14 +46,38 @@ printf '%s\n' '{"type":"turn.completed"}'
 	}
 }
 
+func TestCommandRunnerSeparatesMultipleFinalTextFragments(t *testing.T) {
+	script := executableScript(t, `#!/bin/sh
+printf '%s\n' '{"type":"thread.started","thread_id":"codex-multi-result"}'
+printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"first"}}'
+printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"second"}}'
+printf '%s\n' '{"type":"turn.completed"}'
+`)
+	runner := provider.NewCommandRunner()
+	_, events, err := runner.Start(context.Background(), application.ExecutionJob{Provider: agent.ProviderCodex, Command: script, Prompt: "work", Timeout: 5 * time.Second}, identity.NewSessionID())
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	var summary string
+	for event := range events {
+		if event.Type == application.ProviderCompleted {
+			summary = event.Result.Summary
+		}
+	}
+	if summary != "first\n\nsecond" {
+		t.Fatalf("summary = %q, want explicit fragment separator", summary)
+	}
+}
+
 func TestCommandRunnerResumesExactClaudeSession(t *testing.T) {
 	script := executableScript(t, `#!/bin/sh
+[ "$1" = "-p" ] && [ "$5" = "--resume" ] && [ "$6" = "claude-session-test" ] || exit 41
 printf '%s\n' '{"type":"system","subtype":"init","session_id":"claude-session-test"}'
 printf '%s\n' '{"type":"result","subtype":"success","session_id":"claude-session-test","is_error":false,"result":"resumed result"}'
 `)
 	runner := provider.NewCommandRunner()
 	session := agent.Session{ID: identity.NewSessionID(), ProviderSessionID: "claude-session-test"}
-	handle, events, err := runner.Resume(context.Background(), application.ExecutionJob{AgentType: "claude", Command: script, ResumePrompt: "continue", Timeout: 5 * time.Second}, session)
+	handle, events, err := runner.Resume(context.Background(), application.ExecutionJob{Provider: agent.ProviderClaudeCode, Command: script, Prompt: "continue", Timeout: 5 * time.Second}, session)
 	if err != nil {
 		t.Fatalf("Resume: %v", err)
 	}
@@ -72,6 +98,52 @@ printf '%s\n' '{"type":"result","subtype":"success","session_id":"claude-session
 	}
 	if summary != "resumed result" {
 		t.Fatalf("summary = %q", summary)
+	}
+}
+
+func TestCommandRunnerRejectsEmptyResumePrompt(t *testing.T) {
+	runner := provider.NewCommandRunner()
+	_, _, err := runner.Resume(context.Background(), application.ExecutionJob{Provider: agent.ProviderCodex, Command: "codex"}, agent.Session{ID: identity.NewSessionID(), ProviderSessionID: "session"})
+	if err == nil || !strings.Contains(err.Error(), "resume prompt is empty") {
+		t.Fatalf("Resume empty prompt error = %v, want explicit validation error", err)
+	}
+}
+
+func TestCommandRunnerResumesExactCodexSession(t *testing.T) {
+	script := executableScript(t, `#!/bin/sh
+[ "$1" = "exec" ] && [ "$2" = "resume" ] && [ "$5" = "codex-session-test" ] || exit 42
+printf '%s\n' '{"type":"thread.started","thread_id":"codex-session-test"}'
+printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"resumed result"}}'
+printf '%s\n' '{"type":"turn.completed"}'
+`)
+	runner := provider.NewCommandRunner()
+	session := agent.Session{ID: identity.NewSessionID(), ProviderSessionID: "codex-session-test"}
+	handle, events, err := runner.Resume(context.Background(), application.ExecutionJob{Provider: agent.ProviderCodex, Command: script, Prompt: "continue", Timeout: 5 * time.Second}, session)
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	if handle.ProviderSessionID != session.ProviderSessionID || handle.PID <= 0 {
+		t.Fatalf("resume handle = %#v", handle)
+	}
+	var summary string
+	for event := range events {
+		if event.Type == application.ProviderCompleted {
+			summary = event.Result.Summary
+		}
+		if event.Type == application.ProviderFailed {
+			t.Fatalf("provider failed: %s %s", event.Code, event.Message)
+		}
+	}
+	if summary != "resumed result" {
+		t.Fatalf("summary = %q", summary)
+	}
+}
+
+func TestCommandRunnerRejectsCancellationForInactiveSession(t *testing.T) {
+	runner := provider.NewCommandRunner()
+	err := runner.Cancel(context.Background(), agent.Session{ID: identity.NewSessionID()})
+	if !errors.Is(err, application.ErrSessionNotActive) {
+		t.Fatalf("Cancel = %v, want ErrSessionNotActive", err)
 	}
 }
 
@@ -103,7 +175,11 @@ func TestCommandRunnerReportsProviderErrors(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			script := executableScript(t, "#!/bin/sh\nprintf '%s\\n' '"+test.output+"'\n")
 			runner := provider.NewCommandRunner()
-			_, events, err := runner.Start(context.Background(), application.ExecutionJob{AgentType: test.agentType, Command: script, Prompt: "work", Timeout: 5 * time.Second}, identity.NewSessionID())
+			provider := agent.ProviderCodex
+			if test.agentType == "claude" {
+				provider = agent.ProviderClaudeCode
+			}
+			_, events, err := runner.Start(context.Background(), application.ExecutionJob{Provider: provider, Command: script, Prompt: "work", Timeout: 5 * time.Second}, identity.NewSessionID())
 			if err != nil {
 				t.Fatalf("Start: %v", err)
 			}
@@ -122,6 +198,89 @@ func TestCommandRunnerReportsProviderErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCommandRunnerRejectsSuccessfulProcessWithoutFinalOutput(t *testing.T) {
+	script := executableScript(t, `#!/bin/sh
+printf '%s\n' '{"type":"thread.started","thread_id":"codex-no-output"}'
+printf '%s\n' '{"type":"turn.completed"}'
+`)
+	runner := provider.NewCommandRunner()
+	_, events, err := runner.Start(context.Background(), application.ExecutionJob{Provider: agent.ProviderCodex, Command: script, Prompt: "work", Timeout: 5 * time.Second}, identity.NewSessionID())
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	failure := readFailure(t, events)
+	if failure.Code != "PROVIDER_OUTPUT_MISSING" {
+		t.Fatalf("failure code = %q, want PROVIDER_OUTPUT_MISSING", failure.Code)
+	}
+}
+
+func TestCommandRunnerRejectsOutputAboveConfiguredLimit(t *testing.T) {
+	script := executableScript(t, `#!/bin/sh
+printf '%s\n' '{"type":"thread.started","thread_id":"codex-large-output"}'
+printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"12345"}}'
+printf '%s\n' '{"type":"turn.completed"}'
+`)
+	runner := provider.NewCommandRunner()
+	runner.MaxOutputBytes = 4
+	_, events, err := runner.Start(context.Background(), application.ExecutionJob{Provider: agent.ProviderCodex, Command: script, Prompt: "work", Timeout: 5 * time.Second}, identity.NewSessionID())
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	failure := readFailure(t, events)
+	if failure.Code != "PROVIDER_OUTPUT_TOO_LARGE" {
+		t.Fatalf("failure code = %q, want PROVIDER_OUTPUT_TOO_LARGE", failure.Code)
+	}
+}
+
+func TestCommandRunnerRejectsProcessWithoutTerminalEvent(t *testing.T) {
+	script := executableScript(t, `#!/bin/sh
+printf '%s\n' '{"type":"thread.started","thread_id":"codex-no-terminal"}'
+printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"done"}}'
+`)
+	runner := provider.NewCommandRunner()
+	_, events, err := runner.Start(context.Background(), application.ExecutionJob{Provider: agent.ProviderCodex, Command: script, Prompt: "work", Timeout: 5 * time.Second}, identity.NewSessionID())
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	failure := readFailure(t, events)
+	if failure.Code != "PROVIDER_OUTPUT_MISSING" || failure.Message != "provider exited successfully without a terminal event" {
+		t.Fatalf("failure = %#v", failure)
+	}
+}
+
+func TestCommandRunnerRejectsMalformedJSONL(t *testing.T) {
+	script := executableScript(t, `#!/bin/sh
+printf '%s\n' 'not-json'
+`)
+	runner := provider.NewCommandRunner()
+	_, events, err := runner.Start(context.Background(), application.ExecutionJob{Provider: agent.ProviderCodex, Command: script, Prompt: "work", Timeout: 5 * time.Second}, identity.NewSessionID())
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	failure := readFailure(t, events)
+	if failure.Code != "PROVIDER_STREAM_PROTOCOL_ERROR" || !strings.Contains(failure.Message, "codex provider emitted invalid JSONL at line 1 (not-json)") {
+		t.Fatalf("failure = %#v", failure)
+	}
+}
+
+func readFailure(t *testing.T, events <-chan application.ProviderEvent) application.ProviderEvent {
+	t.Helper()
+	var failure *application.ProviderEvent
+	for event := range events {
+		if event.Type == application.ProviderFailed {
+			value := event
+			failure = &value
+		}
+		if event.Type == application.ProviderCompleted {
+			t.Fatalf("provider unexpectedly completed: %#v", event.Result)
+		}
+	}
+	if failure == nil {
+		t.Fatal("provider did not report a failure event")
+	}
+	return *failure
 }
 
 func executableScript(t *testing.T, content string) string {

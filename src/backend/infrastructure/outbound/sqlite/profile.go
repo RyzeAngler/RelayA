@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/relaya/relaya/src/backend/application"
@@ -67,20 +68,33 @@ func (s *Store) SetLocalProfile(ctx context.Context, value profile.LocalProfile)
 }
 
 // ResolveTaskRoute chooses one deterministic device and hub for a target person.
-func (s *Store) ResolveTaskRoute(ctx context.Context, personID identity.PersonID, preferredAgentID *identity.AgentID) (application.Route, error) {
-	if preferredAgentID != nil {
-		var deviceID, hubID string
-		err := s.db.QueryRowContext(ctx, `SELECT a.device_id, h.id FROM agents a JOIN hubs h ON h.device_id = a.device_id JOIN devices d ON d.id = a.device_id WHERE a.id = ? AND d.person_id = ? AND h.status = 'online'`, string(*preferredAgentID), string(personID)).Scan(&deviceID, &hubID)
-		if err == nil {
-			return application.Route{PersonID: personID, DeviceID: identity.DeviceID(deviceID), HubID: identity.HubID(hubID)}, nil
-		}
-		if err != sql.ErrNoRows {
-			return application.Route{}, err
-		}
+// Explicit provider and Agent preferences are constraints, not best-effort
+// hints: silently selecting a different Provider would execute an unintended
+// runtime.
+func (s *Store) ResolveTaskRoute(ctx context.Context, personID identity.PersonID, preferredProvider *agent.Provider, preferredAgentID *identity.AgentID) (application.Route, error) {
+	localPersonID, _, _, localErr := s.GetLocalProfile(ctx)
+	if localErr == nil && localPersonID == personID {
+		return application.Route{}, fmt.Errorf("local task delegation is disabled")
 	}
-
+	if localErr != nil && !errors.Is(localErr, application.ErrNotFound) {
+		return application.Route{}, fmt.Errorf("resolve local task profile: %w", localErr)
+	}
 	var deviceID, hubID string
-	err := s.db.QueryRowContext(ctx, `SELECT d.id, h.id FROM devices d JOIN hubs h ON h.device_id = d.id WHERE d.person_id = ? AND h.status='online' AND h.network_status='connected' AND h.protocol_version='1' ORDER BY CASE WHEN h.last_seen_at IS NULL THEN 1 ELSE 0 END, h.last_seen_at DESC, h.updated_at DESC LIMIT 1`, string(personID)).Scan(&deviceID, &hubID)
+	query := `SELECT a.device_id, h.id FROM agents a JOIN devices d ON d.id = a.device_id JOIN hubs h ON h.device_id = d.id WHERE d.person_id = ? AND a.shared=1 AND a.status IN ('online','degraded') AND json_extract(a.capabilities_json, '$.start') = 1 AND h.status='online' AND h.network_status='connected' AND h.protocol_version='1'`
+	args := []any{string(personID)}
+	if preferredProvider != nil {
+		query += ` AND a.provider = ?`
+		args = append(args, string(*preferredProvider))
+	}
+	if preferredAgentID != nil {
+		query += ` AND a.id = ?`
+		args = append(args, string(*preferredAgentID))
+	}
+	query += ` ORDER BY CASE WHEN h.last_seen_at IS NULL THEN 1 ELSE 0 END, h.last_seen_at DESC, h.updated_at DESC, a.id LIMIT 1`
+	err := s.db.QueryRowContext(ctx, query, args...).Scan(&deviceID, &hubID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return application.Route{}, fmt.Errorf("target %s has no online compatible Agent route: %w", personID, application.ErrTargetNotFound)
+	}
 	if err != nil {
 		return application.Route{}, fmt.Errorf("resolve target route for %s: %w", personID, err)
 	}
@@ -91,6 +105,9 @@ func (s *Store) ResolveTaskRoute(ctx context.Context, personID identity.PersonID
 func (s *Store) HubForDevice(ctx context.Context, deviceID identity.DeviceID) (identity.HubID, error) {
 	var hubID string
 	if err := s.db.QueryRowContext(ctx, `SELECT id FROM hubs WHERE device_id = ?`, string(deviceID)).Scan(&hubID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", fmt.Errorf("device %s has no Hub: %w", deviceID, application.ErrNotFound)
+		}
 		return "", err
 	}
 	return identity.HubID(hubID), nil

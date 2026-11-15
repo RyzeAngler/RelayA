@@ -1,9 +1,11 @@
-const { app, BrowserWindow, dialog } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain } = require("electron");
 const { spawn } = require("node:child_process");
+const { randomBytes } = require("node:crypto");
 const fs = require("node:fs");
 const http = require("node:http");
 const net = require("node:net");
 const path = require("node:path");
+const { buildProviderEnvironment } = require("./provider-environment.cjs");
 
 app.setName("RelayA");
 
@@ -13,8 +15,12 @@ if (!hasSingleInstance) {
 } else {
   let hubProcess;
   let hubPort;
+  let hubIpcPath;
   let mainWindow;
   let quitting = false;
+	let apiToken;
+	let stopHubPromise;
+	const selectProjectDirectoryChannel = "relaya:select-project-directory";
 
   function resourcePath(...parts) {
     const root = app.isPackaged ? process.resourcesPath : path.join(__dirname, "resources");
@@ -38,20 +44,40 @@ if (!hasSingleInstance) {
     });
   }
 
-  function waitForHealth(port, child) {
+  function compactDiagnostics(value) {
+    const lines = String(value || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    return lines.slice(-3).join("\n").slice(-4000);
+  }
+
+  function waitForHealth(port, child, diagnostics) {
     return new Promise((resolve, reject) => {
       const deadline = Date.now() + 15000;
       let timer;
+      let settled = false;
+      const finish = (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        child.removeListener("close", onClose);
+        child.removeListener("error", onError);
+        if (error) reject(error); else resolve();
+      };
+      const onClose = (code, signal) => {
+        if (quitting) return;
+        const reason = signal ? `信号 ${signal}` : `退出码 ${code === null ? "未知" : code}`;
+        const detail = compactDiagnostics(diagnostics ? diagnostics() : "");
+        finish(new Error(`RelayA 服务提前退出（${reason}）${detail ? `：${detail}` : ""}`));
+      };
+      const onError = (error) => finish(new Error(`RelayA 服务启动失败：${error.message}`));
       const check = () => {
         if (Date.now() > deadline) {
-          reject(new Error("RelayA 服务启动超时"));
+          finish(new Error("RelayA 服务启动超时"));
           return;
         }
         const request = http.get(`http://127.0.0.1:${port}/api/v1/health`, (response) => {
           response.resume();
           if (response.statusCode === 200) {
-            clearTimeout(timer);
-            resolve();
+            finish();
             return;
           }
           timer = setTimeout(check, 150);
@@ -61,13 +87,95 @@ if (!hasSingleInstance) {
         });
         request.setTimeout(1000, () => request.destroy());
       };
-      child.once("exit", (_code, signal) => {
-        if (!quitting) {
-          clearTimeout(timer);
-          reject(new Error(`RelayA 服务提前退出（${signal || "未知错误"}）`));
+      child.once("close", onClose);
+      child.once("error", onError);
+      check();
+    });
+  }
+
+  function requestHubShutdown(endpoint) {
+    return new Promise((resolve, reject) => {
+      const socket = net.createConnection(endpoint);
+      let settled = false;
+      let buffer = "";
+      const timeout = setTimeout(() => finish(new Error("RelayA 服务关闭请求超时")), 1500);
+      const finish = (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        socket.destroy();
+        if (error) reject(error); else resolve();
+      };
+      socket.on("connect", () => {
+        socket.write(JSON.stringify({ jsonrpc: "2.0", id: "desktop-shutdown", method: "system.shutdown" }) + "\n");
+      });
+      socket.on("data", (chunk) => {
+        buffer += chunk.toString();
+        const boundary = buffer.indexOf("\n");
+        if (boundary < 0) return;
+        const line = buffer.slice(0, boundary);
+        try {
+          const response = JSON.parse(line);
+          if (response.id !== "desktop-shutdown") throw new Error("RelayA 服务关闭响应 ID 不匹配");
+          if (response.error) throw new Error(response.error.message || "RelayA 服务拒绝关闭");
+          finish();
+        } catch (error) {
+          finish(error instanceof Error ? error : new Error(String(error)));
         }
       });
-      check();
+      socket.on("error", (error) => finish(error));
+      socket.on("close", () => {
+        if (!settled) finish(new Error("RelayA 服务关闭连接已断开"));
+      });
+    });
+  }
+
+  function waitForExit(child, timeoutMs) {
+    return new Promise((resolve) => {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        resolve(true);
+        return;
+      }
+      let settled = false;
+      const timeout = setTimeout(() => finish(false), timeoutMs);
+      const finish = (exited) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        child.removeListener("exit", onExit);
+        resolve(exited);
+      };
+      const onExit = () => finish(true);
+      child.once("exit", onExit);
+    });
+  }
+
+  function forceKillProcessTree(child) {
+    if (!child.pid) return Promise.resolve();
+    if (process.platform !== "win32") {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch (error) {
+        if (error && error.code !== "ESRCH") return Promise.reject(error);
+      }
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+        windowsHide: true,
+        stdio: "ignore",
+      });
+      let settled = false;
+      const finish = (error) => {
+        if (settled) return;
+        settled = true;
+        if (error) reject(error); else resolve();
+      };
+      killer.once("error", finish);
+      killer.once("close", (code) => {
+        if (code === 0 || code === 128) finish();
+        else finish(new Error(`taskkill 终止 RelayA 进程树失败，退出码 ${code}`));
+      });
     });
   }
 
@@ -83,13 +191,15 @@ if (!hasSingleInstance) {
     const dataDir = path.join(dataRoot, "runtime");
     const fileDir = path.join(dataRoot, "files");
     const dbPath = path.join(dataRoot, "relaya.db");
-    const ipcPath = path.join(dataRoot, "relaya.sock");
+    const ipcPath = process.platform === "win32" ? "\\\\.\\pipe\\relaya-hub" : path.join(dataRoot, "relaya.sock");
     const staticDir = resourcePath("frontend");
     fs.mkdirSync(dataRoot, { recursive: true });
     fs.mkdirSync(dataDir, { recursive: true });
     fs.mkdirSync(fileDir, { recursive: true });
+    hubIpcPath = ipcPath;
 
     const port = await findFreePort();
+    apiToken = randomBytes(32).toString("hex");
     const args = [
       "-db", dbPath,
       "-ipc", ipcPath,
@@ -98,29 +208,66 @@ if (!hasSingleInstance) {
       "-static-dir", staticDir,
       "-http", `127.0.0.1:${port}`,
       "-name", "RelayA",
-      "-api-token", "",
+      "-api-token", apiToken,
     ];
     hubProcess = spawn(binary, args, {
       cwd: dataRoot,
+      env: buildProviderEnvironment(),
       windowsHide: true,
+      detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
     });
-    hubProcess.stdout.on("data", (chunk) => console.log(`[relay-hub] ${chunk}`));
-    hubProcess.stderr.on("data", (chunk) => console.error(`[relay-hub] ${chunk}`));
-    await waitForHealth(port, hubProcess);
+    let hubDiagnostics = "";
+    const recordHubOutput = (chunk, writer) => {
+      const value = chunk.toString();
+      hubDiagnostics = (hubDiagnostics + value).slice(-12000);
+      writer(`[relay-hub] ${value}`);
+    };
+    hubProcess.stdout.on("data", (chunk) => recordHubOutput(chunk, console.log));
+    hubProcess.stderr.on("data", (chunk) => recordHubOutput(chunk, console.error));
+    await waitForHealth(port, hubProcess, () => hubDiagnostics);
     hubPort = port;
     return port;
   }
 
   function stopHub() {
-    if (!hubProcess || hubProcess.killed) return;
-    hubProcess.kill();
-    hubProcess = undefined;
-    hubPort = undefined;
+    if (stopHubPromise) return stopHubPromise;
+    if (!hubProcess) return Promise.resolve();
+    const child = hubProcess;
+    const endpoint = hubIpcPath;
+    stopHubPromise = (async () => {
+      try {
+        await requestHubShutdown(endpoint);
+      } catch (error) {
+        console.error("RelayA graceful shutdown failed", error);
+      }
+      if (!(await waitForExit(child, 5000))) {
+        try {
+          await forceKillProcessTree(child);
+        } catch (error) {
+          console.error("RelayA process tree termination failed", error);
+          child.kill("SIGKILL");
+        }
+        await waitForExit(child, 2000);
+      }
+      if (hubProcess === child) {
+        hubProcess = undefined;
+        hubPort = undefined;
+        hubIpcPath = undefined;
+      }
+    })().finally(() => {
+      stopHubPromise = undefined;
+    });
+    return stopHubPromise;
   }
 
-  async function createWindow() {
-    const port = await startHub();
+	async function createWindow() {
+    const devURL = process.env.RELAYA_DEV_URL && process.env.RELAYA_DEV_URL.trim();
+    const port = devURL ? undefined : await startHub();
+    if (devURL) {
+      apiToken = process.env.RELAYA_DEV_API_TOKEN && process.env.RELAYA_DEV_API_TOKEN.trim();
+      if (!apiToken) throw new Error("RELAYA_DEV_API_TOKEN is required when RELAYA_DEV_URL is set");
+    }
     mainWindow = new BrowserWindow({
       width: 1440,
       height: 960,
@@ -131,13 +278,26 @@ if (!hasSingleInstance) {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
+        additionalArguments: [`--relaya-api-token=${apiToken}`],
         preload: path.join(__dirname, "preload.cjs"),
       },
     });
     mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    await mainWindow.loadURL(`http://127.0.0.1:${port}/`);
+	    await mainWindow.loadURL(devURL || `http://127.0.0.1:${port}/`);
     mainWindow.once("ready-to-show", () => mainWindow.show());
-  }
+	}
+
+	ipcMain.handle(selectProjectDirectoryChannel, async (event) => {
+		if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
+			throw new Error("invalid project directory picker sender");
+		}
+		const result = await dialog.showOpenDialog(mainWindow, {
+			title: "选择项目目录",
+			properties: ["openDirectory"],
+		});
+		if (result.canceled || result.filePaths.length !== 1) return null;
+		return result.filePaths[0];
+	});
 
   app.on("second-instance", () => {
     if (mainWindow) {
@@ -151,19 +311,26 @@ if (!hasSingleInstance) {
       await createWindow();
     } catch (error) {
       console.error(error);
+      const message = error instanceof Error ? error.message : String(error);
+      const schemaMismatch = message.includes("incompatible sqlite schema");
+      const dataDirectory = path.join(app.getPath("userData"), "data");
       await dialog.showMessageBox({
         type: "error",
         title: "RelayA 启动失败",
-        message: error instanceof Error ? error.message : String(error),
-        detail: "请重启 RelayA；如果问题持续，请检查本机安全软件是否拦截了应用。",
+        message: schemaMismatch ? "本地数据版本与当前 RelayA 不一致" : message,
+        detail: schemaMismatch
+          ? `当前首版不迁移旧数据库。请先退出 RelayA，备份后将数据目录移走，再重新启动应用：${dataDirectory}\n\n详细错误：${message}`
+          : "请重启 RelayA；如果问题持续，请检查本机安全软件是否拦截了应用。",
       });
       app.quit();
     }
   });
 
-  app.on("before-quit", () => {
+  app.on("before-quit", (event) => {
+    if (quitting) return;
+    event.preventDefault();
     quitting = true;
-    stopHub();
+    void stopHub().finally(() => app.quit());
   });
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") app.quit();

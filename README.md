@@ -1,146 +1,194 @@
 # RelayA
 
-我们将 RelayA 定义为运行在每台电脑上的点对点 Agent 任务协作工具。本机 Codex 或 Claude 通过 MCP 把任务交给另一台安装了 RelayA 的电脑；接收方在 Desktop 中接受任务，选择本机 Agent 执行，结果回传给任务发起方。
+**Hand off agent tasks to another computer on your local network.**
 
-我们当前只支持一项核心能力：**两台电脑之间的单人到单人任务转交**。多人讨论、Group 任务、云端调度和账户体系暂不提供。
+RelayA connects the Codex and Claude Code agents you and your colleagues use on your computers. Ask your agent to send a task to a colleague through MCP. They review the request in RelayA, choose a local project directory and agent, and send the result back through the same task.
 
-> 当前版本为早期版本，安装包、协议和数据结构可能变化。正式使用前置条件：完成两台电脑的低风险任务测试。
+[Try the demo](#try-the-desktop-demo) · [Run from source](#run-from-source) · [Connect your agent](#connect-your-agent-through-mcp) · [Documentation](#documentation-and-contributing)
 
-## RelayA 能力
+![RelayA task workbench with an expanded task, input files, project directory, and agent selection. Sample data.](docs/assets/relaya-workbench.png)
 
-- 在两台同一局域网电脑之间用共享口令互相发现。
-- 让 Codex 或 Claude 通过 MCP 发起任务、查看任务和等待结果。
-- 在接收方 Desktop 的 Inbox 中接受或拒绝任务。
-- 由接收方选择本机 Codex 或 Claude 执行任务。
-- 传输可选的任务输入文件，并通过 SHA-256 校验文件完整性。
-- 在网络暂时不可用时将待发送消息保存在本地，恢复后自动重试。
+*The desktop workbench with sample data. The current interface uses Chinese labels.*
 
-任务数据默认保存在本机用户目录，不上传 RelayA 云服务。局域网通道使用共享口令完成握手并加密传输；共享口令本身不会广播。
+## Why use RelayA?
 
-## 首次配置流程
+- **Delegate from your existing agent.** Codex or Claude Code can find a colleague, send a task with context files, and wait for the result through MCP.
+- **Choose how work runs on your computer.** Review and accept an incoming task, then select the local project directory and CLI agent before starting execution.
+- **Keep the handoff in one place.** Follow task status, inspect the returned summary, and download result files from the task card.
 
-安装包运行时不依赖 Go、Node.js、npm 或源码。两台电脑分别安装 RelayA，并完成以下配置：
+## How it works
 
-1. 在两台电脑分别安装并启动 RelayA。
-2. 打开 `Settings → 局域网连接`，设置同一个共享口令。
-3. 等待 `Settings` 或 `Team` 页面显示对方在线。
-4. 在两台电脑上安装并登录 Codex 或 Claude，在 `Agents` 页面点击“重新检测”。
-5. 把安装包中的 `relay-mcp` 加入发起任务的 Codex 或 Claude。
-6. 让发起方 Agent 使用 `team_members` 找到目标成员，再调用 `team_delegate` 创建任务。
-7. 接收方在 `Inbox` 接受任务并选择 Codex 或 Claude。
-8. 发起方使用 `team_task_wait` 等待结果。
+1. **Connect the computers.** Run RelayA on the same LAN and configure the same network key. Discovered colleagues appear in the Organization view.
+2. **Send and review a task.** The sender's agent creates a task for a specific recipient through MCP. The recipient reviews the description, expected output, and attachments, then accepts or declines.
+3. **Execute and return the result.** The recipient chooses a local directory and Codex or Claude Code. RelayA runs the CLI agent, tracks progress, and delivers the summary and collected files back to the sender.
 
-详细操作步骤见 [RelayA 使用说明](docs/user-guide.md)。MCP 配置命令和工具说明见 [MCP 使用指南](docs/mcp.md)。
+Each task has one sender and one recipient. An organization can contain several discovered members, with separate tasks connecting them.
 
-## 安装包
+## Review and run incoming work
 
-当前发布流程生成：
+The task workbench brings sent and received tasks together. Filter by your involvement or task status, search by task, and expand a card to review its context and available actions.
 
-| 平台 | 安装包 | 支持架构 |
-| --- | --- | --- |
-| macOS | `.dmg` | Apple Silicon `arm64`、Intel `x64` |
-| Windows | NSIS `.exe` | `x64` |
+After accepting a task, select a project directory with the native desktop picker and choose an available local agent. Input files must finish transferring before execution can start. Cancellation controls follow your role and the task's current state.
 
-当前没有 Linux 桌面安装包；Linux 可用于源码开发和运行 Go 服务。
+Codex and Claude Code use their locally installed CLI and credentials. The selected project directory stays on the receiving computer. RelayA collects return files from a separate per-attempt result directory, validates the agent's file manifest, and makes the delivered artifacts available for download.
 
-安装包包含 Desktop、`relay-hub`、`relay-mcp` 和前端资源。运行时不依赖 Go、Node.js、npm 或 Python。下载、安装、MCP 配置和升级说明见 [发布与安装包](docs/release.md)。
+## Follow tasks and people
 
-## 工作方式
+Open the relationship view from a task or member to see who sent and received related work. Explore the graph around a task or person, expand related tasks or collaborators, and jump back to a task's details.
 
-```text
-Codex / Claude
-      │ MCP stdio
-      ▼
-relay-mcp（无状态协议进程）
-      │ 本机 Unix Socket / Local JSON-RPC
-      ▼
-relay-hub（Go，本机业务状态唯一拥有者）
-      ├── SQLite
-      ├── Desktop REST API + SSE
-      ├── Codex / Claude 本地执行队列
-      └── 局域网发现 + 加密 Hub-to-Hub 通道
-                              │
-                              ▼
-                    另一台 RelayA 的 relay-hub
-                              │
-                              ▼
-                    接收方 Desktop → 本机 Agent
-```
+![RelayA relationship view showing a sample task between its sender and recipient.](docs/assets/relaya-network.png)
 
-MCP 使用 `stdio`，不是 HTTP。`relay-mcp` 只负责把 MCP Tool 调用转为本机 Local JSON-RPC；它不直接访问 SQLite、局域网或 Agent 进程。
+*Task-centered relationship view with sample data.*
 
-## 当前范围
+The Organization view shows discovered members and devices. The Agents view detects local Codex and Claude Code installations. Settings cover your profile, task preferences, and LAN connection.
 
-已实现的主链路是：
+## Try the desktop demo
 
-```text
-MCP 发起任务
-  → 本机保存任务和发送队列
-  → 局域网加密投递、ACK、重试
-  → 对方 Inbox 出现任务
-  → 对方接受并选择 Codex/Claude
-  → 本机执行
-  → 状态和结果回传
-```
-
-当前明确不包含：
-
-- 多人讨论、Group 任务、群组广播。
-- 云端中继、账户登录、组织级权限管理。
-- Linux/macOS/Windows 的代码签名、公证和自动更新服务。
-- Desktop 中直接创建任务；任务由 MCP 发起。
-
-## 文档导航
-
-| 文档 | 使用范围 | 内容 |
-| --- | --- | --- |
-| [RelayA 使用说明](docs/user-guide.md) | 安装包使用 | 安装、配置、双机任务流程 |
-| [故障排查](docs/troubleshooting.md) | 运行维护 | 启动、发现、MCP、Agent、任务问题 |
-| [MCP 使用指南](docs/mcp.md) | MCP 集成 | MCP 安装、配置、工具和调用示例 |
-| [开发快速开始](docs/quick-start.md) | 源码运行 | 本地启动、测试和最小联调 |
-| [开发与工程流程](docs/development.md) | 代码维护 | 代码结构、测试、提交和开发约束 |
-| [发布与安装包](docs/release.md) | 发布维护 | 构建 DMG/EXE、CI、签名和发布检查 |
-| [架构说明](docs/architecture.md) | 开发者 | 进程边界、数据流和协议边界 |
-| [Desktop REST API](docs/desktop-rest-api.md) | API 集成者 | 本机 REST/SSE 接口合同 |
-| [贡献指南](CONTRIBUTING.md) | 项目贡献 | 问题报告、代码提交和验证 |
-| [安全策略](SECURITY.md) | 安全维护 | 安全边界、漏洞报告方式 |
-
-## 仓库结构
-
-```text
-RelayA/
-├── src/backend/cmd/relay-hub/       # 本机 Hub 入口
-├── src/backend/cmd/relay-mcp/       # MCP stdio 入口
-├── src/backend/mcpserver/           # MCP Tool 注册
-├── src/backend/domain/              # 领域模型和状态转换
-├── src/backend/application/         # 用例、任务投递、执行协调
-├── src/backend/infrastructure/      # REST、Local RPC、SQLite、Provider
-├── src/backend/platform/             # 事件总线、局域网、运行时路径
-├── src/frontend/                    # React Desktop UI
-├── desktop/                         # Electron 壳和 electron-builder 配置
-├── scripts/                         # 桌面包构建脚本
-├── tests/                           # 后端测试
-├── docs/                            # 使用、开发、发布和 API 文档
-├── Makefile                         # 常用开发命令
-└── .github/workflows/               # CI 发布工作流
-```
-
-## 开发入口
-
-最小开发命令：
+Use Node.js 22.12 or later and npm. From the repository root, install the frontend and Electron dependencies, then open the demo.
 
 ```bash
-make deps
-make test
-make build
-make frontend-deps
-cd src/frontend && npm run build
+npm --prefix src/frontend ci
+npm --prefix desktop ci
+npm --prefix src/frontend run demo
 ```
 
-完整流程见 [开发与工程流程](docs/development.md)。代码提交规范见 [贡献指南](CONTRIBUTING.md)。
+The demo builds the frontend and opens a visible Electron window with **20 tasks, 14 members, and 2 agents**. Its local mock API simulates acceptance, execution, cancellation, settings, and file downloads. Agent execution is simulated, and task data lives in memory. You can explore it without starting the Go Hub or installing agent CLIs.
 
-## 许可证
+Use the **演示** menu to reset the sample data, add an incoming task, or simulate a loading failure. See the [development quick-start guide](docs/quick-start.md) for more demo scenarios.
 
-本项目使用 [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0/)。它允许在非商业目的下使用、修改和再分发，但不允许商业用途。
+## Run from source
 
-这是一种 source-available（源码可见）许可证，不是 OSI 认可的 Open Source license。商业使用需要先取得版权持有者的单独书面许可。完整条款见 [LICENSE](LICENSE)。
+RelayA is in early development, with the application version currently set to `0.1.0`.
+
+### Prerequisites
+
+- **Go 1.26 or later** for the Hub and MCP binaries.
+- **Node.js 22.12 or later**, npm, and Make for frontend development and desktop packaging.
+- **Codex CLI or Claude Code**, installed and authenticated on the computer that will execute real tasks.
+- **Two computers on the same LAN** for a cross-computer handoff.
+
+```bash
+git clone https://github.com/RyzeAngler/RelayA.git
+cd RelayA
+make deps
+make frontend-deps
+make desktop-deps
+make build
+```
+
+### Start the Hub and desktop
+
+Run each command block in a separate terminal from the repository root.
+
+**1. Start the Go Hub.**
+
+```bash
+make backend
+```
+
+**2. Start the frontend development server.**
+
+```bash
+VITE_RELAYA_API_TOKEN=relaya-development-token npm --prefix src/frontend run dev
+```
+
+**3. Open the Electron desktop.**
+
+```bash
+RELAYA_DEV_URL=http://localhost:5173 \
+RELAYA_DEV_API_TOKEN=relaya-development-token \
+npm --prefix desktop run dev
+```
+
+These shell examples use macOS/Linux syntax. The development Hub listens on `127.0.0.1:9090` and stores data under `var/`. Both frontend and Electron tokens must match the Hub's `RELAYA_API_TOKEN` setting. Electron connects to this running Hub and provides the native project-directory picker.
+
+For browser-only development, open [localhost:5173](http://localhost:5173). Use Electron for the complete directory-selection and execution flow. The [development quick-start guide](docs/quick-start.md) includes PowerShell equivalents and configurable paths.
+
+### Connect two computers
+
+1. Start RelayA on both computers.
+2. Open **Settings → LAN connection** (`设置 → 局域网连接`). Generate a network key on one computer, copy it to the other, and save the connection on both. A key is 64 hexadecimal characters.
+3. Check that the peer is connected and appears in **Organization** (`组织`).
+4. Install and authenticate Codex CLI or Claude Code on the receiving computer, then refresh detection in **Agents** (`智能体`).
+5. Register the sender's MCP bridge, send a task, and complete the review and execution steps on the receiving desktop.
+
+RelayA stores task state and files locally and exchanges them directly between Hubs over an authenticated, encrypted LAN connection. Delivery queues persist locally and retry interrupted transfers. The agent CLI connects to its configured model provider during execution.
+
+### Connect your agent through MCP
+
+For a source checkout on macOS/Linux, register the built bridge with your agent using the commands below. Run these from the repository root while the Hub is running.
+
+**Codex CLI**
+
+```bash
+codex mcp add relaya -- "$PWD/bin/relay-mcp" -ipc "$PWD/var/relaya.sock"
+```
+
+**Claude Code**
+
+```bash
+claude mcp add relaya --scope user -- "$PWD/bin/relay-mcp" -ipc "$PWD/var/relaya.sock"
+```
+
+Restart the client or reload its MCP configuration, then ask it to find a recipient with `team_members` and create a task with `team_delegate`.
+
+```text
+Find Lin in the RelayA organization and send them a task to review the project's
+release checklist. Ask for a summary of missing checks and a Markdown report.
+Wait for the task result.
+```
+
+| MCP tools | Purpose |
+| --- | --- |
+| `team_profile`, `team_members`, `team_agents` | Read local identity, discover members, and inspect local agents |
+| `team_delegate` | Create a task for a specific member |
+| `team_tasks`, `team_task` | List tasks and read task details |
+| `team_task_wait`, `team_task_cancel` | Wait for completion or cancel a task you sent |
+
+The MCP bridge uses stdio and connects to the Hub through private local IPC. Packaged applications use their bundled `relay-mcp` and the desktop's default IPC endpoint. The [MCP guide](docs/mcp.md) includes configuration examples for Windows, packaged apps, and other MCP clients.
+
+### Build desktop installers
+
+The packaging pipeline targets macOS DMG for Apple Silicon and Intel, and Windows NSIS for x64. Run the matching target on a macOS or Windows build host.
+
+```bash
+make package-mac
+# On a Windows build host with Make available
+make package-windows
+```
+
+Installers bundle Electron, the frontend, `relay-hub`, and `relay-mcp`. Installed apps use the local agent CLI for execution. Build output goes to `release/`. The current macOS packaging configuration skips code signing and notarization. See the [release guide](docs/release.md) for platform setup and installation details.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Agent["Sender's Codex / Claude Code"] -->|MCP stdio| MCP[relay-mcp]
+    MCP -->|Private local IPC| Hub["Sender's Go Hub"]
+    Hub <-->|Encrypted LAN| Peer["Recipient's Go Hub"]
+    UI[Electron + React desktop] <-->|REST + SSE| Peer
+    Peer -->|Selected project directory| CLI[Local Codex / Claude Code]
+    CLI -->|Summary + result files| Peer
+```
+
+Each computer runs a Go Hub that owns SQLite persistence, task delivery, file transfers, and agent execution. Electron hosts the React interface and manages the packaged Hub process. The MCP bridge forwards agent tool calls to the local Hub.
+
+The frontend uses React 19, TypeScript, and React Flow. The desktop shell uses Electron 39. Backend entry points live in `src/backend/cmd/`, the UI in `src/frontend/`, and desktop integration in `desktop/`. See the [architecture guide](docs/architecture.md) for process boundaries and data flow.
+
+## Documentation and contributing
+
+| Guide | Contents |
+| --- | --- |
+| [User guide](docs/user-guide.md) | Desktop setup and a two-computer task handoff |
+| [Development quick start](docs/quick-start.md) | Source setup, demo, and local integration |
+| [MCP guide](docs/mcp.md) | Client configuration, tools, and task inputs |
+| [Troubleshooting](docs/troubleshooting.md) | Startup, discovery, execution, and transfer issues |
+| [Development guide](docs/development.md) | Engineering workflow and verification commands |
+| [Desktop REST API](docs/desktop-rest-api.md) | Local API and event stream |
+| [Release guide](docs/release.md) | Installer builds and release workflow |
+
+The linked guides currently use Chinese. See the [contribution guide](CONTRIBUTING.md) to get involved, use [GitHub Issues](https://github.com/RyzeAngler/RelayA/issues) for bug reports, and follow the [security policy](SECURITY.md) to report vulnerabilities.
+
+## License
+
+RelayA is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE). Use, modification, and redistribution are subject to its noncommercial terms. Commercial use requires separate permission from the copyright holder.

@@ -30,7 +30,7 @@ func New(hub HubClient, version string) (*Server, error) {
 		return nil, fmt.Errorf("mcp Hub client is required")
 	}
 	if version == "" {
-		version = "dev"
+		return nil, fmt.Errorf("mcp server version is required")
 	}
 	server := &Server{
 		hub:    hub,

@@ -100,6 +100,8 @@ npm run build
 7. 关闭并重新启动应用，确认数据仍在；
 8. 升级到新版本，确认用户数据没有被安装目录覆盖。
 
+首版 schema 发生变化时，升级测试前必须使用全新的用户数据目录，或先备份并移走旧的 `data/` 目录。当前版本会明确拒绝旧 schema，不会自动迁移或删除旧任务数据。
+
 可选地生成校验文件：
 
 ```bash
@@ -108,7 +110,7 @@ shasum -a 256 release/* > release/SHA256SUMS
 
 ## 5. CI 发布
 
-`.github/workflows/desktop-release.yml` 包含 macOS、Windows 构建任务和 GitHub Release 发布任务。推送 `v*` 标签后，CI 会构建 DMG/EXE、上传构建 Artifact，并将安装包自动附加到对应的 GitHub Release。手动触发 workflow 只执行构建，不自动创建 Release。
+`.github/workflows/desktop-release.yml` 包含 Go/前端质量门禁、macOS/Windows 构建任务和 GitHub Release 发布任务。质量门禁通过后才允许 release job 发布；推送 `v*` 标签后，CI 会构建 DMG/EXE、上传构建 Artifact，并将安装包自动附加到对应的 GitHub Release。手动触发 workflow 只执行质量检查和构建，不自动创建 Release。
 
 发布顺序：
 
@@ -119,7 +121,7 @@ shasum -a 256 release/* > release/SHA256SUMS
 5. 从 GitHub Release 下载安装包做冒烟测试；
 6. 记录已知限制和不兼容变化。
 
-当前 CI 没有配置 Apple 公证、macOS 签名或 Windows 代码签名。未签名安装包可能触发系统安全提示；正式对外分发前应由发布者补齐证书、密钥保管和签名验证流程。
+当前 RelayA macOS 包明确跳过 Apple 代码签名和公证，安装者需要在本机安全设置中自行允许运行。该选择不影响 RelayA 的运行逻辑，但不应把这类产物标记为已通过 Gatekeeper 的正式发布包。
 
 ## 6. 安装包运行时
 
@@ -131,7 +133,7 @@ Electron 启动时会：
 4. 等待 `/api/v1/health` 成功；
 5. 打开 React Desktop 页面。
 
-MCP Client 需要单独按配置启动安装包内的 `relay-mcp`。它默认寻找与 Desktop 相同用户数据目录中的 `data/relaya.sock`，所以 MCP 配置不应指向源码目录或开发环境 `var/`。
+MCP Client 需要单独按配置启动安装包内的 `relay-mcp`。macOS 默认寻找与 Desktop 相同用户数据目录中的 `data/relaya.sock`；Windows 默认连接当前用户的 `\\.\pipe\relaya-hub`。因此安装包 MCP 配置不应指向源码目录或开发环境 `var/`。
 
 ## 7. 升级和卸载
 

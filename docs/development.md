@@ -91,7 +91,7 @@ go test -race ./src/backend/... ./tests/backend/...
 
 ## 5. 数据库和协议变更
 
-- SQLite schema 变更必须能在空数据库启动，也必须考虑已有用户数据库。
+- SQLite schema 变更必须能在空数据库启动。项目当前仍处于首版开发期，正式 schema 变更直接调整模型并重建开发数据库，不添加旧 schema 迁移或兼容分支。
 - 删除用户数据库不能替代迁移修复。
 - API 字段改变时同步更新 `docs/desktop-rest-api.md` 和前端类型。
 - Hub 消息改变时同步更新协议模型、幂等测试和恢复测试。
@@ -104,7 +104,7 @@ go test -race ./src/backend/... ./tests/backend/...
 1. 配置相同连接口令。
 2. 确认双方能在 Team/Settings 互相发现。
 3. A 通过 MCP 创建一个无敏感信息的任务。
-4. B 在 Inbox 接受并选择本机 Agent。
+4. B 在 Inbox 接受任务，选择本机项目目录和 Agent 后执行。
 5. 确认 B 执行、A 收到终态和结果。
 6. 断开网络后再次测试待投递消息的重试。
 7. 重启接收方后确认已收到的任务不会重复创建。

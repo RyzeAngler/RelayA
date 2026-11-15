@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -25,24 +26,19 @@ const (
 type MCPService struct {
 	repo      DesktopRepository
 	tasks     *TaskService
-	artifacts *ArtifactService
+	artifacts ArtifactRegistrar
 	clock     Clock
 }
 
 // NewMCPService constructs the narrow Agent collaboration facade.
-func NewMCPService(repo DesktopRepository, tasks *TaskService, clock Clock) *MCPService {
+func NewMCPService(repo DesktopRepository, tasks *TaskService, artifacts ArtifactRegistrar, clock Clock) (*MCPService, error) {
+	if repo == nil || tasks == nil || artifacts == nil {
+		return nil, fmt.Errorf("MCP service dependencies are required")
+	}
 	if clock == nil {
 		clock = SystemClock{}
 	}
-	return &MCPService{repo: repo, tasks: tasks, clock: clock}
-}
-
-// SetArtifactService enables local file references in existing context items.
-// It does not add a separate MCP tool or expose the local filesystem broadly.
-func (s *MCPService) SetArtifactService(service *ArtifactService) {
-	if s != nil {
-		s.artifacts = service
-	}
+	return &MCPService{repo: repo, tasks: tasks, artifacts: artifacts, clock: clock}, nil
 }
 
 // Profile returns the local Hub identity visible to an MCP client.
@@ -52,11 +48,18 @@ func (s *MCPService) Profile(ctx context.Context) (LocalNodeView, error) {
 
 // Members lists people known to the local Hub.
 func (s *MCPService) Members(ctx context.Context, input MCPMembersInput) (TeamMemberPage, error) {
-	return (&DesktopService{repo: s.repo}).TeamMembers(ctx, TeamMemberFilter{
+	filter := TeamMemberFilter{
 		Query: input.Query, PresenceStatus: input.PresenceStatus,
 		CanReceiveTasks: input.CanReceiveTasks, Page: input.Page,
 		PageSize: input.PageSize, Sort: input.Sort,
-	})
+	}
+	if err := normalizePage(&filter.Page, &filter.PageSize); err != nil {
+		return TeamMemberPage{}, err
+	}
+	if filter.PresenceStatus != "" && filter.PresenceStatus != "online" && filter.PresenceStatus != "offline" {
+		return TeamMemberPage{}, fmt.Errorf("unsupported presence status: %w", ErrInvalidArgument)
+	}
+	return s.repo.ListTeamMembers(ctx, filter)
 }
 
 // Agents lists selectable Agent endpoints registered on this Hub. Remote
@@ -103,7 +106,8 @@ func (s *MCPService) Delegate(ctx context.Context, input MCPDelegateInput) (MCPT
 	}
 
 	contextItems := append([]contextbundle.Item(nil), input.ContextItems...)
-	if err := s.prepareLocalArtifacts(ctx, contextItems); err != nil {
+	registeredArtifactIDs, err := s.prepareLocalArtifacts(ctx, contextItems)
+	if err != nil {
 		return MCPTaskCreated{}, err
 	}
 	contextValue := contextbundle.NewBundle(input.ContextSummary, contextItems, s.clock.Now())
@@ -113,12 +117,14 @@ func (s *MCPService) Delegate(ctx context.Context, input MCPDelegateInput) (MCPT
 		PreferredAgentID: preferredAgentID, Title: title, Description: input.Description,
 		ExpectedOutput: input.ExpectedOutput,
 		Execution: task.ExecutionSpec{
-			WorkingDir: input.WorkingDir, TimeoutSeconds: input.TimeoutSeconds,
-			OutputSchema: append(json.RawMessage(nil), input.OutputSchema...),
+			TimeoutSeconds: input.TimeoutSeconds,
 		},
 		Context: contextValue,
 	})
 	if err != nil {
+		if cleanupErr := s.cleanupLocalArtifacts(ctx, registeredArtifactIDs); cleanupErr != nil {
+			return MCPTaskCreated{}, errors.Join(err, cleanupErr)
+		}
 		return MCPTaskCreated{}, err
 	}
 	return MCPTaskCreated{
@@ -127,12 +133,16 @@ func (s *MCPService) Delegate(ctx context.Context, input MCPDelegateInput) (MCPT
 	}, nil
 }
 
-func (s *MCPService) prepareLocalArtifacts(ctx context.Context, items []contextbundle.Item) error {
-	if s.artifacts == nil {
-		return nil
+func (s *MCPService) prepareLocalArtifacts(ctx context.Context, items []contextbundle.Item) ([]identity.ArtifactID, error) {
+	registeredIDs := make([]identity.ArtifactID, 0)
+	fail := func(err error) ([]identity.ArtifactID, error) {
+		if cleanupErr := s.cleanupLocalArtifacts(ctx, registeredIDs); cleanupErr != nil {
+			return nil, errors.Join(err, cleanupErr)
+		}
+		return nil, err
 	}
 	for index := range items {
-		if items[index].Kind != contextbundle.KindFileReference && items[index].Kind != contextbundle.KindArtifact {
+		if items[index].Kind != contextbundle.KindArtifact {
 			continue
 		}
 		var metadata struct {
@@ -140,13 +150,20 @@ func (s *MCPService) prepareLocalArtifacts(ctx context.Context, items []contextb
 			Name     string `json:"name"`
 			MIMEType string `json:"mime_type"`
 		}
-		if len(items[index].MetadataJSON) == 0 || json.Unmarshal(items[index].MetadataJSON, &metadata) != nil || strings.TrimSpace(metadata.Path) == "" {
-			continue
+		if len(items[index].MetadataJSON) == 0 {
+			return fail(fmt.Errorf("artifact context item %q must include a local path: %w", items[index].Title, ErrInvalidArgument))
+		}
+		if err := json.Unmarshal(items[index].MetadataJSON, &metadata); err != nil {
+			return fail(fmt.Errorf("decode artifact context item %q metadata: %w", items[index].Title, err))
+		}
+		if strings.TrimSpace(metadata.Path) == "" {
+			return fail(fmt.Errorf("artifact context item %q must include a local path: %w", items[index].Title, ErrInvalidArgument))
 		}
 		registered, err := s.artifacts.RegisterLocal(ctx, metadata.Path, metadata.Name, metadata.MIMEType, nil)
 		if err != nil {
-			return fmt.Errorf("register context artifact %q: %w", metadata.Path, err)
+			return fail(fmt.Errorf("register context artifact %q: %w", metadata.Path, err))
 		}
+		registeredIDs = append(registeredIDs, registered.ID)
 		items[index].ArtifactID = &registered.ID
 		items[index].URI = ""
 		encoded, err := json.Marshal(struct {
@@ -158,20 +175,46 @@ func (s *MCPService) prepareLocalArtifacts(ctx context.Context, items []contextb
 			Availability string `json:"availability"`
 		}{FileID: string(registered.ID), Name: registered.Name, MIMEType: registered.MIMEType, SizeBytes: registered.SizeBytes, SHA256: registered.SHA256, Availability: "ready"})
 		if err != nil {
-			return err
+			return fail(err)
 		}
 		items[index].MetadataJSON = encoded
 	}
-	return nil
+	return registeredIDs, nil
+}
+
+func (s *MCPService) cleanupLocalArtifacts(ctx context.Context, ids []identity.ArtifactID) error {
+	var cleanupErr error
+	for index := len(ids) - 1; index >= 0; index-- {
+		if err := s.artifacts.DeleteLocal(ctx, ids[index]); err != nil {
+			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("delete unbound context artifact %s: %w", ids[index], err))
+		}
+	}
+	return cleanupErr
 }
 
 // Tasks lists task projections scoped to the local person's inbox or sent
 // mailbox.
 func (s *MCPService) Tasks(ctx context.Context, input MCPTasksInput) (TaskPage, error) {
-	return (&DesktopService{repo: s.repo}).Tasks(ctx, TaskListFilter{
+	filter := TaskListFilter{
 		Mailbox: input.Mailbox, StatusGroups: input.StatusGroups,
 		Page: input.Page, PageSize: input.PageSize, Sort: input.Sort,
-	})
+	}
+	if filter.Mailbox != "inbox" && filter.Mailbox != "sent" {
+		return TaskPage{}, fmt.Errorf("mailbox must be inbox or sent: %w", ErrInvalidArgument)
+	}
+	if err := normalizePage(&filter.Page, &filter.PageSize); err != nil {
+		return TaskPage{}, err
+	}
+	for _, value := range filter.StatusGroups {
+		if !validStatusGroup(value) {
+			return TaskPage{}, fmt.Errorf("unsupported status group %q: %w", value, ErrInvalidArgument)
+		}
+	}
+	personID, _, _, err := s.repo.GetLocalProfile(ctx)
+	if err != nil {
+		return TaskPage{}, err
+	}
+	return s.repo.ListTaskViews(ctx, personID, filter)
 }
 
 // Task returns one task projection visible to the local person.
@@ -194,6 +237,9 @@ func (s *MCPService) Wait(ctx context.Context, input MCPTaskWaitInput) (MCPTaskW
 	if strings.TrimSpace(input.TaskID) == "" {
 		return MCPTaskWaitResult{}, fmt.Errorf("task_id is required: %w", ErrInvalidArgument)
 	}
+	if input.TimeoutSeconds < 0 {
+		return MCPTaskWaitResult{}, fmt.Errorf("timeout_seconds cannot be negative: %w", ErrInvalidArgument)
+	}
 	waitTimeout := defaultMCPWaitTimeout
 	if input.TimeoutSeconds > 0 {
 		waitTimeout = time.Duration(input.TimeoutSeconds) * time.Second
@@ -215,6 +261,7 @@ func (s *MCPService) Wait(ctx context.Context, input MCPTaskWaitInput) (MCPTaskW
 		timer := time.NewTimer(mcpPollInterval)
 		select {
 		case <-waitCtx.Done():
+			timer.Stop()
 			if waitCtx.Err() == context.DeadlineExceeded {
 				return MCPTaskWaitResult{Task: detail, TimedOut: true}, nil
 			}
@@ -258,7 +305,7 @@ func parseMCPProvider(value string) (*agent.Provider, error) {
 	switch value {
 	case string(agent.ProviderCodex):
 		provider = agent.ProviderCodex
-	case string(agent.ProviderClaudeCode):
+	case "claude":
 		provider = agent.ProviderClaudeCode
 	default:
 		return nil, fmt.Errorf("unsupported preferred_provider: %w", ErrInvalidArgument)

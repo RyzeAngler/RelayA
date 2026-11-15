@@ -101,3 +101,9 @@ func TestNewRejectsNilHub(t *testing.T) {
 		t.Fatalf("New(nil) error = %v, want an error", err)
 	}
 }
+
+func TestNewRejectsEmptyVersion(t *testing.T) {
+	if _, err := mcpserver.New(&recordingHub{}, ""); err == nil {
+		t.Fatalf("New empty version error = %v, want an error", err)
+	}
+}

@@ -2,7 +2,6 @@
 package result
 
 import (
-	"encoding/json"
 	"time"
 
 	"github.com/relaya/relaya/src/backend/domain/identity"
@@ -24,12 +23,11 @@ const (
 
 // Bundle is the structured result of one task attempt.
 type Bundle struct {
-	ID             identity.BundleID  `json:"id"`
-	AttemptID      identity.AttemptID `json:"attempt_id"`
-	Summary        string             `json:"summary"`
-	StructuredJSON json.RawMessage    `json:"structured_json,omitempty"`
-	Items          []Item             `json:"items"`
-	CreatedAt      time.Time          `json:"created_at"`
+	ID        identity.BundleID  `json:"id"`
+	AttemptID identity.AttemptID `json:"attempt_id"`
+	Summary   string             `json:"summary"`
+	Items     []Item             `json:"items"`
+	CreatedAt time.Time          `json:"created_at"`
 }
 
 // Item is one ordered result detail.

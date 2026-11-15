@@ -1,8 +1,10 @@
 package wire
 
 import (
+	"github.com/relaya/relaya/src/backend/domain/agent"
 	"github.com/relaya/relaya/src/backend/domain/contextbundle"
 	"github.com/relaya/relaya/src/backend/domain/event"
+	"github.com/relaya/relaya/src/backend/domain/result"
 	"github.com/relaya/relaya/src/backend/domain/task"
 )
 
@@ -14,5 +16,7 @@ type TaskStatePayload struct {
 	Task    *task.Task            `json:"task"`
 	Context *contextbundle.Bundle `json:"context,omitempty"`
 	Attempt *task.Attempt         `json:"attempt,omitempty"`
+	Session *agent.Session        `json:"session,omitempty"`
+	Result  *result.Bundle        `json:"result,omitempty"`
 	Event   *event.Event          `json:"event,omitempty"`
 }

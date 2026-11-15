@@ -38,18 +38,19 @@ http://127.0.0.1:{port}/api/v1
 生产环境必须满足：
 
 - 只绑定 `127.0.0.1` 或使用等价的本机安全传输。
-- API Token 默认关闭；如配置 `RELAYA_API_TOKEN`，所有非 health 请求必须携带相同的 Bearer Token。
+- 正式运行必须配置 API Token；Electron 每次启动 Hub 时生成随机 Token，并通过受信任的 preload 注入 UI。
+- 所有非 health 请求必须同时满足：Host 是当前回环 HTTP 地址、Origin 为空或等于配置的允许 Origin，并携带正确的 Bearer Token。
 - 不允许局域网设备直接访问 Desktop API。
 
 ### 2.2 通用请求头
 
 | Header | 必填 | 说明 |
 |---|---:|---|
-| `Authorization: Bearer <token>` | 配置 Token 时是 | 本机 API 凭证；`health` 可豁免；未配置 Token 时不需要 |
+| `Authorization: Bearer <token>` | health 外必填 | 本机 API 凭证；Token 缺失或不匹配返回 `10003` |
 | `Accept: application/json` | 是 | SSE 和媒体接口除外 |
 | `Content-Type: application/json` | 写请求是 | 头像上传使用实际图片 MIME |
 | `X-Request-ID` | 否 | 客户端请求追踪 ID；缺失时由服务端生成 |
-| `Idempotency-Key` | 写请求是 | 防止重复接受、拒绝或保存 |
+| `Idempotency-Key` | 写请求是 | 防止重复接受、拒绝、执行或保存 |
 | `If-Match: "<revision>"` | 修改 Task/Settings 时是 | 资源的乐观并发版本 |
 
 ### 2.3 通用成功响应
@@ -114,10 +115,11 @@ http://127.0.0.1:{port}/api/v1
 | `20003` | `TASK_ALREADY_DECIDED` | 409 | Task 已被接受或拒绝 |
 | `20004` | `TASK_INPUT_FILES_UNAVAILABLE` | 409 | Task 输入文件尚未完整接收或校验失败 |
 | `30001` | `AGENT_NOT_FOUND` | 404 | Agent 不存在 |
-| `30002` | `AGENT_OFFLINE` | 409 | Agent 不在线，不能接受任务 |
+| `30002` | `AGENT_OFFLINE` | 409 | Agent 不在线，不能执行任务 |
 | `30003` | `AGENT_BUSY` | 409 | Agent 正忙且当前策略不允许排队 |
 | `30004` | `AGENT_NOT_LOCAL` | 409 | Agent 不属于当前设备 |
 | `30005` | `AGENT_DETECTION_FAILED` | 500 | Agent 主动检测失败 |
+| `30006` | `AGENT_UNAVAILABLE` | 409 | Agent 当前不可用于执行 |
 | `40001` | `MEMBER_NOT_FOUND` | 404 | 团队成员不存在 |
 | `40002` | `MEMBER_OFFLINE` | 409 | 团队成员离线 |
 | `40003` | `MEMBER_CANNOT_RECEIVE` | 409 | 团队成员当前不能接收任务 |
@@ -127,6 +129,8 @@ http://127.0.0.1:{port}/api/v1
 | `60001` | `MEDIA_NOT_FOUND` | 404 | 媒体不存在 |
 | `60002` | `MEDIA_NOT_READY` | 409 | 媒体尚未完成同步 |
 | `60003` | `MEDIA_INTEGRITY_ERROR` | 500 | 媒体完整性校验失败 |
+| `60004` | `ARTIFACT_NOT_READY` | 409 | 结果文件尚未完成接收或校验 |
+| `60005` | `ARTIFACT_INTEGRITY_ERROR` | 500 | 结果文件完整性校验失败 |
 | `70001` | `EVENT_CURSOR_EXPIRED` | 410 | SSE 恢复位置已过期，需要重新拉取页面数据 |
 
 ### 2.6 分页
@@ -165,6 +169,10 @@ page=1&page_size=20
 - 文件大小统一使用整数 `size_bytes`，格式化为 MB/KB 由前端完成。
 - 不存在的时间、当前任务、头像等字段返回 `null`，不返回空字符串。
 
+### 2.9 写请求幂等语义
+
+服务端先以 `Idempotency-Key + Method + Path + 请求体摘要` 原子登记处理中的请求，再执行业务操作。相同键、相同请求在完成后返回原始响应，并带 `Idempotency-Replayed: true`；相同键用于不同请求返回 `10009`。另一个请求在同一键仍处于处理中时返回 `503` 和 `10012`，不会重复执行，也不会伪造业务成功。处理标记会持久化到 SQLite；如果进程在业务操作后、响应保存前崩溃，重试仍会被拒绝并要求人工检查，不会再次执行可能已完成的副作用。
+
 ### 2.8 外部枚举
 
 #### Task 生命周期状态
@@ -175,7 +183,6 @@ pending_acceptance
 accepted
 starting
 running
-waiting_input
 completed
 rejected
 failed
@@ -187,7 +194,7 @@ cancelled
 | status | status_group |
 |---|---|
 | `queued`、`pending_acceptance` | `pending` |
-| `accepted`、`starting`、`running`、`waiting_input` | `running` |
+| `accepted`、`starting`、`running` | `running` |
 | `completed` | `completed` |
 | `rejected` | `rejected` |
 | `failed` | `failed` |
@@ -224,16 +231,19 @@ network_status: connected | disconnected | degraded
 | Inbox/Sent | GET | `/api/v1/tasks` | 按 mailbox 查询任务列表 |
 | Inbox/Sent | GET | `/api/v1/tasks/{task_id}` | 查询共享任务详情 |
 | Inbox | PATCH | `/api/v1/tasks/{task_id}` | 接受或拒绝任务 |
+| Inbox | POST | `/api/v1/tasks/{task_id}/attempts` | 选择本机项目并开始执行 |
+| Sent | POST | `/api/v1/tasks/{task_id}/cancel` | 请求取消本机发出的任务 |
 | Agents | GET | `/api/v1/local-agents` | 本机 Agent 列表 |
 | Agents | GET | `/api/v1/local-agents/{agent_id}` | 单个 Agent 最新状态 |
 | Agents | POST | `/api/v1/agent-detections` | 创建一次 Agent 检测 |
 | Settings | GET | `/api/v1/settings` | 查询全部设置 |
 | Settings | PATCH | `/api/v1/settings` | 保存设置或设置默认 Agent |
 | Settings | GET | `/api/v1/connection` | 查询局域网发现、口令指纹和已发现节点 |
-| Settings | PATCH | `/api/v1/connection` | 设置或替换局域网共享口令（口令只写入不读出） |
+| Settings | PATCH | `/api/v1/connection` | 设置或替换 256-bit 局域网网络密钥（密钥只写入不读出） |
 | Settings | DELETE | `/api/v1/connection` | 清除口令并停止局域网发现 |
 | Settings | PUT | `/api/v1/profile/avatar` | 上传或替换头像 |
 | 公共资源 | GET | `/api/v1/media/{media_id}` | 获取成员头像等本地媒体 |
+| 结果文件 | GET | `/api/v1/artifacts/{artifact_id}` | 下载当前用户有权访问且已校验完成的任务结果文件 |
 | 实时更新 | GET | `/api/v1/events/stream` | SSE 实时事件流 |
 
 ## 4. 全局接口
@@ -244,8 +254,8 @@ RelayA 不把局域网连接暴露为 Desktop REST 端口。REST 仍只绑定回
 
 发现和通信分成两层：
 
-1. 每个已配置口令的 RelayA 每 3 秒向 IPv4 组播地址发送 beacon。beacon 只包含 RelayA/Person/Device 标识、peer 端口和口令指纹，不包含口令。
-2. 收到相同指纹的 beacon 后，节点通过 peer TCP 端口建立连接，以 HMAC-SHA256 握手校验共享口令，并使用该口令派生的 AES-GCM 密钥加密长连接帧；连接上交换 `hello` 与 `heartbeat`。后续任务、Agent 和文件消息复用该连接的版本化 Hub 协议。
+1. 每个已配置网络密钥的 RelayA 每 3 秒向 IPv4 组播地址发送 beacon。beacon 只包含临时实例 nonce、peer 端口和版本信息，不包含人员、设备、Agent、密钥或密钥指纹。
+2. 收到 beacon 后，节点通过 peer TCP 端口建立连接，以 HMAC-SHA256 challenge-response 校验网络密钥，再用双方 Hub ID、握手 nonce 和确认 nonce 派生 AES-GCM 会话密钥加密长连接帧。身份和共享 Agent 只在加密通道内通过 `peer.snapshot` 交换。
 
 因此它不是共享数据库，也不是前端发起的“加入团队”；它是“组播发现 + 认证连接 + 心跳订阅”的本地网络存在性通道。没有配置口令时不发送 beacon，也不会接受 peer 会话。
 
@@ -502,7 +512,7 @@ Body：无。
 统计口径：
 
 - `pending_inbox`：当前用户作为接收方且状态为 `pending_acceptance` 的任务总数。
-- `running`：当前设备正在执行的 `accepted/starting/running/waiting_input` 任务数。
+- `running`：当前设备正在执行的 `accepted/starting/running` 任务数。
 - `completed_today`：按 Settings 时区计算、当前用户作为接收方且今日完成的任务数。
 - `sent_today`：按 Settings 时区计算、当前用户今日发出的任务数。
 - `recent_tasks`：当前用户作为发送方或接收方的任务，按 `updated_at DESC` 排序。
@@ -822,7 +832,14 @@ ETag: "2"
           "availability": "ready"
         }
       ],
-      "expected_result": "请输出一份完整的月度运营报告（PDF），页数控制在 15 页以内。"
+      "expected_result": "请输出一份完整的月度运营报告（PDF），页数控制在 15 页以内。",
+      "context_items": [
+        {
+          "kind": "fact",
+          "title": "报告范围",
+          "text": "仅覆盖 2026 年 7 月。"
+        }
+      ]
     },
     "sender": {
       "person_id": "person_a91d2b44",
@@ -843,7 +860,8 @@ ETag: "2"
     "revision": 2,
     "permissions": {
       "can_accept": true,
-      "can_reject": true
+      "can_reject": true,
+      "can_execute": false
     },
     "eligible_agents": [
       {
@@ -853,6 +871,12 @@ ETag: "2"
         "status": "online",
         "availability": "idle",
         "current_task_id": null,
+        "capabilities": {
+          "start": true,
+          "resume": true,
+          "cancel": true,
+          "stream_events": true
+        },
         "selectable": true,
         "unavailable_reason": null
       },
@@ -910,8 +934,7 @@ If-Match: "2"
 
 ```json
 {
-  "status": "accepted",
-  "assigned_agent_id": "agent_codex_01"
+  "status": "accepted"
 }
 ```
 
@@ -926,11 +949,9 @@ If-Match: "2"
 约束：
 
 - 此版本只允许把 `pending_acceptance` 更新为 `accepted` 或 `rejected`。
-- 接受时必须提供 `assigned_agent_id`；拒绝时不得提供。
+- 接受只负责认领任务，不选择 Agent、不创建 Attempt、不启动进程；请求中不得提供 `assigned_agent_id` 或项目路径。
 - 服务端从本机 Profile 推导操作人和设备，客户端不得传 `actor_id` 或 `device_id`。
-- Agent 必须属于本机设备并且 `selectable=true`。
-- Task、Attempt、Event 和可靠投递 Outbox 必须在同一数据库事务内提交。
-- 接受成功后，服务端异步启动 Agent；响应中的状态可以是 `accepted`，后续通过 SSE 变为 `starting/running`。
+- 接受成功后响应状态为 `accepted`，`permissions.can_execute=true`，客户端随后调用执行接口。接受 revision 只代表认领，不代表已经选择本机项目或启动 Provider。
 
 **Response Header**
 
@@ -948,10 +969,15 @@ ETag: "3"
     "task_id": "task_0824_0011",
     "status": "accepted",
     "status_group": "running",
-    "assigned_agent_id": "agent_codex_01",
+    "assigned_agent_id": null,
     "accepted_at": "2026-08-24T02:31:00Z",
     "updated_at": "2026-08-24T02:31:00Z",
-    "revision": 3
+    "revision": 3,
+    "permissions": {
+      "can_accept": false,
+      "can_reject": false,
+      "can_execute": true
+    }
   },
   "request_id": "req_01J60Y8W9SC47FQ9J3B4M6N2AZ"
 }
@@ -959,7 +985,90 @@ ETag: "3"
 
 **Codes**
 
-`0`、`10001`、`10002`、`10003`、`10004`、`10008`、`10009`、`20001`、`20002`、`20003`、`20004`、`30001`、`30002`、`30003`、`30004`、`10011`、`10012`、`10013`
+`0`、`10001`、`10002`、`10003`、`10004`、`10008`、`10009`、`20001`、`20002`、`20003`、`20004`、`10011`、`10012`、`10013`
+
+### 7.4 选择项目并开始执行
+
+接受成功后，接收方 Desktop 使用本机原生目录选择器选择项目目录，再调用此接口创建执行 Attempt。项目路径只在接收方本地使用，不能进入任务 wire 或返回给发起方。
+
+**Path**
+
+```text
+/api/v1/tasks/{task_id}/attempts
+```
+
+**Method**
+
+```text
+POST
+```
+
+**Request Headers**
+
+```text
+Content-Type: application/json
+Idempotency-Key: execute_task_0824_0011_01
+If-Match: "3"
+```
+
+**Request**
+
+```json
+{
+  "agent_id": "agent_codex_01",
+  "local_project_path": "/Users/you/Projects/report"
+}
+```
+
+Windows 示例：
+
+```json
+{
+  "agent_id": "agent_claude_01",
+  "local_project_path": "C:\\Users\\Alice\\Projects\\demo"
+}
+```
+
+约束：
+
+- Task 必须属于当前接收者、状态为 `accepted`，且尚未存在当前 Attempt。
+- `agent_id` 必须属于本机设备、在线、空闲并支持启动。
+- `local_project_path` 必须是本机存在的目录和平台合法绝对路径。
+- 所有输入文件必须已经 ready 并通过完整性校验。
+- Task、Attempt、Agent assignment 和 `starting` 状态在同一数据库事务内提交；路径不会写入跨节点 Task 快照。
+- 执行接口成功返回时状态为 `starting`，并已通过同一 revision 的 `task.start` 通知发起方；本机执行协调器随后推进 `running`。
+
+**Response — 200**
+
+返回完整 `TaskDetail`。成功响应中状态为 `starting`，`assigned_agent_id` 为所选 Agent，`permissions.can_execute=false`；这表示执行 Attempt 已持久化，Provider 进程尚不代表已经成功启动。
+
+**Codes**
+
+`0`、`10001`、`10002`、`10003`、`10004`、`10008`、`10009`、`10011`、`10012`、`10013`、`20001`、`20002`、`20004`、`30001`、`30002`、`30003`、`30004`、`30006`
+
+### 7.5 请求取消已发出任务
+
+取消只允许任务发起方调用。任务处于 `queued` 时会直接进入 `cancelled`；任务已经送达或执行中时只记录 `cancel_requested_at` 并发送取消请求，直到接收方确认 Provider 进程树停止后才进入 `cancelled`。
+
+**Path**
+
+```text
+/api/v1/tasks/{task_id}/cancel
+```
+
+**Method**
+
+```text
+POST
+```
+
+**Request Headers**
+
+```text
+Idempotency-Key: cancel_task_0824_0011_01
+```
+
+Body 为空。响应返回完整 `TaskDetail`，可用其 `status`、`cancel_requested_at` 和 `revision` 更新界面。目标方、已完成、已拒绝、已失败或已取消的任务不会被伪造为可取消。
 
 ## 8. Agents
 
@@ -1085,9 +1194,7 @@ GET
       "start": true,
       "resume": true,
       "cancel": true,
-      "stream_events": true,
-      "structured_output": true,
-      "human_input": true
+      "stream_events": true
     }
   },
   "request_id": "req_01J60Y8W9SC47FQ9J3B4M6N2AZ"
@@ -1446,6 +1553,40 @@ ETag: "sha256-5e884898..."
 
 `0`、`10003`、`60001`、`60002`、`60003`、`10011`、`10012`
 
+### 10.2 下载任务结果文件
+
+结果文件只允许通过任务详情中返回的 `artifact_id` 下载。服务端会再次确认当前本机用户是任务发起方或接收方、Artifact 状态为 `ready`，并在打开文件时校验大小和 SHA-256；发送方原始路径和接收方本地路径都不会进入响应。
+
+**Path**
+
+```text
+/api/v1/artifacts/{artifact_id}
+```
+
+**Method**
+
+```text
+GET
+```
+
+**Response — 200**
+
+成功响应为文件二进制，并支持 HTTP Range：
+
+```text
+Content-Type: text/plain
+Content-Disposition: attachment; filename*=UTF-8''result.txt
+Content-Length: 183420
+Cache-Control: private, max-age=3600
+ETag: "sha256-5e884898..."
+```
+
+`If-None-Match` 命中返回 `304 Not Modified`。文件大小或哈希不一致返回 `60005 ARTIFACT_INTEGRITY_ERROR`；文件尚未 ready 返回 `60004 ARTIFACT_NOT_READY`；不属于当前用户可见任务的 ID 统一返回资源不存在。
+
+**Codes**
+
+`0`、`10003`、`10004`、`10005`、`60004`、`60005`、`10011`、`10012`
+
 ## 11. 实时事件
 
 ### 11.1 订阅事件流
@@ -1519,6 +1660,8 @@ settings.updated
 
 如果 `Last-Event-ID` 已超过服务端事件保留窗口，建立连接时返回 HTTP 410 和 `code=70001`；客户端重新拉取页面快照后再订阅。
 
+如果客户端读取速度跟不上事件生产速度，服务端会关闭该 SSE 连接；客户端应保留最后收到的事件 ID，使用 `Last-Event-ID` 重连并从保留窗口补发。无法补发时按 HTTP 410 处理，重新拉取各页面快照。
+
 **Codes**
 
 `0`、`10001`、`10003`、`70001`、`10011`、`10012`
@@ -1563,8 +1706,10 @@ Desktop 不提供 `POST /api/v1/tasks`；否则会突破“任务只能由 Codex
 | Team 成员和详情 | `restapi/handlers.go`、`sqlite/desktop_queries.go` | 已实现 |
 | Inbox / Sent 任务列表和详情 | `restapi/handlers.go`、`application/desktop_service.go` | 已实现 |
 | Task 接受/拒绝、ETag、If-Match、幂等 | `restapi/handlers.go`、`application/task_service.go` | 已实现 |
+| 接收方项目目录、Agent assignment、`starting` 和 `task.start` | `restapi/handlers.go`、`application/desktop_service.go`、`application/task_service.go` | 已实现 |
 | Agents 和检测 | `restapi/handlers.go`、`provider/detector.go` | 已实现 |
 | Settings、头像和媒体 | `restapi/handlers.go`、SQLite repositories | 已实现 |
+| 结果 Artifact 下载、权限和完整性校验 | `restapi/handlers.go`、`application/desktop_service.go`、`sqlite/desktop_queries.go` | 已实现 |
 | LAN Connection 设置和节点摘要 | `restapi/handlers.go`、`platform/lan/manager.go` | 已实现 |
 | SSE 资源事件和有限游标恢复 | `restapi/events.go`、`platform/eventbus/bus.go` | 已实现 |
 | 正式模式静态文件和 SPA fallback | `restapi/server.go` 的 `StaticDir` | 已实现 |
@@ -1573,7 +1718,7 @@ Desktop 不提供 `POST /api/v1/tasks`；否则会突破“任务只能由 Codex
 
 1. 任务创建、查询、等待和取消由 `relay-mcp` 提供，不增加 `POST /api/v1/tasks`。
 2. Hub-to-Hub 任务可靠投递、ACK/Outbox 重试、输入文件传输和结果同步由 Hub 协议负责，不属于 Desktop REST；当前仍有 revision-gap 自动恢复和独立进度事件模型等限制，详见[架构说明](architecture.md)。
-3. API Token 当前是可选的本机联调凭证，不是账户认证系统；正式部署仍必须保持 REST 只绑定回环地址。
+3. API Token 是本机进程间凭证，不是账户认证系统；正式部署仍必须保持 REST 只绑定回环地址。源码开发可通过 Makefile 的显式开发 Token 和 `-allowed-origin` 联调。
 4. Desktop REST 不负责安装包更新、代码签名、公证或 Provider 安装。
 
 ## 14. 验收要点
@@ -1582,11 +1727,15 @@ Desktop 不提供 `POST /api/v1/tasks`；否则会突破“任务只能由 Codex
 - Team 搜索同时匹配姓名、设备名和完整 Person ID，分页总数正确。
 - Inbox 与 Sent 使用相同 Task ID 和详情模型。
 - 同一 Task 被两个窗口同时接受时，只允许一个 `If-Match` 请求成功。
+- 同一个 Agent 被两个并发执行请求选择时，只允许一个 Task 进入 `accepted/starting/running`；另一个请求返回 `30003 AGENT_BUSY`。
+- 执行请求成功返回 `starting`，Task assignment 和 `task.start` 使用连续 revision，不出现不可恢复的 revision gap。
+- 同一个幂等键的并发写请求最多执行一次；处理中重试返回 `10012`，完成后重试返回原始响应。
 - 离线、忙碌或非本机 Agent 不能被非法分配。
 - Settings 保存失败时不产生部分更新。
 - SSE 断线重连不丢失关键状态；Cursor 过期时可以通过重新拉取快照恢复。
 - 所有 JSON 错误均使用本文件定义的全局自定义 Code。
 - Desktop 中不存在创建任务或从 Team 页面发起转交的 REST 接口；这项能力属于 `relay-mcp`。
+- 结果文件只有在 `ready` 且通过本地大小/SHA-256 校验时才允许下载；输入文件仍只展示元数据。
 
 ## 15. 代码变更时的同步要求
 

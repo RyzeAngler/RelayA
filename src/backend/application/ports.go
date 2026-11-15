@@ -3,6 +3,7 @@ package application
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/relaya/relaya/src/backend/domain/agent"
@@ -15,16 +16,28 @@ import (
 	"github.com/relaya/relaya/src/backend/domain/wire"
 )
 
+// ErrExecutionAlreadyStarted means the accepted task already has an execution
+// attempt and cannot be started a second time.
+var ErrExecutionAlreadyStarted = errors.New("task execution has already started")
+
 // Repositories groups the repositories used inside one database transaction.
 type Repositories struct {
 	Tasks     TaskRepository
 	Attempts  AttemptRepository
+	Agents    AgentRepository
 	Sessions  SessionRepository
 	Contexts  ContextRepository
 	Results   ResultRepository
 	Artifacts ArtifactRepository
 	Events    EventRepository
 	Wire      WireRepository
+}
+
+// AgentRepository contains agent checks that must participate in task
+// transactions. Implementations must evaluate availability using the same
+// transaction connection passed to WithinTx.
+type AgentRepository interface {
+	EnsureExecutionAvailable(context.Context, identity.AgentID, identity.DeviceID) error
 }
 
 // SessionRepository persists one provider runtime session and its resumable
@@ -65,6 +78,7 @@ type ContextRepository interface {
 // ResultRepository persists structured results.
 type ResultRepository interface {
 	Insert(context.Context, result.Bundle) error
+	Get(context.Context, identity.BundleID) (result.Bundle, error)
 }
 
 // ArtifactRepository persists file metadata and transfer state. File bytes
@@ -73,11 +87,13 @@ type ArtifactRepository interface {
 	Insert(context.Context, *artifact.Artifact) error
 	Get(context.Context, identity.ArtifactID) (*artifact.Artifact, error)
 	Update(context.Context, *artifact.Artifact) error
+	Delete(context.Context, identity.ArtifactID) error
 }
 
 // EventRepository persists immutable task events.
 type EventRepository interface {
 	Insert(context.Context, *event.Event) error
+	Get(context.Context, identity.TaskID, uint64) (*event.Event, error)
 }
 
 // WireRepository persists Hub outbox and inbox messages.
@@ -89,8 +105,9 @@ type WireRepository interface {
 	MarkSent(context.Context, string, int, time.Time) error
 	MarkRetry(context.Context, string, int, *time.Time, wire.Status) error
 	MarkAcknowledged(context.Context, string, time.Time) error
+	SupersedeStream(context.Context, identity.HubID, string, string) error
 	SaveInboundAck(context.Context, string, wire.Ack) error
-	GetInboundAck(context.Context, string) (wire.Ack, bool)
+	GetInboundAck(context.Context, string) (wire.Ack, bool, error)
 }
 
 // WireTransport sends encrypted Hub envelopes and exposes received envelopes.
@@ -109,7 +126,7 @@ type Route struct {
 
 // RouteResolver resolves a person or device to the correct local peer.
 type RouteResolver interface {
-	ResolveTaskRoute(context.Context, identity.PersonID, *identity.AgentID) (Route, error)
+	ResolveTaskRoute(context.Context, identity.PersonID, *agent.Provider, *identity.AgentID) (Route, error)
 	HubForDevice(context.Context, identity.DeviceID) (identity.HubID, error)
 }
 

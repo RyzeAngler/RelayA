@@ -10,6 +10,25 @@ on:
       - "v*"
 
 jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22.x"
+          cache: npm
+          cache-dependency-path: src/frontend/package-lock.json
+      - run: go test ./... -count=1
+      - run: go vet ./...
+      - run: go test -race ./... -count=1
+      - run: npm --prefix src/frontend ci
+      - run: npm --prefix src/frontend test
+      - run: npm --prefix src/frontend run build
+
   macos:
     runs-on: macos-14
     steps:
@@ -55,7 +74,7 @@ jobs:
           path: release/*.exe
 
   release:
-    needs: [macos, windows]
+    needs: [quality, macos, windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

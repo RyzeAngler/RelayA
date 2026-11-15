@@ -5,7 +5,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     host: "0.0.0.0",
-    allowedHosts: ["terminal.local"],
+    allowedHosts: ["localhost", "127.0.0.1", "terminal.local"],
     proxy: {
       "/api": {
         target: "http://127.0.0.1:9090",

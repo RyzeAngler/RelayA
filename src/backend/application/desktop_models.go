@@ -3,30 +3,41 @@ package application
 import (
 	"context"
 	"errors"
+	"io"
 	"time"
 
+	"github.com/relaya/relaya/src/backend/domain/agent"
 	"github.com/relaya/relaya/src/backend/domain/identity"
 	"github.com/relaya/relaya/src/backend/domain/task"
 )
 
 var (
-	ErrNotFound             = errors.New("resource not found")
-	ErrInvalidArgument      = errors.New("invalid argument")
-	ErrForbidden            = errors.New("forbidden")
-	ErrRevisionConflict     = errors.New("revision conflict")
-	ErrTaskNotRecipient     = errors.New("task recipient does not match local profile")
-	ErrTaskAlreadyDecided   = errors.New("task was already accepted or rejected")
-	ErrTaskFilesUnavailable = errors.New("task input files are unavailable")
-	ErrAgentNotFound        = errors.New("agent not found")
-	ErrAgentOffline         = errors.New("agent is offline")
-	ErrAgentBusy            = errors.New("agent is busy")
-	ErrAgentNotLocal        = errors.New("agent does not belong to the local device")
-	ErrSettingsInvalid      = errors.New("settings are invalid")
-	ErrSettingsPathInvalid  = errors.New("settings path is unavailable")
-	ErrIdempotencyConflict  = errors.New("idempotency key conflict")
-	ErrMediaIntegrity       = errors.New("media integrity check failed")
-	ErrSessionMismatch      = errors.New("provider session does not match task attempt")
-	ErrSessionNotResumable  = errors.New("provider session is not resumable")
+	ErrNotFound                = errors.New("resource not found")
+	ErrInvalidArgument         = errors.New("invalid argument")
+	ErrForbidden               = errors.New("forbidden")
+	ErrRevisionConflict        = errors.New("revision conflict")
+	ErrTaskNotRecipient        = errors.New("task recipient does not match local profile")
+	ErrTaskAlreadyDecided      = errors.New("task was already accepted or rejected")
+	ErrTaskFilesUnavailable    = errors.New("task input files are unavailable")
+	ErrAgentNotFound           = errors.New("agent not found")
+	ErrAgentOffline            = errors.New("agent is offline")
+	ErrAgentBusy               = errors.New("agent is busy")
+	ErrAgentUnavailable        = errors.New("agent is unavailable")
+	ErrAgentNotLocal           = errors.New("agent does not belong to the local device")
+	ErrSettingsInvalid         = errors.New("settings are invalid")
+	ErrSettingsPathInvalid     = errors.New("settings path is unavailable")
+	ErrIdempotencyConflict     = errors.New("idempotency key conflict")
+	ErrIdempotencyInProgress   = errors.New("idempotency request is still in progress")
+	ErrMediaIntegrity          = errors.New("media integrity check failed")
+	ErrArtifactNotReady        = errors.New("artifact is not ready")
+	ErrArtifactIntegrity       = errors.New("artifact integrity check failed")
+	ErrLocalStateLost          = errors.New("local execution state is unavailable")
+	ErrSessionMismatch         = errors.New("provider session does not match task attempt")
+	ErrSessionNotResumable     = errors.New("provider session is not resumable")
+	ErrSessionNotActive        = errors.New("provider session is not active")
+	ErrSessionProcessUntracked = errors.New("provider session process is untracked")
+	ErrExecutionLeaseLost      = errors.New("execution lease is no longer owned")
+	ErrExecutionNotRunnable    = errors.New("execution attempt is no longer runnable")
 )
 
 type PersonRef struct {
@@ -91,12 +102,10 @@ type CurrentTaskRef struct {
 }
 
 type AgentCapabilitiesView struct {
-	Start            bool `json:"start"`
-	Resume           bool `json:"resume"`
-	Cancel           bool `json:"cancel"`
-	StreamEvents     bool `json:"stream_events"`
-	StructuredOutput bool `json:"structured_output"`
-	HumanInput       bool `json:"human_input"`
+	Start        bool `json:"start"`
+	Resume       bool `json:"resume"`
+	Cancel       bool `json:"cancel"`
+	StreamEvents bool `json:"stream_events"`
 }
 
 type LocalAgentView struct {
@@ -205,33 +214,76 @@ type TaskInputFileView struct {
 	Availability string `json:"availability"`
 }
 
+type TaskContextItemView struct {
+	Kind  string `json:"kind"`
+	Title string `json:"title"`
+	Text  string `json:"text,omitempty"`
+	URI   string `json:"uri,omitempty"`
+}
+
 type TaskPayloadView struct {
-	Title          string              `json:"title"`
-	Description    string              `json:"description"`
-	InputFiles     []TaskInputFileView `json:"input_files"`
-	ExpectedResult string              `json:"expected_result"`
+	Title          string                `json:"title"`
+	Description    string                `json:"description"`
+	InputFiles     []TaskInputFileView   `json:"input_files"`
+	ExpectedResult string                `json:"expected_result"`
+	ContextItems   []TaskContextItemView `json:"context_items"`
 }
 
 type TaskPermissions struct {
-	CanAccept bool `json:"can_accept"`
-	CanReject bool `json:"can_reject"`
+	CanAccept  bool `json:"can_accept"`
+	CanReject  bool `json:"can_reject"`
+	CanExecute bool `json:"can_execute"`
 }
 
 type TaskDetailView struct {
-	TaskID          string           `json:"task_id"`
-	Payload         TaskPayloadView  `json:"payload"`
-	Sender          PersonRef        `json:"sender"`
-	Recipient       PersonRef        `json:"recipient"`
-	CreatedAt       time.Time        `json:"created_at"`
-	ReceivedAt      *time.Time       `json:"received_at"`
-	UpdatedAt       time.Time        `json:"updated_at"`
-	Status          string           `json:"status"`
-	StatusGroup     string           `json:"status_group"`
-	AssignedAgentID *string          `json:"assigned_agent_id"`
-	AcceptedAt      *time.Time       `json:"accepted_at,omitempty"`
-	Revision        uint64           `json:"revision"`
-	Permissions     TaskPermissions  `json:"permissions"`
-	EligibleAgents  []LocalAgentView `json:"eligible_agents,omitempty"`
+	TaskID            string           `json:"task_id"`
+	Payload           TaskPayloadView  `json:"payload"`
+	Sender            PersonRef        `json:"sender"`
+	Recipient         PersonRef        `json:"recipient"`
+	CreatedAt         time.Time        `json:"created_at"`
+	ReceivedAt        *time.Time       `json:"received_at"`
+	UpdatedAt         time.Time        `json:"updated_at"`
+	Status            string           `json:"status"`
+	StatusGroup       string           `json:"status_group"`
+	AssignedAgentID   *string          `json:"assigned_agent_id"`
+	AcceptedAt        *time.Time       `json:"accepted_at,omitempty"`
+	CancelRequestedAt *time.Time       `json:"cancel_requested_at,omitempty"`
+	Revision          uint64           `json:"revision"`
+	Permissions       TaskPermissions  `json:"permissions"`
+	EligibleAgents    []LocalAgentView `json:"eligible_agents,omitempty"`
+	Outcome           *TaskOutcomeView `json:"outcome,omitempty"`
+}
+
+type TaskOutcomeView struct {
+	Status      string           `json:"status"`
+	Summary     string           `json:"summary,omitempty"`
+	Items       []ResultItemView `json:"items,omitempty"`
+	Artifacts   []ResultArtifact `json:"artifacts,omitempty"`
+	Failure     *FailureView     `json:"failure,omitempty"`
+	StartedAt   *time.Time       `json:"started_at,omitempty"`
+	CompletedAt *time.Time       `json:"completed_at,omitempty"`
+}
+
+type ResultItemView struct {
+	ID         string  `json:"id"`
+	Ordinal    int     `json:"ordinal"`
+	Kind       string  `json:"kind"`
+	Title      string  `json:"title"`
+	Content    string  `json:"content"`
+	ArtifactID *string `json:"artifact_id,omitempty"`
+}
+
+type ResultArtifact struct {
+	ArtifactID   string `json:"artifact_id"`
+	Name         string `json:"name"`
+	MIMEType     string `json:"mime_type"`
+	SizeBytes    int64  `json:"size_bytes"`
+	Availability string `json:"availability"`
+}
+
+type FailureView struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
 type StorageSettings struct {
@@ -301,6 +353,7 @@ type ConnectionPeerView struct {
 	Port            int        `json:"port"`
 	Status          string     `json:"status"`
 	NetworkStatus   string     `json:"network_status"`
+	ConnectionState string     `json:"connection_state"`
 	LatencyMS       int        `json:"latency_ms"`
 	AppVersion      string     `json:"app_version,omitempty"`
 	ProtocolVersion string     `json:"protocol_version,omitempty"`
@@ -341,6 +394,22 @@ type Media struct {
 	UpdatedAt time.Time
 }
 
+type ReadSeekCloser interface {
+	io.Reader
+	io.Seeker
+	io.Closer
+}
+
+type ArtifactDownload struct {
+	ID        string
+	Name      string
+	MIMEType  string
+	SizeBytes int64
+	SHA256    string
+	UpdatedAt time.Time
+	Content   ReadSeekCloser
+}
+
 type MediaView struct {
 	MediaID   string    `json:"media_id"`
 	AvatarURL string    `json:"avatar_url"`
@@ -350,14 +419,15 @@ type MediaView struct {
 }
 
 type DetectionResult struct {
-	AgentType      string  `json:"agent_type"`
-	Detected       bool    `json:"detected"`
-	AgentID        *string `json:"agent_id"`
-	Version        string  `json:"version,omitempty"`
-	Status         string  `json:"status"`
-	ProbeLatencyMS int     `json:"probe_latency_ms"`
-	Command        string  `json:"-"`
-	Error          *string `json:"error"`
+	AgentType      string             `json:"agent_type"`
+	Detected       bool               `json:"detected"`
+	AgentID        *string            `json:"agent_id"`
+	Version        string             `json:"version,omitempty"`
+	Status         string             `json:"status"`
+	ProbeLatencyMS int                `json:"probe_latency_ms"`
+	Command        string             `json:"-"`
+	Capabilities   agent.Capabilities `json:"capabilities"`
+	Error          *string            `json:"error"`
 }
 
 type DetectionView struct {
@@ -408,6 +478,7 @@ type DesktopRepository interface {
 	UpdateSettings(context.Context, uint64, SettingsPatch, time.Time) (SettingsUpdateResult, error)
 	PutAvatar(context.Context, identity.PersonID, string, []byte, time.Time) (MediaView, error)
 	GetMedia(context.Context, string) (Media, error)
+	OpenArtifact(context.Context, identity.ArtifactID, identity.PersonID) (ArtifactDownload, error)
 	UpsertDetection(context.Context, identity.DeviceID, DetectionResult, time.Time) (DetectionResult, error)
 	GetLocalProfile(context.Context) (identity.PersonID, identity.DeviceID, identity.HubID, error)
 	TaskInputFilesReady(context.Context, identity.TaskID) (bool, error)
@@ -418,21 +489,28 @@ type IdempotencyRecord struct {
 	Method       string
 	Path         string
 	RequestHash  string
+	State        string
 	HTTPStatus   int
 	ResponseJSON []byte
 	CreatedAt    time.Time
 }
 
+const (
+	IdempotencyStateProcessing = "processing"
+	IdempotencyStateCompleted  = "completed"
+)
+
 type IdempotencyRepository interface {
 	GetIdempotency(context.Context, string) (IdempotencyRecord, bool, error)
-	PutIdempotency(context.Context, IdempotencyRecord) error
+	BeginIdempotency(context.Context, IdempotencyRecord) (IdempotencyRecord, bool, error)
+	CompleteIdempotency(context.Context, IdempotencyRecord) error
 }
 
 func TaskStatusGroup(status task.Status) string {
 	switch status {
 	case task.StatusQueued, task.StatusPendingAcceptance:
 		return "pending"
-	case task.StatusAccepted, task.StatusStarting, task.StatusRunning, task.StatusWaitingInput:
+	case task.StatusAccepted, task.StatusStarting, task.StatusRunning:
 		return "running"
 	case task.StatusCompleted:
 		return "completed"

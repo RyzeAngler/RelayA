@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/relaya/relaya/src/backend/infrastructure/inbound/localrpc"
 	"github.com/relaya/relaya/src/backend/application"
+	"github.com/relaya/relaya/src/backend/infrastructure/inbound/localrpc"
 	"github.com/relaya/relaya/src/backend/pkg/localapi"
 )
 

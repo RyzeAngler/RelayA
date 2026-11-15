@@ -52,14 +52,18 @@ func TestTaskTransitionMaintainsRevisionAndTimestamps(t *testing.T) {
 }
 
 func TestTaskAssignValidatesExecutionMode(t *testing.T) {
+	now := time.Date(2026, time.August, 24, 12, 0, 0, 0, time.UTC)
 	value := &task.Task{}
-	if err := value.Assign(task.AssignmentMode("unknown"), nil, identity.NewAttemptID()); !errors.Is(err, task.ErrInvalidAssignment) {
+	if err := value.Assign(task.AssignmentMode("unknown"), nil, identity.NewAttemptID(), now); !errors.Is(err, task.ErrInvalidAssignment) {
 		t.Fatalf("unknown mode error = %v, want ErrInvalidAssignment", err)
 	}
-	if err := value.Assign(task.AssignmentAgent, nil, identity.NewAttemptID()); !errors.Is(err, task.ErrInvalidAssignment) {
+	if err := value.Assign(task.AssignmentAgent, nil, identity.NewAttemptID(), now); !errors.Is(err, task.ErrInvalidAssignment) {
 		t.Fatalf("agent without endpoint error = %v, want ErrInvalidAssignment", err)
 	}
-	if err := value.Assign(task.AssignmentHuman, nil, identity.NewAttemptID()); err != nil {
+	if err := value.Assign(task.AssignmentHuman, nil, identity.NewAttemptID(), now); err != nil {
 		t.Fatalf("human assignment: %v", err)
+	}
+	if value.Revision != 1 || !value.UpdatedAt.Equal(now.UTC()) {
+		t.Fatalf("assigned task = revision %d/updated_at %s, want revision 1/%s", value.Revision, value.UpdatedAt, now.UTC())
 	}
 }

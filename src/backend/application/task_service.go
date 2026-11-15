@@ -2,12 +2,15 @@ package application
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/relaya/relaya/src/backend/domain/agent"
+	"github.com/relaya/relaya/src/backend/domain/artifact"
 	"github.com/relaya/relaya/src/backend/domain/contextbundle"
 	"github.com/relaya/relaya/src/backend/domain/event"
 	"github.com/relaya/relaya/src/backend/domain/identity"
@@ -35,19 +38,30 @@ type CreateTaskCommand struct {
 	Context           contextbundle.Bundle
 }
 
-// AcceptTaskCommand describes a target person's acceptance decision.
+// AcceptTaskCommand describes a target person's acceptance decision. Accepting
+// a task only claims it; it does not choose a local Agent or start a process.
 type AcceptTaskCommand struct {
-	TaskID   identity.TaskID
-	DeviceID identity.DeviceID
-	AgentID  *identity.AgentID
-	Mode     task.AssignmentMode
-	ActorID  string
+	TaskID           identity.TaskID
+	DeviceID         identity.DeviceID
+	ExpectedRevision uint64
+	ActorID          string
+}
+
+// StartTaskCommand contains the receiver-local inputs needed to create an
+// execution attempt after a task has been accepted.
+type StartTaskCommand struct {
+	TaskID           identity.TaskID
+	DeviceID         identity.DeviceID
+	AgentID          identity.AgentID
+	LocalWorkingDir  string
+	ExpectedRevision uint64
 }
 
 // RejectTaskCommand describes a target person's rejection decision.
 type RejectTaskCommand struct {
-	TaskID  identity.TaskID
-	ActorID string
+	TaskID           identity.TaskID
+	ExpectedRevision uint64
+	ActorID          string
 }
 
 // CancelTaskCommand describes a cancellation request.
@@ -65,9 +79,10 @@ type RetryTaskCommand struct {
 }
 
 type CompleteTaskCommand struct {
-	TaskID  identity.TaskID
-	Result  result.Bundle
-	ActorID string
+	TaskID    identity.TaskID
+	Result    result.Bundle
+	Artifacts []artifact.Artifact
+	ActorID   string
 }
 
 type FailTaskCommand struct {
@@ -77,12 +92,28 @@ type FailTaskCommand struct {
 	ActorID string
 }
 
+// ExecutionCanceller is implemented by the execution supervisor. It is kept
+// as an application interface so task cancellation does not depend on a
+// concrete provider or process implementation.
+type ExecutionCanceller interface {
+	Cancel(context.Context, agent.Session) error
+}
+
+// ExecutionCancellerFunc adapts a cancellation function to the application
+// boundary. It is useful for focused tests and small embeddings.
+type ExecutionCancellerFunc func(context.Context, agent.Session) error
+
+func (f ExecutionCancellerFunc) Cancel(ctx context.Context, session agent.Session) error {
+	return f(ctx, session)
+}
+
 // TaskService owns all task aggregate mutations.
 type TaskService struct {
-	tx     TransactionManager
-	routes RouteResolver
-	clock  Clock
-	events EventBus
+	tx        TransactionManager
+	routes    RouteResolver
+	clock     Clock
+	events    EventBus
+	canceller ExecutionCanceller
 }
 
 // Get returns one task projection without mutating it.
@@ -91,11 +122,14 @@ func (s *TaskService) Get(ctx context.Context, taskID identity.TaskID) (*task.Ta
 }
 
 // NewTaskService constructs the task application service.
-func NewTaskService(tx TransactionManager, routes RouteResolver, clock Clock, events EventBus) *TaskService {
+func NewTaskService(tx TransactionManager, routes RouteResolver, clock Clock, events EventBus, canceller ExecutionCanceller) (*TaskService, error) {
+	if tx == nil || routes == nil || canceller == nil {
+		return nil, errors.New("task service dependencies are required")
+	}
 	if clock == nil {
 		clock = SystemClock{}
 	}
-	return &TaskService{tx: tx, routes: routes, clock: clock, events: events}
+	return &TaskService{tx: tx, routes: routes, clock: clock, events: events, canceller: canceller}, nil
 }
 
 // Create persists a task, its context, trace event, and outbox message atomically.
@@ -103,9 +137,12 @@ func (s *TaskService) Create(ctx context.Context, cmd CreateTaskCommand) (*task.
 	if cmd.TargetPersonID == "" || cmd.Title == "" {
 		return nil, errors.New("target person and title are required")
 	}
-	route, err := s.routes.ResolveTaskRoute(ctx, cmd.TargetPersonID, cmd.PreferredAgentID)
+	route, err := s.routes.ResolveTaskRoute(ctx, cmd.TargetPersonID, cmd.PreferredProvider, cmd.PreferredAgentID)
 	if err != nil {
-		return nil, ErrTargetNotFound
+		if errors.Is(err, ErrTargetNotFound) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("resolve task route: %w", err)
 	}
 
 	now := s.clock.Now()
@@ -134,6 +171,9 @@ func (s *TaskService) Create(ctx context.Context, cmd CreateTaskCommand) (*task.
 		if err := repos.Tasks.Insert(ctx, created); err != nil {
 			return err
 		}
+		if err := bindTaskContextArtifacts(ctx, repos, created.ID, cmd.OriginPersonID, cmd.Context.Items, now); err != nil {
+			return err
+		}
 		if err := repos.Events.Insert(ctx, eventRecord); err != nil {
 			return err
 		}
@@ -143,6 +183,41 @@ func (s *TaskService) Create(ctx context.Context, cmd CreateTaskCommand) (*task.
 	}
 	s.publish(eventRecord)
 	return created, nil
+}
+
+func bindTaskContextArtifacts(ctx context.Context, repos Repositories, taskID identity.TaskID, ownerPersonID identity.PersonID, items []contextbundle.Item, now time.Time) error {
+	seen := make(map[identity.ArtifactID]struct{})
+	for _, item := range items {
+		if item.ArtifactID == nil {
+			continue
+		}
+		if item.Kind != contextbundle.KindArtifact {
+			return fmt.Errorf("context item %q has an artifact id but is not an artifact", item.Title)
+		}
+		if _, exists := seen[*item.ArtifactID]; exists {
+			continue
+		}
+		seen[*item.ArtifactID] = struct{}{}
+		value, err := repos.Artifacts.Get(ctx, *item.ArtifactID)
+		if errors.Is(err, ErrNotFound) {
+			return fmt.Errorf("context artifact %s is not registered: %w", *item.ArtifactID, ErrNotFound)
+		}
+		if err != nil {
+			return fmt.Errorf("load context artifact %s: %w", *item.ArtifactID, err)
+		}
+		if value.OwnerPersonID != ownerPersonID || value.Status != artifact.StatusReady {
+			return fmt.Errorf("context artifact %s is not owned by the task origin or ready", value.ID)
+		}
+		if value.TaskID != nil {
+			return fmt.Errorf("context artifact %s is already bound to task %s", value.ID, *value.TaskID)
+		}
+		value.TaskID = taskIDPtr(taskID)
+		value.UpdatedAt = now.UTC()
+		if err := repos.Artifacts.Update(ctx, value); err != nil {
+			return fmt.Errorf("bind context artifact %s to task %s: %w", value.ID, taskID, err)
+		}
+	}
+	return nil
 }
 
 // MarkDelivered advances an origin task after the target Hub durably accepted
@@ -178,28 +253,75 @@ func (s *TaskService) MarkDelivered(ctx context.Context, taskID identity.TaskID,
 	return nil
 }
 
-// Accept binds a task to an Agent or human and emits the acceptance command.
+// Accept claims a pending task and emits the acceptance command. Provider
+// assignment and local filesystem selection happen separately in Start.
 func (s *TaskService) Accept(ctx context.Context, cmd AcceptTaskCommand) (*task.Task, error) {
-	return s.mutateAssignment(ctx, cmd)
-}
-
-// Reject marks a pending task rejected and sends the lifecycle event to its origin.
-func (s *TaskService) Reject(ctx context.Context, cmd RejectTaskCommand) error {
-	return s.mutateTerminal(ctx, cmd.TaskID, task.StatusRejected, "task.reject", cmd.ActorID)
-}
-
-// Cancel marks an active task cancelled and sends the cancellation command.
-func (s *TaskService) Cancel(ctx context.Context, cmd CancelTaskCommand) error {
-	return s.mutateTerminal(ctx, cmd.TaskID, task.StatusCancelled, "task.cancel.request", cmd.ActorID)
-}
-
-// BeginExecutionSession atomically creates the durable provider session,
-// binds it to the current attempt, and moves the task to starting. The row is
-// committed before a child process is launched, so a crash cannot leave an
-// untracked Codex or Claude execution.
-func (s *TaskService) BeginExecutionSession(ctx context.Context, taskID identity.TaskID, attemptID identity.AttemptID, agentID identity.AgentID, cwd, actorID string) (*agent.Session, error) {
+	if cmd.ExpectedRevision == 0 {
+		return nil, ErrRevisionConflict
+	}
 	now := s.clock.Now()
-	current, err := s.tx.Repositories().Tasks.Get(ctx, taskID)
+	current, err := s.tx.Repositories().Tasks.Get(ctx, cmd.TaskID)
+	if err != nil {
+		return nil, err
+	}
+	if current.Status != task.StatusPendingAcceptance || current.TargetDeviceID != cmd.DeviceID {
+		return nil, task.ErrInvalidTransition
+	}
+	hubID, err := s.routes.HubForDevice(ctx, current.OriginDeviceID)
+	if err != nil {
+		return nil, err
+	}
+	var updated *task.Task
+	var eventRecord *event.Event
+	if err := s.tx.WithinTx(ctx, func(repos Repositories) error {
+		current, err := repos.Tasks.Get(ctx, cmd.TaskID)
+		if err != nil {
+			return err
+		}
+		if current.Status != task.StatusPendingAcceptance || current.TargetDeviceID != cmd.DeviceID || current.CurrentAttemptID != nil {
+			return task.ErrInvalidTransition
+		}
+		if current.Revision != cmd.ExpectedRevision {
+			return ErrRevisionConflict
+		}
+		if err := current.Transition(task.StatusAccepted, now); err != nil {
+			return err
+		}
+		updated = current
+		eventRecord = newTaskEvent(current, "task.accepted", "person", cmd.ActorID, nil, now)
+		wireRecord, err := newTaskWireForHub(ctx, repos, hubID, current, "task.accept", eventRecord, now)
+		if err != nil {
+			return err
+		}
+		if err := repos.Tasks.Update(ctx, current); err != nil {
+			return err
+		}
+		if err := repos.Events.Insert(ctx, eventRecord); err != nil {
+			return err
+		}
+		return repos.Wire.Insert(ctx, wireRecord)
+	}); err != nil {
+		return nil, err
+	}
+	s.publish(eventRecord)
+	return updated, nil
+}
+
+// Start creates a receiver-local execution attempt for an accepted task. The
+// selected project directory is never included in the task wire snapshot.
+func (s *TaskService) Start(ctx context.Context, cmd StartTaskCommand) (*task.Task, error) {
+	if cmd.AgentID == "" {
+		return nil, fmt.Errorf("execution agent is required: %w", ErrInvalidArgument)
+	}
+	workingDir, err := validateLocalWorkingDirectory(cmd.LocalWorkingDir)
+	if err != nil {
+		return nil, err
+	}
+	if cmd.ExpectedRevision == 0 {
+		return nil, ErrRevisionConflict
+	}
+	now := s.clock.Now()
+	current, err := s.tx.Repositories().Tasks.Get(ctx, cmd.TaskID)
 	if err != nil {
 		return nil, err
 	}
@@ -207,14 +329,290 @@ func (s *TaskService) BeginExecutionSession(ctx context.Context, taskID identity
 	if err != nil {
 		return nil, err
 	}
-	var session *agent.Session
-	var eventRecord *event.Event
+	var started *task.Task
+	if err := s.tx.WithinTx(ctx, func(repos Repositories) error {
+		current, err := repos.Tasks.Get(ctx, cmd.TaskID)
+		if err != nil {
+			return err
+		}
+		if current.TargetDeviceID != cmd.DeviceID {
+			return ErrTaskNotRecipient
+		}
+		if current.Revision != cmd.ExpectedRevision {
+			return ErrRevisionConflict
+		}
+		if current.Status != task.StatusAccepted {
+			return task.ErrInvalidTransition
+		}
+		if current.CurrentAttemptID != nil {
+			return ErrExecutionAlreadyStarted
+		}
+		if err := repos.Agents.EnsureExecutionAvailable(ctx, cmd.AgentID, cmd.DeviceID); err != nil {
+			return err
+		}
+		number, err := repos.Attempts.NextNumber(ctx, current.ID)
+		if err != nil {
+			return err
+		}
+		attempt := task.NewAttempt(current.ID, number, task.AssignmentAgent, &cmd.AgentID, now)
+		attempt.LocalWorkingDir = workingDir
+		attempt.Status = string(task.StatusStarting)
+		if err := current.Start(task.AssignmentAgent, &cmd.AgentID, attempt.ID, now); err != nil {
+			return err
+		}
+		if err := repos.Attempts.Insert(ctx, attempt); err != nil {
+			return err
+		}
+		eventRecord := newTaskEvent(current, "task.starting", "agent", string(cmd.AgentID), nil, now)
+		wireRecord, err := newTaskWireForHub(ctx, repos, hubID, current, "task.start", eventRecord, now)
+		if err != nil {
+			return err
+		}
+		if err := repos.Tasks.Update(ctx, current); err != nil {
+			return err
+		}
+		if err := repos.Events.Insert(ctx, eventRecord); err != nil {
+			return err
+		}
+		if err := repos.Wire.Insert(ctx, wireRecord); err != nil {
+			return err
+		}
+		started = current
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return started, nil
+}
+
+// Reject marks a pending task rejected and sends the lifecycle event to its origin.
+func (s *TaskService) Reject(ctx context.Context, cmd RejectTaskCommand) error {
+	if cmd.ExpectedRevision == 0 {
+		return ErrRevisionConflict
+	}
+	return s.mutateTerminal(ctx, cmd.TaskID, task.StatusRejected, "task.reject", cmd.ActorID, cmd.ExpectedRevision)
+}
+
+// Cancel records a local cancellation request. A delivered task is not moved
+// to cancelled until the target Hub confirms that its provider has stopped.
+func (s *TaskService) Cancel(ctx context.Context, cmd CancelTaskCommand) error {
+	current, err := s.tx.Repositories().Tasks.Get(ctx, cmd.TaskID)
+	if err != nil {
+		return err
+	}
+	if current.Status == task.StatusCancelled || current.CancelRequestedAt != nil {
+		return nil
+	}
+	if current.Status == task.StatusQueued {
+		return s.cancelQueued(ctx, current.ID, cmd.ActorID)
+	}
+	return s.requestCancellation(ctx, current.ID, cmd.ActorID)
+}
+
+func (s *TaskService) cancelQueued(ctx context.Context, taskID identity.TaskID, actorID string) error {
+	now := s.clock.Now()
+	var record *event.Event
 	if err := s.tx.WithinTx(ctx, func(repos Repositories) error {
 		current, err := repos.Tasks.Get(ctx, taskID)
 		if err != nil {
 			return err
 		}
-		if current.Status != task.StatusAccepted || current.CurrentAttemptID == nil || *current.CurrentAttemptID != attemptID {
+		if current.Status == task.StatusCancelled {
+			return nil
+		}
+		if current.Status != task.StatusQueued {
+			return task.ErrInvalidTransition
+		}
+		if err := current.Transition(task.StatusCancelled, now); err != nil {
+			return err
+		}
+		record = newTaskEvent(current, "task.cancelled", "person", actorID, nil, now)
+		messages, err := repos.Wire.ListByAggregate(ctx, string(taskID))
+		if err != nil {
+			return err
+		}
+		for _, message := range messages {
+			if message.Direction != "outbound" || message.Type != "task.create" || message.Status == wire.StatusAcknowledged || message.Status == wire.StatusFailed {
+				continue
+			}
+			if err := repos.Wire.MarkRetry(ctx, message.ID, message.Attempts, nil, wire.StatusFailed); err != nil {
+				return err
+			}
+		}
+		if err := repos.Tasks.Update(ctx, current); err != nil {
+			return err
+		}
+		if err := repos.Events.Insert(ctx, record); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	s.publish(record)
+	return nil
+}
+
+func (s *TaskService) requestCancellation(ctx context.Context, taskID identity.TaskID, actorID string) error {
+	now := s.clock.Now()
+	current, err := s.tx.Repositories().Tasks.Get(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	hubID, err := s.routes.HubForDevice(ctx, current.TargetDeviceID)
+	if err != nil {
+		return err
+	}
+	var record *event.Event
+	if err := s.tx.WithinTx(ctx, func(repos Repositories) error {
+		current, err := repos.Tasks.Get(ctx, taskID)
+		if err != nil {
+			return err
+		}
+		if current.Status == task.StatusCancelled || current.CancelRequestedAt != nil {
+			return nil
+		}
+		if current.Status == task.StatusCompleted || current.Status == task.StatusRejected {
+			return task.ErrInvalidTransition
+		}
+		requestedAt := now.UTC()
+		current.CancelRequestedAt = &requestedAt
+		record = newTaskEvent(current, "task.cancel.requested", "person", actorID, nil, now)
+		wireRecord, err := newTaskWireForHub(ctx, repos, hubID, current, "task.cancel.request", record, now)
+		if err != nil {
+			return err
+		}
+		if err := repos.Tasks.Update(ctx, current); err != nil {
+			return err
+		}
+		if err := repos.Events.Insert(ctx, record); err != nil {
+			return err
+		}
+		return repos.Wire.Insert(ctx, wireRecord)
+	}); err != nil {
+		return err
+	}
+	s.publish(record)
+	return nil
+}
+
+// ApplyInboundCancel handles the only remote command in the task protocol.
+// The target Hub owns the cancellation transition and emits task.cancelled
+// only after the local provider supervisor has accepted the stop request.
+func (s *TaskService) ApplyInboundCancel(ctx context.Context, envelope wire.Envelope, localPersonID identity.PersonID, localDeviceID identity.DeviceID) (wire.Ack, error) {
+	if envelope.ID == "" || envelope.AggregateID == "" {
+		return wire.Ack{}, errors.New("cancel envelope requires id and aggregate_id")
+	}
+	var payload wire.TaskStatePayload
+	if err := json.Unmarshal(envelope.Payload, &payload); err != nil {
+		return wire.Ack{}, fmt.Errorf("decode cancel envelope %s: %w", envelope.ID, err)
+	}
+	if payload.Task == nil || string(payload.Task.ID) != envelope.AggregateID || payload.Task.ID == "" {
+		return rejectedAck(envelope, "INVALID_CANCEL", "cancel request contains an invalid task"), nil
+	}
+	previous, found, err := s.tx.Repositories().Wire.GetInboundAck(ctx, envelope.ID)
+	if err != nil {
+		return wire.Ack{}, err
+	}
+	if found {
+		return previous, nil
+	}
+	current, err := s.tx.Repositories().Tasks.Get(ctx, payload.Task.ID)
+	if errors.Is(err, ErrNotFound) {
+		return revisionGapAck(envelope, "TASK_NOT_FOUND", "task.create must be delivered before cancellation", 0), nil
+	}
+	if err != nil {
+		return wire.Ack{}, err
+	}
+	if current.TargetPersonID != localPersonID || current.TargetDeviceID != localDeviceID || current.OriginPersonID != payload.Task.OriginPersonID || current.OriginDeviceID != payload.Task.OriginDeviceID {
+		return rejectedAckAt(envelope, current.Revision, "TASK_TARGET_MISMATCH", "cancel request does not match the local task"), nil
+	}
+	originHub, err := s.routes.HubForDevice(ctx, current.OriginDeviceID)
+	if err != nil {
+		return wire.Ack{}, err
+	}
+	if originHub != envelope.FromHubID {
+		return rejectedAckAt(envelope, current.Revision, "CANCEL_ORIGIN_MISMATCH", "cancel request did not come from the task origin Hub"), nil
+	}
+	if current.Status == task.StatusCancelled {
+		ack := wire.Ack{MessageID: envelope.ID, Status: wire.AckDuplicate, AggregateRevision: current.Revision}
+		return ack, s.persistInboundAck(ctx, envelope, ack)
+	}
+	if current.Status == task.StatusCompleted || current.Status == task.StatusRejected {
+		return rejectedAckAt(envelope, current.Revision, "TASK_NOT_CANCELLABLE", "task is already terminal"), nil
+	}
+	if current.CurrentAttemptID != nil {
+		attempt, err := s.tx.Repositories().Attempts.Get(ctx, *current.CurrentAttemptID)
+		if err != nil {
+			return wire.Ack{}, err
+		}
+		if attempt.SessionID != nil {
+			session, err := s.tx.Repositories().Sessions.Get(ctx, *attempt.SessionID)
+			if err != nil {
+				return wire.Ack{}, err
+			}
+			if err := s.canceller.Cancel(ctx, *session); err != nil {
+				code := "PROVIDER_CANCEL_FAILED"
+				if errors.Is(err, ErrSessionNotActive) {
+					code = "PROVIDER_SESSION_NOT_ACTIVE"
+				}
+				if errors.Is(err, ErrSessionProcessUntracked) {
+					code = "SESSION_PROCESS_UNTRACKED"
+				}
+				return retryLaterAckAt(envelope, current.Revision, code, err.Error()), nil
+			}
+		}
+	}
+	if err := s.mutateTerminal(ctx, current.ID, task.StatusCancelled, "task.cancelled", string(envelope.FromHubID), 0); err != nil {
+		if errors.Is(err, task.ErrInvalidTransition) {
+			return rejectedAckAt(envelope, current.Revision, "TASK_NOT_CANCELLABLE", err.Error()), nil
+		}
+		return retryLaterAckAt(envelope, current.Revision, "TASK_CANCEL_PERSIST_FAILED", err.Error()), nil
+	}
+	updated, err := s.tx.Repositories().Tasks.Get(ctx, current.ID)
+	if err != nil {
+		return wire.Ack{}, err
+	}
+	ack := wire.Ack{MessageID: envelope.ID, Status: wire.AckProcessed, AggregateRevision: updated.Revision}
+	return ack, s.persistInboundAck(ctx, envelope, ack)
+}
+
+func (s *TaskService) persistInboundAck(ctx context.Context, envelope wire.Envelope, acknowledgement wire.Ack) error {
+	now := s.clock.Now()
+	return s.tx.WithinTx(ctx, func(repos Repositories) error {
+		_, found, err := repos.Wire.GetInboundAck(ctx, envelope.ID)
+		if err != nil {
+			return err
+		}
+		if found {
+			return nil
+		}
+		if existing, err := repos.Wire.Get(ctx, envelope.ID); err != nil {
+			if !errors.Is(err, ErrNotFound) {
+				return err
+			}
+			if err := repos.Wire.Insert(ctx, inboundWireMessage(envelope, now)); err != nil {
+				return err
+			}
+		} else if existing.Direction != "inbound" {
+			return fmt.Errorf("wire message %s already belongs to outbound delivery", envelope.ID)
+		}
+		return repos.Wire.SaveInboundAck(ctx, envelope.ID, acknowledgement)
+	})
+}
+
+// BeginExecutionSession atomically creates the durable provider session and
+// binds it to a starting attempt. The row is committed before a child process
+// is launched, so a crash cannot leave an untracked Codex or Claude execution.
+func (s *TaskService) BeginExecutionSession(ctx context.Context, taskID identity.TaskID, attemptID identity.AttemptID, agentID identity.AgentID, cwd string) (*agent.Session, error) {
+	now := s.clock.Now()
+	var session *agent.Session
+	if err := s.tx.WithinTx(ctx, func(repos Repositories) error {
+		current, err := repos.Tasks.Get(ctx, taskID)
+		if err != nil {
+			return err
+		}
+		if current.Status != task.StatusStarting || current.CurrentAttemptID == nil || *current.CurrentAttemptID != attemptID {
 			return task.ErrInvalidTransition
 		}
 		attempt, err := repos.Attempts.Get(ctx, attemptID)
@@ -233,31 +631,16 @@ func (s *TaskService) BeginExecutionSession(ctx context.Context, taskID identity
 		if attempt.StartedAt == nil {
 			attempt.StartedAt = timestampPtr(now)
 		}
-		if err := current.Transition(task.StatusStarting, now); err != nil {
-			return err
-		}
-		eventRecord = newTaskEvent(current, "task.starting", "agent", actorID, nil, now)
-		wireRecord, err := newTaskWireForHub(ctx, repos, hubID, current, "task.start", eventRecord, now)
-		if err != nil {
-			return err
-		}
 		if err := repos.Sessions.Insert(ctx, session); err != nil {
 			return err
 		}
 		if err := repos.Attempts.Update(ctx, attempt); err != nil {
 			return err
 		}
-		if err := repos.Tasks.Update(ctx, current); err != nil {
-			return err
-		}
-		if err := repos.Events.Insert(ctx, eventRecord); err != nil {
-			return err
-		}
-		return repos.Wire.Insert(ctx, wireRecord)
+		return nil
 	}); err != nil {
 		return nil, err
 	}
-	s.publish(eventRecord)
 	return session, nil
 }
 
@@ -305,12 +688,6 @@ func (s *TaskService) MarkSessionRunning(ctx context.Context, taskID identity.Ta
 	return s.mutateSessionState(ctx, taskID, attemptID, sessionID, task.StatusRunning, "task.running", "task.start", providerSessionID, pid, actorID)
 }
 
-// MarkSessionWaitingInput records a provider pause without losing its
-// resumable session identity.
-func (s *TaskService) MarkSessionWaitingInput(ctx context.Context, taskID identity.TaskID, attemptID identity.AttemptID, sessionID identity.SessionID, actorID string) error {
-	return s.mutateSessionState(ctx, taskID, attemptID, sessionID, task.StatusWaitingInput, "task.waiting_input", "task.waiting_input", "", 0, actorID)
-}
-
 // TouchSession advances the provider heartbeat without incrementing Task
 // revision for every streamed progress item.
 func (s *TaskService) TouchSession(ctx context.Context, sessionID identity.SessionID) error {
@@ -330,6 +707,9 @@ func (s *TaskService) mutateSessionState(ctx context.Context, taskID identity.Ta
 	current, err := s.tx.Repositories().Tasks.Get(ctx, taskID)
 	if err != nil {
 		return err
+	}
+	if current.Status == task.StatusCancelled {
+		return nil
 	}
 	hubID, err := s.routes.HubForDevice(ctx, current.OriginDeviceID)
 	if err != nil {
@@ -399,19 +779,9 @@ func (s *TaskService) mutateSessionState(ctx context.Context, taskID identity.Ta
 	return nil
 }
 
-// MarkStarting records that the selected provider is being launched.
-func (s *TaskService) MarkStarting(ctx context.Context, taskID identity.TaskID, actorID string) error {
-	return s.mutateExecutionState(ctx, taskID, task.StatusStarting, "task.starting", "task.start", actorID, nil)
-}
-
-// MarkRunning records that the provider accepted the execution request.
-func (s *TaskService) MarkRunning(ctx context.Context, taskID identity.TaskID, actorID string) error {
-	return s.mutateExecutionState(ctx, taskID, task.StatusRunning, "task.running", "task.start", actorID, nil)
-}
-
 // Complete stores the result bundle and marks the current attempt completed.
 func (s *TaskService) Complete(ctx context.Context, cmd CompleteTaskCommand) error {
-	return s.mutateExecutionState(ctx, cmd.TaskID, task.StatusCompleted, "task.completed", "task.result", cmd.ActorID, &cmd.Result)
+	return s.mutateExecutionState(ctx, cmd.TaskID, task.StatusCompleted, "task.completed", "task.result", cmd.ActorID, &cmd.Result, cmd.Artifacts)
 }
 
 // Fail records provider failure and makes the attempt eligible for a later retry.
@@ -420,6 +790,9 @@ func (s *TaskService) Fail(ctx context.Context, cmd FailTaskCommand) error {
 	current, err := s.tx.Repositories().Tasks.Get(ctx, cmd.TaskID)
 	if err != nil {
 		return err
+	}
+	if current.Status == task.StatusCancelled {
+		return nil
 	}
 	hubID, err := s.routes.HubForDevice(ctx, current.OriginDeviceID)
 	if err != nil {
@@ -430,6 +803,9 @@ func (s *TaskService) Fail(ctx context.Context, cmd FailTaskCommand) error {
 		current, err := repos.Tasks.Get(ctx, cmd.TaskID)
 		if err != nil {
 			return err
+		}
+		if current.Status == task.StatusCancelled {
+			return nil
 		}
 		if err := current.Transition(task.StatusFailed, now); err != nil {
 			return err
@@ -461,7 +837,10 @@ func (s *TaskService) Fail(ctx context.Context, cmd FailTaskCommand) error {
 				return err
 			}
 		}
-		payload, _ := json.Marshal(map[string]string{"code": cmd.Code, "message": cmd.Message})
+		payload, err := json.Marshal(map[string]string{"code": cmd.Code, "message": cmd.Message})
+		if err != nil {
+			return fmt.Errorf("encode task failure event: %w", err)
+		}
 		eventRecord = newTaskEvent(current, "task.failed", "agent", cmd.ActorID, payload, now)
 		wireRecord, err := newTaskWireForHub(ctx, repos, hubID, current, "task.failed", eventRecord, now)
 		if err != nil {
@@ -481,7 +860,7 @@ func (s *TaskService) Fail(ctx context.Context, cmd FailTaskCommand) error {
 	return nil
 }
 
-func (s *TaskService) mutateExecutionState(ctx context.Context, taskID identity.TaskID, next task.Status, eventType, wireType, actorID string, resultBundle *result.Bundle) error {
+func (s *TaskService) mutateExecutionState(ctx context.Context, taskID identity.TaskID, next task.Status, eventType, wireType, actorID string, resultBundle *result.Bundle, resultArtifacts []artifact.Artifact) error {
 	now := s.clock.Now()
 	current, err := s.tx.Repositories().Tasks.Get(ctx, taskID)
 	if err != nil {
@@ -516,6 +895,9 @@ func (s *TaskService) mutateExecutionState(ctx context.Context, taskID identity.
 			if resultBundle == nil {
 				return errors.New("result bundle is required")
 			}
+			if err := persistResultArtifacts(ctx, repos, current, *resultBundle, resultArtifacts); err != nil {
+				return err
+			}
 			resultBundle.AttemptID = attempt.ID
 			if resultBundle.ID == "" {
 				resultBundle.ID = identity.NewBundleID()
@@ -545,7 +927,10 @@ func (s *TaskService) mutateExecutionState(ctx context.Context, taskID identity.
 		if err := repos.Attempts.Update(ctx, attempt); err != nil {
 			return err
 		}
-		payload, _ := json.Marshal(resultBundle)
+		payload, err := json.Marshal(resultBundle)
+		if err != nil {
+			return fmt.Errorf("encode task result event: %w", err)
+		}
 		eventRecord = newTaskEvent(current, eventType, "agent", actorID, payload, now)
 		wireRecord, err := newTaskWireForHub(ctx, repos, hubID, current, wireType, eventRecord, now)
 		if err != nil {
@@ -565,68 +950,74 @@ func (s *TaskService) mutateExecutionState(ctx context.Context, taskID identity.
 	return nil
 }
 
-func (s *TaskService) mutateAssignment(ctx context.Context, cmd AcceptTaskCommand) (*task.Task, error) {
-	now := s.clock.Now()
-	current, err := s.tx.Repositories().Tasks.Get(ctx, cmd.TaskID)
-	if err != nil {
-		return nil, err
+func persistResultArtifacts(ctx context.Context, repos Repositories, current *task.Task, bundle result.Bundle, values []artifact.Artifact) error {
+	declared := make(map[identity.ArtifactID]struct{}, len(values))
+	for index := range values {
+		value := values[index]
+		if value.ID == "" || value.OwnerPersonID != current.TargetPersonID || value.TaskID == nil || *value.TaskID != current.ID || value.Status != artifact.StatusReady {
+			return fmt.Errorf("result artifact %q has invalid ownership or state", value.ID)
+		}
+		if value.Path == "" || !filepath.IsAbs(value.Path) || value.SizeBytes < 0 || len(value.SHA256) != 64 || value.Name == "" || value.MIMEType == "" {
+			return fmt.Errorf("result artifact %q has invalid metadata", value.ID)
+		}
+		if _, err := hex.DecodeString(value.SHA256); err != nil {
+			return fmt.Errorf("result artifact %q has invalid sha-256: %w", value.ID, err)
+		}
+		if _, exists := declared[value.ID]; exists {
+			return fmt.Errorf("result artifact %q is declared more than once", value.ID)
+		}
+		declared[value.ID] = struct{}{}
+		if err := repos.Artifacts.Insert(ctx, &value); err != nil {
+			return fmt.Errorf("persist result artifact %s: %w", value.ID, err)
+		}
 	}
-	if current.Status != task.StatusPendingAcceptance || current.TargetDeviceID != cmd.DeviceID {
-		return nil, task.ErrInvalidTransition
+	for _, item := range bundle.Items {
+		if item.ArtifactID == nil && item.Kind == result.KindArtifact {
+			return fmt.Errorf("result item %s is an artifact without an artifact id", item.ID)
+		}
+		if item.ArtifactID == nil {
+			continue
+		}
+		if *item.ArtifactID == "" {
+			return fmt.Errorf("result item %s has an empty artifact id", item.ID)
+		}
+		if item.Kind != result.KindArtifact {
+			return fmt.Errorf("result item %s references an artifact without artifact kind", item.ID)
+		}
+		if _, exists := declared[*item.ArtifactID]; !exists {
+			return fmt.Errorf("result item %s references an unregistered artifact %s", item.ID, *item.ArtifactID)
+		}
 	}
-	hubID, err := s.routes.HubForDevice(ctx, current.OriginDeviceID)
-	if err != nil {
-		return nil, err
+	if len(declared) != countResultArtifacts(bundle.Items) {
+		return errors.New("result contains an artifact that is not referenced by an item")
 	}
-	var updated *task.Task
-	var eventRecord *event.Event
-	if err := s.tx.WithinTx(ctx, func(repos Repositories) error {
-		current, err := repos.Tasks.Get(ctx, cmd.TaskID)
-		if err != nil {
-			return err
-		}
-		if current.Status != task.StatusPendingAcceptance || current.TargetDeviceID != cmd.DeviceID {
-			return task.ErrInvalidTransition
-		}
-		number, err := repos.Attempts.NextNumber(ctx, current.ID)
-		if err != nil {
-			return err
-		}
-		attempt := task.NewAttempt(current.ID, number, cmd.Mode, cmd.AgentID, now)
-		if err := current.Assign(cmd.Mode, cmd.AgentID, attempt.ID); err != nil {
-			return err
-		}
-		if err := current.Transition(task.StatusAccepted, now); err != nil {
-			return err
-		}
-		updated = current
-		eventRecord = newTaskEvent(current, "task.accepted", "person", cmd.ActorID, nil, now)
-		if err := repos.Attempts.Insert(ctx, attempt); err != nil {
-			return err
-		}
-		wireRecord, err := newTaskWireForHub(ctx, repos, hubID, current, "task.accept", eventRecord, now)
-		if err != nil {
-			return err
-		}
-		if err := repos.Tasks.Update(ctx, current); err != nil {
-			return err
-		}
-		if err := repos.Events.Insert(ctx, eventRecord); err != nil {
-			return err
-		}
-		return repos.Wire.Insert(ctx, wireRecord)
-	}); err != nil {
-		return nil, err
-	}
-	s.publish(eventRecord)
-	return updated, nil
+	return nil
 }
 
-func (s *TaskService) mutateTerminal(ctx context.Context, taskID identity.TaskID, next task.Status, wireType, actorID string) error {
+func countResultArtifacts(items []result.Item) int {
+	count := 0
+	seen := make(map[identity.ArtifactID]struct{})
+	for _, item := range items {
+		if item.ArtifactID == nil {
+			continue
+		}
+		if _, exists := seen[*item.ArtifactID]; exists {
+			continue
+		}
+		seen[*item.ArtifactID] = struct{}{}
+		count++
+	}
+	return count
+}
+
+func (s *TaskService) mutateTerminal(ctx context.Context, taskID identity.TaskID, next task.Status, wireType, actorID string, expectedRevision uint64) error {
 	now := s.clock.Now()
 	current, err := s.tx.Repositories().Tasks.Get(ctx, taskID)
 	if err != nil {
 		return err
+	}
+	if expectedRevision != 0 && current.Revision != expectedRevision {
+		return ErrRevisionConflict
 	}
 	if err := current.Transition(next, now); err != nil {
 		return err
@@ -644,6 +1035,9 @@ func (s *TaskService) mutateTerminal(ctx context.Context, taskID identity.TaskID
 		current, err := repos.Tasks.Get(ctx, taskID)
 		if err != nil {
 			return err
+		}
+		if expectedRevision != 0 && current.Revision != expectedRevision {
+			return ErrRevisionConflict
 		}
 		if err := current.Transition(next, now); err != nil {
 			return err
@@ -701,11 +1095,57 @@ func newTaskEvent(t *task.Task, eventType, actorType, actorID string, payload js
 }
 
 func newTaskWire(peerHubID identity.HubID, messageType string, t *task.Task, bundle contextbundle.Bundle, now time.Time) (wire.Message, error) {
-	payload, err := json.Marshal(wire.TaskStatePayload{Task: t, Context: &bundle})
+	sanitizedBundle, err := sanitizeWireContext(bundle)
+	if err != nil {
+		return wire.Message{}, err
+	}
+	payload, err := json.Marshal(wire.TaskStatePayload{Task: t, Context: &sanitizedBundle})
 	if err != nil {
 		return wire.Message{}, err
 	}
 	return wire.NewOutbound(peerHubID, messageType, string(t.ID), t.Revision, payload, now), nil
+}
+
+func sanitizeWireContext(bundle contextbundle.Bundle) (contextbundle.Bundle, error) {
+	sanitized := bundle
+	sanitized.Items = append([]contextbundle.Item(nil), bundle.Items...)
+	for index := range sanitized.Items {
+		item := &sanitized.Items[index]
+		if item.ArtifactID != nil && item.Kind != contextbundle.KindArtifact {
+			return contextbundle.Bundle{}, fmt.Errorf("context item %q has an artifact id but is not an artifact", item.Title)
+		}
+		if item.Kind != contextbundle.KindArtifact {
+			continue
+		}
+		if item.ArtifactID == nil {
+			return contextbundle.Bundle{}, fmt.Errorf("artifact context item %q must reference a registered artifact", item.Title)
+		}
+		// Artifact content is transferred through the file protocol. Never put
+		// the originating machine's URI, text annotation, or path-shaped
+		// metadata on the Hub wire.
+		item.Text = ""
+		item.URI = ""
+		var metadata struct {
+			FileID       string `json:"file_id,omitempty"`
+			Name         string `json:"name,omitempty"`
+			MIMEType     string `json:"mime_type,omitempty"`
+			SizeBytes    int64  `json:"size_bytes,omitempty"`
+			SHA256       string `json:"sha256,omitempty"`
+			Availability string `json:"availability,omitempty"`
+		}
+		if len(item.MetadataJSON) > 0 {
+			if err := json.Unmarshal(item.MetadataJSON, &metadata); err != nil {
+				return contextbundle.Bundle{}, fmt.Errorf("artifact context item %q has invalid metadata: %w", item.Title, err)
+			}
+		}
+		metadata.FileID = string(*item.ArtifactID)
+		encoded, err := json.Marshal(metadata)
+		if err != nil {
+			return contextbundle.Bundle{}, err
+		}
+		item.MetadataJSON = encoded
+	}
+	return sanitized, nil
 }
 
 func newTaskWireForHub(ctx context.Context, repos Repositories, hubID identity.HubID, t *task.Task, messageType string, record *event.Event, now time.Time) (wire.Message, error) {
@@ -713,9 +1153,28 @@ func newTaskWireForHub(ctx context.Context, repos Repositories, hubID identity.H
 	if t.CurrentAttemptID != nil {
 		attempt, err := repos.Attempts.Get(ctx, *t.CurrentAttemptID)
 		if err != nil {
-			return wire.Message{}, err
+			return wire.Message{}, fmt.Errorf("load attempt %s for task %s wire message: %w", *t.CurrentAttemptID, t.ID, err)
 		}
-		state.Attempt = attempt
+		wireAttempt := *attempt
+		wireAttempt.LocalWorkingDir = ""
+		state.Attempt = &wireAttempt
+		if attempt.SessionID != nil {
+			session, sessionErr := repos.Sessions.Get(ctx, *attempt.SessionID)
+			if sessionErr != nil {
+				return wire.Message{}, fmt.Errorf("load session %s for task %s wire message: %w", *attempt.SessionID, t.ID, sessionErr)
+			}
+			wireSession := *session
+			wireSession.CWD = ""
+			wireSession.PID = 0
+			state.Session = &wireSession
+		}
+	}
+	if t.ResultBundleID != nil {
+		bundle, err := repos.Results.Get(ctx, *t.ResultBundleID)
+		if err != nil {
+			return wire.Message{}, fmt.Errorf("load result %s for task %s wire message: %w", *t.ResultBundleID, t.ID, err)
+		}
+		state.Result = &bundle
 	}
 	payload, err := json.Marshal(state)
 	if err != nil {

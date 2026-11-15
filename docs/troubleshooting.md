@@ -16,6 +16,25 @@
 
 ## 1. Desktop 启动失败
 
+### 提示“RelayA 服务提前退出”且包含 `incompatible sqlite schema`
+
+这表示当前安装包检测到数据目录中的 SQLite 数据库不是当前首版 schema。RelayA 首版不做旧 schema 迁移，也不会自动删除任务数据。先完全退出 RelayA，备份并移走当前数据目录，再重新启动让应用创建空数据库：
+
+macOS：
+
+```bash
+mv "$HOME/Library/Application Support/RelayA/data" "$HOME/Library/Application Support/RelayA/data.backup-$(date +%Y%m%d-%H%M%S)"
+```
+
+Windows PowerShell：
+
+```powershell
+$data = Join-Path $env:APPDATA "RelayA\data"
+Move-Item $data "$data.backup-$(Get-Date -Format yyyyMMdd-HHmmss)"
+```
+
+备份目录不要直接覆盖新生成的 `data/`。旧任务数据不会自动迁移；需要保留时先停止使用旧版本，并单独导出或人工处理。
+
 ### 安装包提示找不到服务文件
 
 这通常表示安装包不完整或被安全软件隔离。重新下载并校验安装包，完整卸载后重新安装。源码目录中的单个 `relay-hub` 文件不用于替换安装目录文件。
@@ -38,7 +57,7 @@ curl --fail http://127.0.0.1:9090/api/v1/health
 
 如果健康检查失败：
 
-1. 看 Hub 终端是否有数据库、socket 或端口错误；
+1. 看 Hub 终端是否有数据库、Local IPC 或端口错误；
 2. 检查 `127.0.0.1:9090` 是否被其他进程占用；
 3. 确认数据库目录和 socket 所在目录可写；
 4. 停止旧的 Hub 后再启动一次。
@@ -88,7 +107,7 @@ Desktop REST API 不用于解决局域网发现问题，也不开放到局域网
 4. Windows 路径指向 `.exe`；
 5. 客户端配置没有把 `relay-mcp` 当 HTTP URL；
 6. 修改配置后已经重启 Codex 或 Claude；
-7. 如果使用源码二进制，`-ipc` 是否指向当前 Hub 的 `var/relaya.sock`；
+7. 如果使用源码二进制，`-ipc` 是否指向当前 Hub 的 `var/relaya.sock`，并且 API 请求是否携带开发 Token；
 8. 运行 Hub 的系统用户和启动 MCP Client 的系统用户是否相同。
 
 源码模式可以手动检查 socket：
@@ -97,7 +116,7 @@ Desktop REST API 不用于解决局域网发现问题，也不开放到局域网
 test -S var/relaya.sock
 ```
 
-socket 不存在时启动 `make backend`。`relay-mcp` 不接受 HTTP 请求，仅接受 MCP stdio 流量。
+socket 不存在时启动 `make backend`。Windows 不检查 Unix socket，应确认当前用户的 Named Pipe 端点。`relay-mcp` 不接受 HTTP 请求，仅接受 MCP stdio 流量。
 
 ## 5. Codex 或 Claude 显示不可用
 
@@ -112,10 +131,12 @@ claude --version
 
 如果终端可用、Desktop 不可用：
 
-- macOS/Linux：确认 CLI 所在目录已加入启动 Desktop 可继承的 PATH；
+- 安装包启动 Hub 时会读取当前用户的交互式登录 shell 环境，并自动补充当前用户常见的 CLI 目录；先完全退出并重新启动 RelayA，再点击“重新检测”；
+- macOS/Linux：如果 CLI 安装在自定义目录，确认该目录已加入启动 Desktop 可继承的 PATH；
 - Windows：确认 CLI 已安装到当前用户可访问的位置，并重新启动 RelayA；
-- 仅在 shell profile 中临时设置 PATH 不保证图形应用继承该 PATH；
-- 先用 `team_agents` 或 Agents 页面确认状态，再接受远程任务。
+- macOS/Linux：确认 shell profile 能在非交互输出环境下完成，且不会在环境输出前终止 shell；
+- 自定义安装目录仍需写入登录 shell 的 PATH 或系统/用户 PATH；RelayA 不递归扫描磁盘，也不扫描 IDE 扩展目录；
+- 先用 `team_agents` 或 Agents 页面确认状态，再接受远程任务；接受后还需在 Desktop 选择本机项目目录和 Agent 执行。
 
 ## 6. 任务一直待接受
 

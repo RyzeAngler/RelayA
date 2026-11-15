@@ -1,10 +1,6 @@
 package application
 
-import (
-	"encoding/json"
-
-	"github.com/relaya/relaya/src/backend/domain/contextbundle"
-)
+import "github.com/relaya/relaya/src/backend/domain/contextbundle"
 
 // MCPMembersInput is the deliberately small, read-only team directory query
 // exposed to MCP clients.
@@ -39,9 +35,7 @@ type MCPDelegateInput struct {
 	Title             string               `json:"title"`
 	Description       string               `json:"description"`
 	ExpectedOutput    string               `json:"expected_output,omitempty"`
-	WorkingDir        string               `json:"working_dir,omitempty"`
 	TimeoutSeconds    int                  `json:"timeout_seconds,omitempty"`
-	OutputSchema      json.RawMessage      `json:"output_schema,omitempty"`
 	ContextSummary    string               `json:"context_summary,omitempty"`
 	ContextItems      []contextbundle.Item `json:"context_items,omitempty"`
 }

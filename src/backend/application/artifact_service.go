@@ -11,16 +11,28 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/relaya/relaya/src/backend/domain/artifact"
 	"github.com/relaya/relaya/src/backend/domain/identity"
+	"github.com/relaya/relaya/src/backend/domain/result"
 	"github.com/relaya/relaya/src/backend/domain/wire"
 )
 
 // ArtifactTransfer is the narrow file capability used by Hub wire delivery.
 type ArtifactTransfer interface {
 	EnqueueForTask(context.Context, identity.HubID, identity.TaskID, json.RawMessage) error
+	ResultDeliveryReady(context.Context, identity.HubID, json.RawMessage) (bool, error)
 	ApplyInbound(context.Context, wire.Envelope) (wire.Ack, error)
+}
+
+// ArtifactRegistrar is the local capability required by MCP task creation.
+// Keeping registration separate from transfer prevents MCP from depending on
+// the concrete ArtifactService implementation.
+type ArtifactRegistrar interface {
+	ArtifactTransfer
+	RegisterLocal(context.Context, string, string, string, *identity.TaskID) (*artifact.Artifact, error)
+	DeleteLocal(context.Context, identity.ArtifactID) error
 }
 
 // ArtifactService owns metadata, local hashing, durable chunk outbox rows and
@@ -32,11 +44,28 @@ type ArtifactService struct {
 	clock         Clock
 }
 
-func NewArtifactService(tx TransactionManager, fileDirectory string, ownerPersonID identity.PersonID, clock Clock) *ArtifactService {
+func NewArtifactService(tx TransactionManager, fileDirectory string, ownerPersonID identity.PersonID, clock Clock) (*ArtifactService, error) {
+	if tx == nil {
+		return nil, errors.New("artifact service transaction manager is required")
+	}
+	fileDirectory = strings.TrimSpace(fileDirectory)
+	if fileDirectory == "" {
+		return nil, errors.New("artifact service file directory is required")
+	}
+	if ownerPersonID == "" {
+		return nil, errors.New("artifact service owner person is required")
+	}
+	absoluteDirectory, err := filepath.Abs(fileDirectory)
+	if err != nil {
+		return nil, fmt.Errorf("resolve artifact file directory: %w", err)
+	}
+	if err := os.MkdirAll(absoluteDirectory, 0o700); err != nil {
+		return nil, fmt.Errorf("create artifact file directory: %w", err)
+	}
 	if clock == nil {
 		clock = SystemClock{}
 	}
-	return &ArtifactService{tx: tx, fileDirectory: fileDirectory, ownerPersonID: ownerPersonID, clock: clock}
+	return &ArtifactService{tx: tx, fileDirectory: absoluteDirectory, ownerPersonID: ownerPersonID, clock: clock}, nil
 }
 
 // RegisterLocal hashes a local regular file and records it for later task
@@ -68,6 +97,9 @@ func (s *ArtifactService) RegisterLocal(ctx context.Context, path, name, mimeTyp
 	if mimeType == "" {
 		mimeType = "application/octet-stream"
 	}
+	if err := validateArtifactMetadata(name, mimeType); err != nil {
+		return nil, err
+	}
 	now := s.clock.Now()
 	value := &artifact.Artifact{ID: identity.NewArtifactID(), OwnerPersonID: s.ownerPersonID, TaskID: taskID, Name: name, MIMEType: mimeType, SizeBytes: info.Size(), SHA256: hex.EncodeToString(digest.Sum(nil)), Path: path, Status: artifact.StatusReady, CreatedAt: now, UpdatedAt: now}
 	if err := s.tx.Repositories().Artifacts.Insert(ctx, value); err != nil {
@@ -76,35 +108,120 @@ func (s *ArtifactService) RegisterLocal(ctx context.Context, path, name, mimeTyp
 	return value, nil
 }
 
+// DeleteLocal removes an unbound locally registered Artifact row after a task
+// creation transaction fails. The source file is user-owned and is never
+// deleted by RelayA.
+func (s *ArtifactService) DeleteLocal(ctx context.Context, artifactID identity.ArtifactID) error {
+	if artifactID == "" {
+		return errors.New("artifact id is required")
+	}
+	value, err := s.tx.Repositories().Artifacts.Get(ctx, artifactID)
+	if err != nil {
+		return err
+	}
+	if value.OwnerPersonID != s.ownerPersonID || value.TaskID != nil {
+		return fmt.Errorf("artifact %s is not an unbound local artifact", artifactID)
+	}
+	return s.tx.Repositories().Artifacts.Delete(ctx, artifactID)
+}
+
 // EnqueueForTask creates an offer, durable chunks, and a completion message
-// for every artifact referenced by a task.create payload. Missing local
-// artifacts are ignored so ordinary file_ref context items remain compatible;
-// an explicit registered Artifact is transferred and verified end to end.
+// for every input or result Artifact referenced by a task state payload. Every
+// referenced Artifact must already exist and be ready before its state can be
+// delivered.
 func (s *ArtifactService) EnqueueForTask(ctx context.Context, peerHubID identity.HubID, taskID identity.TaskID, raw json.RawMessage) error {
 	var payload wire.TaskStatePayload
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return fmt.Errorf("decode task context for artifacts: %w", err)
 	}
-	if payload.Context == nil {
+	if payload.Context != nil {
+		for _, item := range payload.Context.Items {
+			if item.ArtifactID == nil {
+				continue
+			}
+			if err := s.enqueueReferencedArtifact(ctx, peerHubID, taskID, *item.ArtifactID); err != nil {
+				return err
+			}
+		}
+	}
+	if payload.Result == nil {
 		return nil
 	}
-	for _, item := range payload.Context.Items {
+	for _, item := range payload.Result.Items {
 		if item.ArtifactID == nil {
 			continue
 		}
-		value, err := s.tx.Repositories().Artifacts.Get(ctx, *item.ArtifactID)
-		if errors.Is(err, ErrNotFound) {
+		if item.Kind != result.KindArtifact {
+			return fmt.Errorf("result item %s references an artifact without artifact kind", item.ID)
+		}
+		if err := s.enqueueReferencedArtifact(ctx, peerHubID, taskID, *item.ArtifactID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ResultDeliveryReady reports whether every result Artifact has received a
+// durable file.complete acknowledgement from the target Hub. A task.result
+// message must remain pending until this becomes true.
+func (s *ArtifactService) ResultDeliveryReady(ctx context.Context, peerHubID identity.HubID, raw json.RawMessage) (bool, error) {
+	var payload wire.TaskStatePayload
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return false, fmt.Errorf("decode task result for artifact readiness: %w", err)
+	}
+	if payload.Result == nil {
+		return true, nil
+	}
+	seen := make(map[identity.ArtifactID]struct{})
+	for _, item := range payload.Result.Items {
+		if item.ArtifactID == nil {
 			continue
 		}
+		if item.Kind != result.KindArtifact {
+			return false, fmt.Errorf("result item %s references an artifact without artifact kind", item.ID)
+		}
+		if _, exists := seen[*item.ArtifactID]; exists {
+			continue
+		}
+		seen[*item.ArtifactID] = struct{}{}
+		messages, err := s.tx.Repositories().Wire.ListByAggregate(ctx, string(*item.ArtifactID))
 		if err != nil {
-			return err
+			return false, fmt.Errorf("list result artifact %s delivery: %w", *item.ArtifactID, err)
 		}
-		if value.Status != artifact.StatusReady {
-			return fmt.Errorf("artifact %s is not ready", value.ID)
+		completeFound := false
+		completeAcknowledged := false
+		for _, message := range messages {
+			if message.PeerHubID != peerHubID || message.Type != "file.complete" {
+				continue
+			}
+			completeFound = true
+			switch message.Status {
+			case wire.StatusAcknowledged:
+				completeAcknowledged = true
+			case wire.StatusFailed:
+				return false, fmt.Errorf("result artifact %s delivery failed", *item.ArtifactID)
+			}
 		}
-		if err := s.enqueueArtifact(ctx, peerHubID, taskID, value); err != nil {
-			return err
+		if !completeFound || !completeAcknowledged {
+			return false, nil
 		}
+	}
+	return true, nil
+}
+
+func (s *ArtifactService) enqueueReferencedArtifact(ctx context.Context, peerHubID identity.HubID, taskID identity.TaskID, artifactID identity.ArtifactID) error {
+	value, err := s.tx.Repositories().Artifacts.Get(ctx, artifactID)
+	if errors.Is(err, ErrNotFound) {
+		return fmt.Errorf("artifact %s is not registered: %w", artifactID, ErrNotFound)
+	}
+	if err != nil {
+		return err
+	}
+	if value.Status != artifact.StatusReady {
+		return fmt.Errorf("artifact %s is not ready", value.ID)
+	}
+	if err := s.enqueueArtifact(ctx, peerHubID, taskID, value); err != nil {
+		return err
 	}
 	return nil
 }
@@ -220,6 +337,9 @@ func (s *ArtifactService) applyOffer(ctx context.Context, envelope wire.Envelope
 		if value.SizeBytes != offer.SizeBytes || value.SHA256 != offer.SHA256 {
 			return fileFailed(envelope, "FILE_METADATA_CONFLICT", "artifact metadata differs from existing offer"), nil
 		}
+		if value.OwnerPersonID != s.ownerPersonID || value.TaskID == nil || *value.TaskID != offer.TaskID {
+			return fileFailed(envelope, "FILE_TASK_MISMATCH", "offer task does not match the existing artifact"), nil
+		}
 		if value.Status == artifact.StatusReady {
 			if valid, verifyErr := verifyArtifactFile(value.Path, value.SizeBytes, value.SHA256); verifyErr == nil && valid {
 				return wire.Ack{MessageID: envelope.ID, Status: wire.AckProcessed, AggregateRevision: envelope.AggregateRevision}, nil
@@ -232,7 +352,7 @@ func (s *ArtifactService) applyOffer(ctx context.Context, envelope wire.Envelope
 		}
 	}
 	part := path + ".part"
-	file, err := os.OpenFile(part, os.O_CREATE|os.O_RDWR, 0o600)
+	file, err := openArtifactPart(part)
 	if err != nil {
 		return wire.Ack{}, err
 	}
@@ -264,16 +384,16 @@ func (s *ArtifactService) applyChunk(ctx context.Context, envelope wire.Envelope
 		return wire.Ack{}, err
 	}
 	totalChunks := int((value.SizeBytes + int64(wire.FileChunkSize) - 1) / int64(wire.FileChunkSize))
+	if value.OwnerPersonID != s.ownerPersonID || value.TaskID == nil || *value.TaskID != chunk.TaskID {
+		return fileFailed(envelope, "FILE_TASK_MISMATCH", "chunk task does not match the offered artifact"), nil
+	}
 	if value.Status == artifact.StatusReady {
 		return wire.Ack{MessageID: envelope.ID, Status: wire.AckProcessed, AggregateRevision: envelope.AggregateRevision}, nil
 	}
-	if value.Status != artifact.StatusReceiving || chunk.Index >= totalChunks || chunk.Offset+int64(len(chunk.Data)) > value.SizeBytes || len(chunk.Data) > wire.FileChunkSize || chunk.Index != int(chunk.Offset/int64(wire.FileChunkSize)) {
+	if value.Status != artifact.StatusReceiving || chunk.Index >= totalChunks || chunk.Offset != int64(chunk.Index)*int64(wire.FileChunkSize) || chunk.Offset+int64(len(chunk.Data)) > value.SizeBytes || len(chunk.Data) > wire.FileChunkSize || chunk.Index != int(chunk.Offset/int64(wire.FileChunkSize)) {
 		return fileFailed(envelope, "FILE_CHUNK_OUT_OF_RANGE", "chunk does not fit the offered artifact"), nil
 	}
-	if value.TaskID != nil && chunk.TaskID != *value.TaskID {
-		return fileFailed(envelope, "FILE_TASK_MISMATCH", "chunk task does not match the offer"), nil
-	}
-	file, err := os.OpenFile(value.Path+".part", os.O_CREATE|os.O_RDWR, 0o600)
+	file, err := openArtifactPart(value.Path + ".part")
 	if err != nil {
 		return wire.Ack{}, err
 	}
@@ -303,24 +423,33 @@ func (s *ArtifactService) applyComplete(ctx context.Context, envelope wire.Envel
 	if value.SizeBytes != complete.SizeBytes || value.SHA256 != complete.SHA256 {
 		return fileFailed(envelope, "FILE_METADATA_CONFLICT", "completion metadata differs from offer"), nil
 	}
-	if value.TaskID != nil && complete.TaskID != *value.TaskID {
+	if value.OwnerPersonID != s.ownerPersonID || value.TaskID == nil || complete.TaskID != *value.TaskID {
 		return fileFailed(envelope, "FILE_TASK_MISMATCH", "completion task does not match the offer"), nil
 	}
-	if value.Status == artifact.StatusReady {
-		if valid, verifyErr := verifyArtifactFile(value.Path, value.SizeBytes, value.SHA256); verifyErr == nil && valid {
-			return wire.Ack{MessageID: envelope.ID, Status: wire.AckProcessed, AggregateRevision: envelope.AggregateRevision}, nil
+	if valid, verifyErr := verifyArtifactFile(value.Path, value.SizeBytes, value.SHA256); verifyErr == nil && valid {
+		if value.Status != artifact.StatusReady {
+			value.Status = artifact.StatusReady
+			value.UpdatedAt = s.clock.Now()
+			if err := s.tx.Repositories().Artifacts.Update(ctx, value); err != nil {
+				return wire.Ack{}, fmt.Errorf("recover ready artifact state: %w", err)
+			}
 		}
+		return wire.Ack{MessageID: envelope.ID, Status: wire.AckProcessed, AggregateRevision: envelope.AggregateRevision}, nil
 	}
 	part := value.Path + ".part"
-	file, err := os.Open(part)
+	file, err := os.OpenFile(part, os.O_RDWR, 0)
 	if err != nil {
 		return wire.Ack{}, err
 	}
 	digest := sha256.New()
 	size, copyErr := io.Copy(digest, file)
+	syncErr := file.Sync()
 	closeErr := file.Close()
 	if copyErr != nil {
 		return wire.Ack{}, copyErr
+	}
+	if syncErr != nil {
+		return wire.Ack{}, fmt.Errorf("sync received artifact: %w", syncErr)
 	}
 	if closeErr != nil {
 		return wire.Ack{}, closeErr
@@ -328,11 +457,21 @@ func (s *ArtifactService) applyComplete(ctx context.Context, envelope wire.Envel
 	if size != value.SizeBytes || hex.EncodeToString(digest.Sum(nil)) != value.SHA256 {
 		value.Status = artifact.StatusFailed
 		value.UpdatedAt = s.clock.Now()
-		_ = s.tx.Repositories().Artifacts.Update(ctx, value)
+		if err := s.tx.Repositories().Artifacts.Update(ctx, value); err != nil {
+			return wire.Ack{}, fmt.Errorf("persist failed artifact state: %w", err)
+		}
 		return fileFailed(envelope, "FILE_INTEGRITY_FAILED", "received file does not match SHA-256"), nil
+	}
+	if _, statErr := os.Stat(value.Path); statErr == nil {
+		return fileFailed(envelope, "FILE_FINAL_CONFLICT", "a different file already exists at the artifact destination"), nil
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return wire.Ack{}, fmt.Errorf("inspect received artifact destination: %w", statErr)
 	}
 	if err := os.Rename(part, value.Path); err != nil {
 		return wire.Ack{}, err
+	}
+	if err := syncDirectory(filepath.Dir(value.Path)); err != nil {
+		return wire.Ack{}, fmt.Errorf("sync received artifact directory: %w", err)
 	}
 	value.Status = artifact.StatusReady
 	value.UpdatedAt = s.clock.Now()
@@ -359,11 +498,54 @@ func validateOffer(envelope wire.Envelope, offer wire.FileOffer) error {
 	if offer.ArtifactID == "" || offer.TaskID == "" || envelope.AggregateID != string(offer.ArtifactID) || offer.SizeBytes < 0 || offer.ChunkSize != wire.FileChunkSize || offer.TotalChunks < 0 || len(offer.SHA256) != sha256.Size*2 {
 		return errors.New("invalid file offer fields")
 	}
+	if _, err := hex.DecodeString(offer.SHA256); err != nil {
+		return fmt.Errorf("invalid file offer sha-256: %w", err)
+	}
+	if err := validateArtifactMetadata(offer.Name, offer.MIMEType); err != nil {
+		return err
+	}
 	return nil
 }
 
+func validateArtifactMetadata(name, mimeType string) error {
+	name = strings.TrimSpace(name)
+	mimeType = strings.TrimSpace(mimeType)
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00\r\n") || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return errors.New("artifact name must be a single safe filename")
+	}
+	if mimeType == "" || strings.ContainsAny(mimeType, "\x00\r\n") || strings.IndexFunc(mimeType, unicode.IsControl) >= 0 {
+		return errors.New("artifact mime type is invalid")
+	}
+	return nil
+}
+
+func openArtifactPart(path string) (*os.File, error) {
+	info, err := os.Lstat(path)
+	if err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return nil, errors.New("artifact part is not a regular file")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	info, err = os.Lstat(path)
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		_ = file.Close()
+		return nil, errors.New("artifact part is not a regular file")
+	}
+	return file, nil
+}
+
 func fileFailed(envelope wire.Envelope, code, message string) wire.Ack {
-	return wire.Ack{MessageID: envelope.ID, Status: wire.AckFailed, AggregateRevision: envelope.AggregateRevision, ErrorCode: code, Error: message}
+	return wire.Ack{MessageID: envelope.ID, Status: wire.AckRejected, AggregateRevision: envelope.AggregateRevision, ErrorCode: code, Error: message}
 }
 
 func verifyArtifactFile(path string, expectedSize int64, expectedSHA256 string) (bool, error) {

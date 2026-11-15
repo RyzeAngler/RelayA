@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/relaya/relaya/src/backend/domain/identity"
@@ -20,17 +22,14 @@ type DesktopService struct {
 	connection ConnectionManager
 }
 
-func NewDesktopService(repo DesktopRepository, tasks *TaskService, detector AgentDetector, dispatcher AttemptDispatcher, clock Clock, events ResourceEventPublisher) *DesktopService {
+func NewDesktopService(repo DesktopRepository, tasks *TaskService, detector AgentDetector, dispatcher AttemptDispatcher, connection ConnectionManager, clock Clock, events ResourceEventPublisher) (*DesktopService, error) {
+	if repo == nil || tasks == nil || dispatcher == nil || connection == nil {
+		return nil, errors.New("desktop service dependencies are required")
+	}
 	if clock == nil {
 		clock = SystemClock{}
 	}
-	return &DesktopService{repo: repo, tasks: tasks, detector: detector, dispatcher: dispatcher, clock: clock, events: events}
-}
-
-// SetConnectionManager attaches the optional LAN transport after service
-// construction, preserving the stable constructor used by embedders/tests.
-func (s *DesktopService) SetConnectionManager(manager ConnectionManager) {
-	s.connection = manager
+	return &DesktopService{repo: repo, tasks: tasks, detector: detector, dispatcher: dispatcher, connection: connection, clock: clock, events: events}, nil
 }
 
 func (s *DesktopService) LocalNode(ctx context.Context) (LocalNodeView, error) {
@@ -92,9 +91,28 @@ func (s *DesktopService) Task(ctx context.Context, taskID string, includeEligibl
 	return s.repo.GetTaskDetail(ctx, identity.TaskID(taskID), personID, includeEligibleAgents)
 }
 
+// CancelTask lets the local origin person request cancellation from Desktop.
+// The target person cannot use this path to impersonate the originator.
+func (s *DesktopService) CancelTask(ctx context.Context, taskID identity.TaskID) (TaskDetailView, error) {
+	personID, _, _, err := s.repo.GetLocalProfile(ctx)
+	if err != nil {
+		return TaskDetailView{}, err
+	}
+	current, err := s.tasks.Get(ctx, taskID)
+	if err != nil {
+		return TaskDetailView{}, err
+	}
+	if current.OriginPersonID != personID {
+		return TaskDetailView{}, ErrForbidden
+	}
+	if err := s.tasks.Cancel(ctx, CancelTaskCommand{TaskID: taskID, ActorID: string(personID)}); err != nil {
+		return TaskDetailView{}, err
+	}
+	return s.repo.GetTaskDetail(ctx, taskID, personID, false)
+}
+
 type TaskDecision struct {
 	Status           task.Status
-	AssignedAgentID  *identity.AgentID
 	ExpectedRevision uint64
 }
 
@@ -124,18 +142,47 @@ func (s *DesktopService) DecideTask(ctx context.Context, taskID identity.TaskID,
 	}
 
 	if decision.Status == task.StatusRejected {
-		if decision.AssignedAgentID != nil {
-			return TaskDetailView{}, fmt.Errorf("rejected task cannot have an agent: %w", task.ErrInvalidAssignment)
-		}
-		if err := s.tasks.Reject(ctx, RejectTaskCommand{TaskID: taskID, ActorID: string(personID)}); err != nil {
+		if err := s.tasks.Reject(ctx, RejectTaskCommand{TaskID: taskID, ExpectedRevision: decision.ExpectedRevision, ActorID: string(personID)}); err != nil {
 			return TaskDetailView{}, err
 		}
 		s.publish("task.updated", "task", string(taskID), current.Revision+1)
 		return s.repo.GetTaskDetail(ctx, taskID, personID, false)
 	}
 
-	if decision.AssignedAgentID == nil {
-		return TaskDetailView{}, task.ErrInvalidAssignment
+	accepted, err := s.tasks.Accept(ctx, AcceptTaskCommand{TaskID: taskID, DeviceID: deviceID, ExpectedRevision: decision.ExpectedRevision, ActorID: string(personID)})
+	if err != nil {
+		return TaskDetailView{}, err
+	}
+	s.publish("task.updated", "task", string(taskID), accepted.Revision)
+	return s.repo.GetTaskDetail(ctx, taskID, personID, true)
+}
+
+// ExecuteTask validates receiver-local execution inputs, creates the attempt,
+// and places it on the local execution queue. The project path is never sent
+// over the task wire.
+func (s *DesktopService) ExecuteTask(ctx context.Context, taskID identity.TaskID, agentID identity.AgentID, localWorkingDir string, expectedRevision uint64) (TaskDetailView, error) {
+	if agentID == "" {
+		return TaskDetailView{}, fmt.Errorf("execution agent is required: %w", ErrInvalidArgument)
+	}
+	personID, deviceID, _, err := s.repo.GetLocalProfile(ctx)
+	if err != nil {
+		return TaskDetailView{}, err
+	}
+	current, err := s.tasks.Get(ctx, taskID)
+	if err != nil {
+		return TaskDetailView{}, err
+	}
+	if current.TargetPersonID != personID || current.TargetDeviceID != deviceID {
+		return TaskDetailView{}, ErrTaskNotRecipient
+	}
+	if expectedRevision == 0 || current.Revision != expectedRevision {
+		return TaskDetailView{}, ErrRevisionConflict
+	}
+	if current.Status != task.StatusAccepted {
+		return TaskDetailView{}, task.ErrInvalidTransition
+	}
+	if current.CurrentAttemptID != nil {
+		return TaskDetailView{}, ErrExecutionAlreadyStarted
 	}
 	ready, err := s.repo.TaskInputFilesReady(ctx, taskID)
 	if err != nil {
@@ -144,27 +191,23 @@ func (s *DesktopService) DecideTask(ctx context.Context, taskID identity.TaskID,
 	if !ready {
 		return TaskDetailView{}, ErrTaskFilesUnavailable
 	}
-	agentView, err := s.repo.GetLocalAgent(ctx, *decision.AssignedAgentID, deviceID, false)
-	if err != nil {
-		return TaskDetailView{}, err
-	}
-	if agentView.Status != "online" {
-		return TaskDetailView{}, ErrAgentOffline
-	}
-	if agentView.Availability == "busy" {
-		return TaskDetailView{}, ErrAgentBusy
-	}
-	accepted, err := s.tasks.Accept(ctx, AcceptTaskCommand{
-		TaskID: taskID, DeviceID: deviceID, AgentID: decision.AssignedAgentID,
-		Mode: task.AssignmentAgent, ActorID: string(personID),
+	started, err := s.tasks.Start(ctx, StartTaskCommand{
+		TaskID: taskID, DeviceID: deviceID, AgentID: agentID, LocalWorkingDir: localWorkingDir,
+		ExpectedRevision: expectedRevision,
 	})
 	if err != nil {
 		return TaskDetailView{}, err
 	}
-	s.publish("task.updated", "task", string(taskID), accepted.Revision)
-	if s.dispatcher != nil && accepted.CurrentAttemptID != nil {
-		_ = s.dispatcher.Enqueue(ctx, DispatchRequest{TaskID: taskID, AttemptID: *accepted.CurrentAttemptID, AgentID: *decision.AssignedAgentID})
+	if started.CurrentAttemptID == nil {
+		return TaskDetailView{}, fmt.Errorf("started task has no current attempt: %w", task.ErrInvalidAssignment)
 	}
+	if err := s.dispatcher.Enqueue(ctx, DispatchRequest{TaskID: taskID, AttemptID: *started.CurrentAttemptID, AgentID: agentID}); err != nil {
+		if failErr := s.tasks.Fail(context.WithoutCancel(ctx), FailTaskCommand{TaskID: taskID, Code: "EXECUTION_ENQUEUE_FAILED", Message: err.Error(), ActorID: string(personID)}); failErr != nil {
+			return TaskDetailView{}, fmt.Errorf("enqueue execution failed and failure state was not persisted: %w", errors.Join(err, failErr))
+		}
+		return TaskDetailView{}, fmt.Errorf("enqueue execution: %w", err)
+	}
+	s.publish("task.updated", "task", string(taskID), started.Revision)
 	return s.repo.GetTaskDetail(ctx, taskID, personID, false)
 }
 
@@ -241,25 +284,16 @@ func (s *DesktopService) UpdateSettings(ctx context.Context, expectedRevision ui
 
 // Connection returns the current LAN discovery and peer-channel state.
 func (s *DesktopService) Connection(ctx context.Context) (ConnectionView, error) {
-	if s.connection == nil {
-		return ConnectionView{Enabled: false, Peers: []ConnectionPeerView{}}, nil
-	}
 	return s.connection.Connection(ctx)
 }
 
 // UpdateConnectionKey replaces the shared LAN namespace key.
 func (s *DesktopService) UpdateConnectionKey(ctx context.Context, key string) (ConnectionView, error) {
-	if s.connection == nil {
-		return ConnectionView{}, ErrConnectionUnavailable
-	}
 	return s.connection.UpdateKey(ctx, key)
 }
 
 // ClearConnectionKey disables LAN discovery and closes current peer sessions.
 func (s *DesktopService) ClearConnectionKey(ctx context.Context) (ConnectionView, error) {
-	if s.connection == nil {
-		return ConnectionView{}, ErrConnectionUnavailable
-	}
 	return s.connection.ClearKey(ctx)
 }
 
@@ -283,6 +317,17 @@ func (s *DesktopService) PutAvatar(ctx context.Context, mimeType string, content
 
 func (s *DesktopService) Media(ctx context.Context, mediaID string) (Media, error) {
 	return s.repo.GetMedia(ctx, mediaID)
+}
+
+func (s *DesktopService) Artifact(ctx context.Context, artifactID string) (ArtifactDownload, error) {
+	if strings.TrimSpace(artifactID) == "" {
+		return ArtifactDownload{}, fmt.Errorf("artifact id is required: %w", ErrInvalidArgument)
+	}
+	personID, _, _, err := s.repo.GetLocalProfile(ctx)
+	if err != nil {
+		return ArtifactDownload{}, err
+	}
+	return s.repo.OpenArtifact(ctx, identity.ArtifactID(artifactID), personID)
 }
 
 var ErrAvatarInvalid = errors.New("avatar is invalid")
@@ -318,4 +363,23 @@ func validStatusGroup(value string) bool {
 	default:
 		return false
 	}
+}
+
+func validateLocalWorkingDirectory(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" || !filepath.IsAbs(value) {
+		return "", fmt.Errorf("local_working_directory must be an absolute path: %w", ErrInvalidArgument)
+	}
+	info, err := os.Stat(value)
+	if err != nil {
+		return "", fmt.Errorf("local_working_directory is unavailable: %w", ErrInvalidArgument)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("local_working_directory is not a directory: %w", ErrInvalidArgument)
+	}
+	abs, err := filepath.Abs(value)
+	if err != nil {
+		return "", fmt.Errorf("normalize local_working_directory: %w", ErrInvalidArgument)
+	}
+	return abs, nil
 }

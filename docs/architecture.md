@@ -4,7 +4,7 @@
 
 ## 1. 产品边界
 
-每台电脑运行一个 RelayA Desktop 和一个本机 Hub。Codex/Claude 通过 MCP 发起任务，接收方在 Desktop 中接受任务并选择本机 Agent。
+每台电脑运行一个 RelayA Desktop 和一个本机 Hub。Codex/Claude 通过 MCP 发起任务，接收方在 Desktop 中先接受任务，再选择本机项目目录和 Agent 执行。
 
 ```text
 发起方 Codex/Claude
@@ -12,7 +12,8 @@
   → 发起方 relay-hub
   → 加密 Hub-to-Hub 通道
   → 接收方 relay-hub
-  → 接收方 Desktop 接受并选择 Agent
+  → 接收方 Desktop 接受任务
+  → 接收方 Desktop 选择项目目录和 Agent
   → 接收方 Codex/Claude 执行
   → 状态和结果回传
 ```
@@ -22,7 +23,7 @@
 ## 2. 进程拓扑
 
 ```text
-┌──────────────┐  MCP stdio  ┌──────────────┐  Unix Socket  ┌──────────────┐
+┌──────────────┐  MCP stdio  ┌──────────────┐  Local IPC    ┌──────────────┐
 │ Codex/Claude │────────────▶│ relay-mcp    │──────────────▶│ relay-hub     │
 └──────────────┘             └──────────────┘               │ Go service    │
                                                             └──────┬───────┘
@@ -82,7 +83,7 @@
 
 代码目录：`src/frontend/`。
 
-UI 只调用 Desktop REST API 和 SSE，不直接访问数据库、Unix Socket 或局域网连接。任务创建入口在 MCP，不在 UI；UI 负责查看任务、接受/拒绝任务和选择本机 Agent。
+UI 只调用 Desktop REST API、SSE 和受限的 Electron 原生目录选择器，不直接访问数据库、Local IPC 或局域网连接。任务创建入口在 MCP，不在 UI；UI 负责查看任务、接受/拒绝任务、选择项目目录和本机 Agent。
 
 ## 4. 任务生命周期
 
@@ -99,15 +100,16 @@ UI 只调用 Desktop REST API 和 SSE，不直接访问数据库、Unix Socket �
 
 1. 接收方 Inbox 从本地投影读取任务。
 2. 接收方选择接受或拒绝。
-3. 接受时必须选择本机在线且空闲的 Codex 或 Claude。
-4. Hub 保存接受决定并向发起方发送业务状态消息。
-5. Execution Queue 启动 Provider Runner。
-6. Runner 读取 Codex/Claude 的流式 JSON 输出，保存会话、进度和最终结果。
-7. 终态通过 Hub-to-Hub 消息回传给发起方。
+3. Hub 保存接受决定并向发起方发送业务状态消息。
+4. 接受成功后选择本机项目目录和在线且空闲的 Codex 或 Claude。
+5. Desktop 在一个事务中创建 Attempt、保存本机项目目录，并把 Task 从 `accepted` 推进为 `starting`；同一 revision 的 `task.start` 通知发起方。
+6. Execution Queue 启动 Provider Runner；Runner 创建 durable session 后继续推进 Provider 状态。
+7. Runner 读取 Codex/Claude 的流式 JSON 输出，保存会话、进度和最终结果。
+8. 终态通过 Hub-to-Hub 消息回传给发起方。
 
 ## 5. 文件传输
 
-任务上下文中的本机文件会先注册为 Artifact。发送方按 offer/chunk/complete 消息传输，接收方写入临时 `.part` 文件并校验 SHA-256；完整文件准备好后，接收方才允许任务接受。
+任务上下文中的本机文件会先注册为 Artifact。发送方按 offer/chunk/complete 消息传输，接收方写入临时 `.part` 文件并校验 SHA-256；完整文件准备好后，接收方才允许开始执行任务。接受动作本身只认领任务，不创建本机 Attempt。
 
 相同 Artifact 的重复 offer、chunk 或 complete 必须是幂等的。文件传输失败不会伪造为任务已就绪。
 
@@ -115,8 +117,10 @@ UI 只调用 Desktop REST API 和 SSE，不直接访问数据库、Unix Socket �
 
 - UDP `239.255.90.65:39191` 用于发现 beacon；
 - TCP `39192` 用于 peer 会话；
-- 口令不会写入 beacon；
-- 相同口令派生握手和加密所需的密钥；
+- 网络密钥不会写入 beacon；
+- 每个安装实例持久化 Ed25519 身份；每次会话使用 X25519 临时密钥；双方用 network secret HMAC membership proof、身份签名和完整 transcript 的 HKDF 派生会话密钥；
+- 业务帧使用 AES-GCM，方向、Hub ID、协议版本和单调 sequence 进入 AAD，重复、跳号、回退和篡改会话直接失败；
+- peer snapshot revision 持久化到 SQLite，只有 snapshot 应用完成后才把 peer 标为 `authenticated` 和可路由；
 - Desktop REST 默认只绑定 `127.0.0.1`；
 - 连接口令不是账户身份系统，不能替代组织级鉴权。
 
@@ -128,9 +132,10 @@ SQLite 是本机状态的持久化边界。outbox 消息保存发送尝试、下
 
 当前仍然有意保留的限制：
 
-- 没有完整的 revision-gap 自动快照恢复；
+- revision-gap 和 LAN snapshot/sequence 安全代码已有单元/事务/双端内存测试，但还没有两台真实安装包之间的端到端验收；
 - 没有独立的长期进度事件存储模型；
-- 未注册文件引用不能自动解析为 Artifact；
+- Provider 结果现在必须写入 Attempt 级受控 staging directory，并通过严格 `result-manifest.json` 生成 Result Artifact；`task.result` 会等待结果文件 `file.complete` ACK 后才发送；Desktop 下载前再次校验任务可见性、文件大小和 SHA-256。真实 Codex/Claude、双 Hub 结果回传和故障恢复仍未完成；
+- 安装包已具备 macOS/Windows 目标构建入口，但签名、公证和双平台安装冒烟尚未在本机完成；
 - 没有云端中继和账户级鉴权。
 
-这些限制不影响“两台安装包通过口令发现、MCP 发起、接收方接受并交给本机 Codex/Claude 执行”的最小链路，但属于后续演进项。
+这些限制意味着当前只能把上述链路定义为代码级实现，不能宣称安装包之间已经可用。真实 Provider、双 Hub 故障恢复、故障注入、签名安装和目标平台 smoke 必须完成后，才能把它作为生产链路发布。

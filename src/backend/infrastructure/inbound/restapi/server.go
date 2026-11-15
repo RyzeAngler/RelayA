@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/relaya/relaya/src/backend/application"
@@ -27,15 +29,17 @@ type Config struct {
 	StaticDir       string
 	AppVersion      string
 	ProtocolVersion string
+	AllowedOrigin   string
 	Logger          *slog.Logger
 }
 
 type Server struct {
-	config      Config
-	service     *application.DesktopService
-	idempotency application.IdempotencyRepository
-	events      EventSource
-	handler     http.Handler
+	config        Config
+	service       *application.DesktopService
+	idempotency   application.IdempotencyRepository
+	idempotencyMu sync.Mutex
+	events        EventSource
+	handler       http.Handler
 }
 
 func New(config Config, service *application.DesktopService, idempotency application.IdempotencyRepository, events EventSource) *Server {
@@ -53,6 +57,13 @@ func (s *Server) Serve(ctx context.Context) error {
 	if s.config.Address == "" {
 		return errors.New("REST address is required")
 	}
+	if s.config.Token == "" {
+		return errors.New("REST API token is required")
+	}
+	host, _, err := net.SplitHostPort(s.config.Address)
+	if err != nil || host != "127.0.0.1" {
+		return errors.New("REST server must bind to 127.0.0.1")
+	}
 	httpServer := &http.Server{
 		Addr: s.config.Address, Handler: s.handler,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second,
@@ -66,7 +77,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		defer cancel()
 		_ = httpServer.Shutdown(shutdownCtx)
 	}()
-	err := httpServer.ListenAndServe()
+	err = httpServer.ListenAndServe()
 	if errors.Is(err, http.ErrServerClosed) {
 		<-shutdownComplete
 		return ctx.Err()
@@ -83,6 +94,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/v1/team/members/{person_id}", s.teamMember)
 	mux.HandleFunc("/api/v1/tasks", s.tasks)
 	mux.HandleFunc("/api/v1/tasks/{task_id}", s.taskResource)
+	mux.HandleFunc("/api/v1/tasks/{task_id}/attempts", s.taskAttempts)
+	mux.HandleFunc("/api/v1/tasks/{task_id}/cancel", s.cancelTask)
 	mux.HandleFunc("/api/v1/local-agents", s.localAgents)
 	mux.HandleFunc("/api/v1/local-agents/{agent_id}", s.localAgent)
 	mux.HandleFunc("/api/v1/agent-detections", s.agentDetections)
@@ -90,6 +103,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/v1/connection", s.connection)
 	mux.HandleFunc("/api/v1/profile/avatar", s.avatar)
 	mux.HandleFunc("/api/v1/media/{media_id}", s.media)
+	mux.HandleFunc("/api/v1/artifacts/{artifact_id}", s.artifact)
 	mux.HandleFunc("/api/v1/events/stream", s.eventStream)
 	if s.config.StaticDir == "" {
 		mux.HandleFunc("/", s.notFound)
@@ -103,6 +117,10 @@ func (s *Server) routes() http.Handler {
 // index.html for client-side routes. API routes are registered separately
 // above, so the desktop bundle can use the same origin for UI and API calls.
 func (s *Server) staticFile(w http.ResponseWriter, r *http.Request) {
+	if isAPIPath(r.URL.Path) {
+		s.notFound(w, r)
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", http.MethodGet+", "+http.MethodHead)
 		w.WriteHeader(http.StatusMethodNotAllowed)
@@ -147,8 +165,25 @@ func (s *Server) requestIDMiddleware(next http.Handler) http.Handler {
 
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/health" || s.config.Token == "" {
+		if r.URL.Path == "/api/v1/health" {
 			next.ServeHTTP(w, r)
+			return
+		}
+		// The packaged SPA and its assets must be loadable before frontend code
+		// can attach the API token to fetch requests. API routes remain protected
+		// by the token below.
+		if s.config.StaticDir != "" && !isAPIPath(r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if !s.localOriginAllowed(r) {
+			value := &APIError{Code: CodeForbidden, HTTPStatus: http.StatusForbidden, Message: "request origin is not allowed"}
+			writeEnvelope(w, value.HTTPStatus, failureEnvelope(requestID(r), value))
+			return
+		}
+		if s.config.Token == "" {
+			value := &APIError{Code: CodeUnauthenticated, HTTPStatus: http.StatusUnauthorized, Message: "local session credential is unavailable"}
+			writeEnvelope(w, value.HTTPStatus, failureEnvelope(requestID(r), value))
 			return
 		}
 		expected := "Bearer " + s.config.Token
@@ -160,6 +195,32 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func isAPIPath(path string) bool {
+	return path == "/api" || strings.HasPrefix(path, "/api/")
+}
+
+func (s *Server) localOriginAllowed(r *http.Request) bool {
+	if s.config.Address == "" {
+		return true
+	}
+	host, port, err := net.SplitHostPort(s.config.Address)
+	if err != nil {
+		return false
+	}
+	if r.Host != net.JoinHostPort(host, port) {
+		return false
+	}
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	allowedOrigin := s.config.AllowedOrigin
+	if allowedOrigin == "" {
+		allowedOrigin = "http://" + net.JoinHostPort(host, port)
+	}
+	return origin == allowedOrigin
 }
 
 func (s *Server) recoverMiddleware(next http.Handler) http.Handler {

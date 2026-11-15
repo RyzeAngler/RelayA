@@ -1,0 +1,27 @@
+:root {
+  --font:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  --surface: #e8e8e8;
+  --text: #303541;
+  --muted: #626773;
+  --line: #d0d0d4;
+  --primary: #353a46;
+  --on-primary: #fafafa;
+  --brand: #f4772e;
+  --violet: #685187;
+  --violet-soft: #e4ddee;
+  --green: #30704c;
+  --green-soft: #d8e9de;
+  --amber: #805b1e;
+  --amber-soft: #eee4d0;
+  --red: #a1404b;
+  --red-soft: #eddbde;
+  --focus: #715391;
+  --shadow-raised: -5px -5px 15px #fff, 5px 5px 15px #d1d1d1;
+  --shadow-inset: inset -3px -3px 7px #fff, inset 3px 3px 7px #d1d1d1;
+  --shadow-control: -3px -3px 8px #fff, 3px 3px 8px #d1d1d1;
+  --radius-card: 22px;
+  --radius-control: 12px;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}

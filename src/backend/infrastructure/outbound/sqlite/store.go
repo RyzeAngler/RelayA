@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"errors"
 	"fmt"
 	"time"
 
@@ -19,6 +20,26 @@ var schemaFS embed.FS
 // Store owns the local SQLite connection and transaction boundary.
 type Store struct {
 	db *sql.DB
+}
+
+// ErrIncompatibleSchema means that an existing database was created with a
+// different RelayA schema. The first-version product deliberately rejects it
+// instead of changing or guessing the user's data.
+var ErrIncompatibleSchema = errors.New("incompatible sqlite schema")
+
+type schemaRequirement struct {
+	table   string
+	columns []string
+}
+
+var currentSchemaRequirements = []schemaRequirement{
+	{table: "wire_messages", columns: []string{"stream_key"}},
+	{table: "app_settings", columns: []string{"identity_private_key", "identity_public_key"}},
+	{table: "execution_leases"},
+	{table: "peer_identities"},
+	{table: "peer_snapshot_revisions"},
+	{table: "local_snapshot_revisions"},
+	{table: "idempotency_keys", columns: []string{"state"}},
 }
 
 // Open opens a SQLite database at path and applies connection pragmas.
@@ -39,8 +60,13 @@ func Open(path string) (*Store, error) {
 // Close releases the SQLite connection.
 func (s *Store) Close() error { return s.db.Close() }
 
-// Migrate creates the current local schema.
+// Migrate creates the current local schema. The pre-1.0 application has no
+// legacy schema migration path; a development database is recreated when the
+// schema changes.
 func (s *Store) Migrate(ctx context.Context) error {
+	if err := s.validateCurrentSchema(ctx); err != nil {
+		return fmt.Errorf("migrate sqlite: %w", err)
+	}
 	schema, err := schemaFS.ReadFile("schema.sql")
 	if err != nil {
 		return fmt.Errorf("read embedded schema: %w", err)
@@ -48,62 +74,64 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, string(schema)); err != nil {
 		return fmt.Errorf("migrate sqlite: %w", err)
 	}
-	columns := []struct {
-		table      string
-		name       string
-		definition string
-	}{
-		{"persons", "timezone", `TEXT NOT NULL DEFAULT 'UTC'`},
-		{"hubs", "name", `TEXT NOT NULL DEFAULT 'RelayA'`},
-		{"hubs", "network_status", `TEXT NOT NULL DEFAULT 'disconnected'`},
-		{"hubs", "latency_ms", `INTEGER NOT NULL DEFAULT 0`},
-		{"agents", "last_heartbeat_at", `TEXT`},
-		{"agents", "probe_latency_ms", `INTEGER NOT NULL DEFAULT 0`},
-		{"agents", "is_default", `INTEGER NOT NULL DEFAULT 0`},
-		{"tasks", "received_at", `TEXT`},
-		{"app_settings", "connection_key", `TEXT NOT NULL DEFAULT ''`},
-		{"app_settings", "connection_revision", `INTEGER NOT NULL DEFAULT 1`},
-	}
-	for _, column := range columns {
-		if err := s.ensureColumn(ctx, column.table, column.name, column.definition); err != nil {
-			return err
-		}
-	}
 	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO app_settings (id, last_saved_at) VALUES (1, ?)`, formatTime(time.Now().UTC())); err != nil {
 		return fmt.Errorf("initialize app settings: %w", err)
 	}
 	return nil
 }
 
-func (s *Store) ensureColumn(ctx context.Context, table, name, definition string) error {
-	rows, err := s.db.QueryContext(ctx, `PRAGMA table_info(`+table+`)`)
-	if err != nil {
-		return fmt.Errorf("inspect %s columns: %w", table, err)
+// validateCurrentSchema rejects a non-empty database before schema.sql can
+// partially execute against it. This is a structural check only; it does not
+// alter, migrate, or delete an existing database.
+func (s *Store) validateCurrentSchema(ctx context.Context) error {
+	var tableCount int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`).Scan(&tableCount); err != nil {
+		return fmt.Errorf("inspect sqlite schema: %w", err)
 	}
-	found := false
-	for rows.Next() {
-		var cid int
-		var columnName, columnType string
-		var notNull, primaryKey int
-		var defaultValue sql.NullString
-		if err := rows.Scan(&cid, &columnName, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
-			rows.Close()
-			return err
-		}
-		if columnName == name {
-			found = true
-		}
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if found {
+	if tableCount == 0 {
 		return nil
 	}
-	if _, err := s.db.ExecContext(ctx, `ALTER TABLE `+table+` ADD COLUMN `+name+` `+definition); err != nil {
-		return fmt.Errorf("add %s.%s: %w", table, name, err)
+	for _, requirement := range currentSchemaRequirements {
+		columns, err := s.tableColumns(ctx, requirement.table)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: required table %q is missing; this build does not migrate older databases", ErrIncompatibleSchema, requirement.table)
+		}
+		if err != nil {
+			return fmt.Errorf("inspect sqlite table %q: %w", requirement.table, err)
+		}
+		for _, column := range requirement.columns {
+			if _, ok := columns[column]; !ok {
+				return fmt.Errorf("%w: table %q is missing column %q; this build does not migrate older databases", ErrIncompatibleSchema, requirement.table, column)
+			}
+		}
 	}
 	return nil
+}
+
+func (s *Store) tableColumns(ctx context.Context, table string) (map[string]struct{}, error) {
+	query := fmt.Sprintf(`PRAGMA table_info("%s")`, table)
+	rows, err := s.db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	columns := make(map[string]struct{})
+	for rows.Next() {
+		var cid, notNull, primaryKey int
+		var name, columnType string
+		var defaultValue sql.NullString
+		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
+			return nil, err
+		}
+		columns[name] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(columns) == 0 {
+		return nil, sql.ErrNoRows
+	}
+	return columns, nil
 }
 
 // Repositories returns repositories backed by the store connection.
@@ -118,7 +146,9 @@ func (s *Store) WithinTx(ctx context.Context, fn func(application.Repositories) 
 		return fmt.Errorf("begin sqlite transaction: %w", err)
 	}
 	if err := fn(repositories(tx)); err != nil {
-		_ = tx.Rollback()
+		if rollbackErr := tx.Rollback(); rollbackErr != nil {
+			return errors.Join(err, fmt.Errorf("rollback sqlite transaction: %w", rollbackErr))
+		}
 		return err
 	}
 	if err := tx.Commit(); err != nil {

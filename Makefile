@@ -6,6 +6,8 @@ RELAYA_IPC ?= ./var/relaya.sock
 RELAYA_DATA_DIR ?= ./var/data
 RELAYA_FILE_DIR ?= ./var/files
 RELAYA_HTTP ?= 127.0.0.1:9090
+RELAYA_API_TOKEN ?= relaya-development-token
+RELAYA_ALLOWED_ORIGIN ?= http://localhost:5173
 RELAYA_NAME ?= RelayA
 RELAYA_EXTRA_ARGS ?=
 RELAYA_MAC_ARCHES ?= arm64,x64
@@ -25,6 +27,8 @@ backend:
 		-data-dir "$(RELAYA_DATA_DIR)" \
 		-file-dir "$(RELAYA_FILE_DIR)" \
 		-http "$(RELAYA_HTTP)" \
+		-api-token "$(RELAYA_API_TOKEN)" \
+		-allowed-origin "$(RELAYA_ALLOWED_ORIGIN)" \
 		-name "$(RELAYA_NAME)" $(RELAYA_EXTRA_ARGS)
 
 mcp:

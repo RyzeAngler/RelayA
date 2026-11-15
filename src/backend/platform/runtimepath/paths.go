@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 // ApplicationName is the stable product name used by Electron and Go when
@@ -34,6 +35,9 @@ func DataDir() (string, error) {
 
 // IPCPath returns the default Local JSON-RPC endpoint used by packaged builds.
 func IPCPath() (string, error) {
+	if runtime.GOOS == "windows" {
+		return `\\.\pipe\relaya-hub`, nil
+	}
 	dataDir, err := DataDir()
 	if err != nil {
 		return "", err

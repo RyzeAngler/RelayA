@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -78,7 +80,7 @@ func (s *Store) GetOverview(ctx context.Context, personID identity.PersonID, rec
 	counts := application.TaskCounts{Timezone: location.String(), DayStartedAt: dayStart}
 	if err := s.db.QueryRowContext(ctx, `SELECT
 		COALESCE(SUM(CASE WHEN target_person_id = ? AND status = 'pending_acceptance' THEN 1 ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN target_person_id = ? AND status IN ('accepted','starting','running','waiting_input') THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN target_person_id = ? AND status IN ('accepted','starting','running') THEN 1 ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN target_person_id = ? AND status = 'completed' AND completed_at >= ? THEN 1 ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN origin_person_id = ? AND created_at >= ? THEN 1 ELSE 0 END), 0)
 		FROM tasks`, string(personID), string(personID), string(personID), formatTime(dayStart), string(personID), formatTime(dayStart)).Scan(
@@ -211,7 +213,7 @@ func teamWhere(filter application.TeamMemberFilter) (string, []any) {
 		args = append(args, like, like, like)
 	}
 	online := `EXISTS (SELECT 1 FROM devices pd JOIN hubs ph ON ph.device_id=pd.id WHERE pd.person_id=p.id AND ph.status='online')`
-	receivable := `EXISTS (SELECT 1 FROM devices rd JOIN hubs rh ON rh.device_id=rd.id WHERE rd.person_id=p.id AND rh.status='online' AND rh.network_status='connected' AND rh.protocol_version='1' AND EXISTS (SELECT 1 FROM agents ra WHERE ra.device_id=rd.id AND ra.status IN ('online','degraded')))`
+	receivable := `EXISTS (SELECT 1 FROM devices rd JOIN hubs rh ON rh.device_id=rd.id WHERE rd.person_id=p.id AND rh.status='online' AND rh.network_status='connected' AND rh.protocol_version='1' AND EXISTS (SELECT 1 FROM agents ra WHERE ra.device_id=rd.id AND ra.shared=1 AND ra.status IN ('online','degraded') AND json_extract(ra.capabilities_json, '$.start') = 1))`
 	if filter.PresenceStatus == "online" {
 		conditions = append(conditions, online)
 	} else if filter.PresenceStatus == "offline" {
@@ -304,7 +306,7 @@ func (s *Store) getTeamDevice(ctx context.Context, deviceID string) (application
 	var lastSeen sql.NullString
 	err := s.db.QueryRowContext(ctx, `SELECT d.id, d.name, d.hostname, d.os, d.arch,
 		h.id, h.name, h.status, h.network_status, h.latency_ms, h.address, h.port, h.app_version, h.protocol_version, h.last_seen_at,
-		EXISTS (SELECT 1 FROM agents a WHERE a.device_id=d.id AND a.status IN ('online','degraded'))
+		EXISTS (SELECT 1 FROM agents a WHERE a.device_id=d.id AND a.shared=1 AND a.status IN ('online','degraded') AND json_extract(a.capabilities_json, '$.start') = 1)
 		FROM devices d LEFT JOIN hubs h ON h.device_id=d.id WHERE d.id=?`, deviceID).Scan(
 		&value.DeviceID, &value.Name, &value.Hostname, &value.OS, &value.Arch,
 		&hubID, &hubName, &status, &networkStatus, &latency, &address, &port, &appVersion, &protocolVersion, &lastSeen, &value.HasSupportedAgent,
@@ -420,7 +422,7 @@ func scanTaskSummaries(rows *sql.Rows) ([]application.TaskSummary, error) {
 }
 
 func taskStatusGroupSQL(column string) string {
-	return `CASE WHEN ` + column + ` IN ('queued','pending_acceptance') THEN 'pending' WHEN ` + column + ` IN ('accepted','starting','running','waiting_input') THEN 'running' WHEN ` + column + `='completed' THEN 'completed' WHEN ` + column + `='rejected' THEN 'rejected' WHEN ` + column + `='failed' THEN 'failed' WHEN ` + column + `='cancelled' THEN 'cancelled' ELSE 'failed' END`
+	return `CASE WHEN ` + column + ` IN ('queued','pending_acceptance') THEN 'pending' WHEN ` + column + ` IN ('accepted','starting','running') THEN 'running' WHEN ` + column + `='completed' THEN 'completed' WHEN ` + column + `='rejected' THEN 'rejected' WHEN ` + column + `='failed' THEN 'failed' WHEN ` + column + `='cancelled' THEN 'cancelled' ELSE 'failed' END`
 }
 
 func taskOrder(value, mailbox string) string {
@@ -458,11 +460,48 @@ func (s *Store) GetTaskDetail(ctx context.Context, taskID identity.TaskID, perso
 		return application.TaskDetailView{}, err
 	}
 	assigned := optionalString(value.AssignedAgentID)
+	files, err := inputFiles(bundle)
+	if err != nil {
+		return application.TaskDetailView{}, err
+	}
 	detail := application.TaskDetailView{
-		TaskID: string(value.ID), Payload: application.TaskPayloadView{Title: value.Title, Description: value.Description, ExpectedResult: value.ExpectedOutput, InputFiles: inputFiles(bundle)},
+		TaskID: string(value.ID), Payload: application.TaskPayloadView{Title: value.Title, Description: value.Description, ExpectedResult: value.ExpectedOutput, InputFiles: files, ContextItems: contextItems(bundle)},
 		Sender: sender, Recipient: recipient, CreatedAt: value.CreatedAt, ReceivedAt: value.ReceivedAt, UpdatedAt: value.UpdatedAt,
 		Status: string(value.Status), StatusGroup: application.TaskStatusGroup(value.Status), AssignedAgentID: assigned,
-		AcceptedAt: value.AcceptedAt, Revision: value.Revision,
+		AcceptedAt: value.AcceptedAt, CancelRequestedAt: value.CancelRequestedAt, Revision: value.Revision,
+	}
+	if value.ResultBundleID != nil {
+		storedResult, resultErr := s.Repositories().Results.Get(ctx, *value.ResultBundleID)
+		if resultErr != nil {
+			return application.TaskDetailView{}, fmt.Errorf("load task result: %w", resultErr)
+		}
+		outcome := &application.TaskOutcomeView{
+			Status: string(value.Status), Summary: storedResult.Summary,
+			StartedAt: value.StartedAt, CompletedAt: value.CompletedAt,
+			Items:     make([]application.ResultItemView, 0, len(storedResult.Items)),
+			Artifacts: make([]application.ResultArtifact, 0),
+		}
+		seenArtifacts := make(map[identity.ArtifactID]struct{})
+		for _, item := range storedResult.Items {
+			itemView := application.ResultItemView{ID: item.ID, Ordinal: item.Ordinal, Kind: string(item.Kind), Title: item.Title, Content: item.Content, ArtifactID: optionalString(item.ArtifactID)}
+			outcome.Items = append(outcome.Items, itemView)
+			if item.ArtifactID == nil {
+				continue
+			}
+			if _, seen := seenArtifacts[*item.ArtifactID]; seen {
+				continue
+			}
+			seenArtifacts[*item.ArtifactID] = struct{}{}
+			storedArtifact, artifactErr := s.Repositories().Artifacts.Get(ctx, *item.ArtifactID)
+			if artifactErr != nil {
+				return application.TaskDetailView{}, fmt.Errorf("load result artifact %s: %w", *item.ArtifactID, artifactErr)
+			}
+			outcome.Artifacts = append(outcome.Artifacts, application.ResultArtifact{ArtifactID: string(storedArtifact.ID), Name: storedArtifact.Name, MIMEType: storedArtifact.MIMEType, SizeBytes: storedArtifact.SizeBytes, Availability: string(storedArtifact.Status)})
+		}
+		detail.Outcome = outcome
+	}
+	if value.Status == task.StatusFailed {
+		detail.Outcome = &application.TaskOutcomeView{Status: string(value.Status), Failure: &application.FailureView{Code: value.FailureCode, Message: value.FailureMessage}, StartedAt: value.StartedAt, CompletedAt: value.CompletedAt}
 	}
 	fileIndex := 0
 	for _, item := range bundle.Items {
@@ -472,7 +511,11 @@ func (s *Store) GetTaskDetail(ctx context.Context, taskID identity.TaskID, perso
 		if item.ArtifactID != nil {
 			stored, artifactErr := s.Repositories().Artifacts.Get(ctx, *item.ArtifactID)
 			if artifactErr != nil {
-				detail.Payload.InputFiles[fileIndex].Availability = string(artifact.StatusReceiving)
+				if errors.Is(artifactErr, application.ErrNotFound) {
+					detail.Payload.InputFiles[fileIndex].Availability = "missing"
+				} else {
+					return application.TaskDetailView{}, fmt.Errorf("load input artifact %s: %w", *item.ArtifactID, artifactErr)
+				}
 			} else {
 				detail.Payload.InputFiles[fileIndex].Availability = string(stored.Status)
 			}
@@ -481,22 +524,25 @@ func (s *Store) GetTaskDetail(ctx context.Context, taskID identity.TaskID, perso
 	}
 	detail.Permissions.CanAccept = value.TargetPersonID == personID && value.Status == task.StatusPendingAcceptance
 	detail.Permissions.CanReject = detail.Permissions.CanAccept
-	if includeEligible && detail.Permissions.CanAccept {
+	detail.Permissions.CanExecute = value.TargetPersonID == personID && value.Status == task.StatusAccepted && value.CurrentAttemptID == nil
+	if includeEligible && (detail.Permissions.CanAccept || detail.Permissions.CanExecute) {
 		_, deviceID, _, err := s.GetLocalProfile(ctx)
 		if err != nil {
 			return application.TaskDetailView{}, err
 		}
-		detail.EligibleAgents, err = s.ListLocalAgents(ctx, deviceID, "", false)
+		detail.EligibleAgents, err = s.ListLocalAgents(ctx, deviceID, "", true)
 		if err != nil {
 			return application.TaskDetailView{}, err
 		}
 		for index := range detail.EligibleAgents {
 			agentValue := &detail.EligibleAgents[index]
-			agentValue.Selectable = agentValue.Status == "online" && agentValue.Availability == "idle"
+			agentValue.Selectable = agentValue.Status == "online" && agentValue.Availability == "idle" && agentValue.Capabilities != nil && agentValue.Capabilities.Start
 			if !agentValue.Selectable {
 				reason := agentValue.Availability
 				if agentValue.Status != "online" {
 					reason = "offline"
+				} else if agentValue.Capabilities == nil || !agentValue.Capabilities.Start {
+					reason = "start_unsupported"
 				}
 				agentValue.UnavailableReason = &reason
 			}
@@ -505,7 +551,20 @@ func (s *Store) GetTaskDetail(ctx context.Context, taskID identity.TaskID, perso
 	return detail, nil
 }
 
-func inputFiles(bundle contextbundle.Bundle) []application.TaskInputFileView {
+func contextItems(bundle contextbundle.Bundle) []application.TaskContextItemView {
+	items := make([]application.TaskContextItemView, 0, len(bundle.Items))
+	for _, item := range bundle.Items {
+		view := application.TaskContextItemView{Kind: string(item.Kind), Title: item.Title, Text: item.Text, URI: item.URI}
+		if item.Kind == contextbundle.KindFileReference || item.Kind == contextbundle.KindArtifact {
+			view.Text = ""
+			view.URI = ""
+		}
+		items = append(items, view)
+	}
+	return items
+}
+
+func inputFiles(bundle contextbundle.Bundle) ([]application.TaskInputFileView, error) {
 	items := make([]application.TaskInputFileView, 0)
 	for _, item := range bundle.Items {
 		if item.Kind != contextbundle.KindFileReference && item.Kind != contextbundle.KindArtifact {
@@ -518,7 +577,11 @@ func inputFiles(bundle contextbundle.Bundle) []application.TaskInputFileView {
 			SizeBytes    int64  `json:"size_bytes"`
 			Availability string `json:"availability"`
 		}{}
-		_ = json.Unmarshal(item.MetadataJSON, &metadata)
+		if len(item.MetadataJSON) > 0 {
+			if err := json.Unmarshal(item.MetadataJSON, &metadata); err != nil {
+				return nil, fmt.Errorf("decode input file metadata %q: %w", item.Title, err)
+			}
+		}
 		if metadata.FileID == "" {
 			metadata.FileID = item.ID
 			if item.ArtifactID != nil {
@@ -532,11 +595,11 @@ func inputFiles(bundle contextbundle.Bundle) []application.TaskInputFileView {
 			metadata.MIMEType = "application/octet-stream"
 		}
 		if metadata.Availability == "" {
-			metadata.Availability = "ready"
+			metadata.Availability = "missing"
 		}
 		items = append(items, application.TaskInputFileView{FileID: metadata.FileID, Name: metadata.Name, MIMEType: metadata.MIMEType, SizeBytes: metadata.SizeBytes, Availability: metadata.Availability})
 	}
-	return items
+	return items, nil
 }
 
 func (s *Store) TaskInputFilesReady(ctx context.Context, taskID identity.TaskID) (bool, error) {
@@ -548,7 +611,11 @@ func (s *Store) TaskInputFilesReady(ctx context.Context, taskID identity.TaskID)
 	if err != nil {
 		return false, err
 	}
-	for _, file := range inputFiles(bundle) {
+	files, err := inputFiles(bundle)
+	if err != nil {
+		return false, err
+	}
+	for _, file := range files {
 		if file.Availability != "ready" {
 			return false, nil
 		}
@@ -558,7 +625,13 @@ func (s *Store) TaskInputFilesReady(ctx context.Context, taskID identity.TaskID)
 			continue
 		}
 		stored, artifactErr := s.Repositories().Artifacts.Get(ctx, *item.ArtifactID)
-		if artifactErr != nil || stored.Status != artifact.StatusReady {
+		if artifactErr != nil {
+			if errors.Is(artifactErr, application.ErrNotFound) {
+				return false, nil
+			}
+			return false, fmt.Errorf("load input artifact %s: %w", *item.ArtifactID, artifactErr)
+		}
+		if stored.Status != artifact.StatusReady {
 			return false, nil
 		}
 	}
@@ -588,8 +661,8 @@ func (s *Store) ListLocalAgents(ctx context.Context, deviceID identity.DeviceID,
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT a.id, a.provider, a.display_name, a.version, a.status,
 		a.last_heartbeat_at, a.probe_latency_ms, a.is_default, a.capabilities_json,
-		(SELECT t.id FROM tasks t WHERE t.assigned_agent_id=a.id AND t.status IN ('accepted','starting','running','waiting_input') ORDER BY t.updated_at DESC LIMIT 1),
-		(SELECT t.title FROM tasks t WHERE t.assigned_agent_id=a.id AND t.status IN ('accepted','starting','running','waiting_input') ORDER BY t.updated_at DESC LIMIT 1)
+		(SELECT t.id FROM tasks t WHERE t.assigned_agent_id=a.id AND t.status IN ('starting','running') ORDER BY t.updated_at DESC LIMIT 1),
+		(SELECT t.title FROM tasks t WHERE t.assigned_agent_id=a.id AND t.status IN ('starting','running') ORDER BY t.updated_at DESC LIMIT 1)
 		FROM agents a WHERE `+conditions+` ORDER BY a.provider`, args...)
 	if err != nil {
 		return nil, err
@@ -632,7 +705,9 @@ func scanAgent(row scanner, includeCapabilities bool) (application.LocalAgentVie
 	}
 	if includeCapabilities {
 		var parsed application.AgentCapabilitiesView
-		_ = json.Unmarshal([]byte(capabilities), &parsed)
+		if err := json.Unmarshal([]byte(capabilities), &parsed); err != nil {
+			return value, fmt.Errorf("decode Agent capabilities for %s: %w", value.AgentID, err)
+		}
 		value.Capabilities = &parsed
 	}
 	return value, nil
@@ -641,8 +716,8 @@ func scanAgent(row scanner, includeCapabilities bool) (application.LocalAgentVie
 func (s *Store) GetLocalAgent(ctx context.Context, agentID identity.AgentID, deviceID identity.DeviceID, includeCapabilities bool) (application.LocalAgentView, error) {
 	row := s.db.QueryRowContext(ctx, `SELECT a.id, a.provider, a.display_name, a.version, a.status,
 		a.last_heartbeat_at, a.probe_latency_ms, a.is_default, a.capabilities_json,
-		(SELECT t.id FROM tasks t WHERE t.assigned_agent_id=a.id AND t.status IN ('accepted','starting','running','waiting_input') ORDER BY t.updated_at DESC LIMIT 1),
-		(SELECT t.title FROM tasks t WHERE t.assigned_agent_id=a.id AND t.status IN ('accepted','starting','running','waiting_input') ORDER BY t.updated_at DESC LIMIT 1)
+		(SELECT t.id FROM tasks t WHERE t.assigned_agent_id=a.id AND t.status IN ('starting','running') ORDER BY t.updated_at DESC LIMIT 1),
+		(SELECT t.title FROM tasks t WHERE t.assigned_agent_id=a.id AND t.status IN ('starting','running') ORDER BY t.updated_at DESC LIMIT 1)
 		FROM agents a WHERE a.id=? AND a.device_id=?`, string(agentID), string(deviceID))
 	value, err := scanAgent(row, includeCapabilities)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -677,10 +752,11 @@ func (s *Store) GetSettings(ctx context.Context) (application.SettingsView, erro
 	if defaultAgent.Valid {
 		value.DefaultAgentID = stringPtr(defaultAgent.String)
 		var provider string
-		if err := s.db.QueryRowContext(ctx, `SELECT provider FROM agents WHERE id=?`, defaultAgent.String).Scan(&provider); err == nil {
-			external := externalAgentType(provider)
-			value.DefaultAgentType = &external
+		if err := s.db.QueryRowContext(ctx, `SELECT provider FROM agents WHERE id=?`, defaultAgent.String).Scan(&provider); err != nil {
+			return value, fmt.Errorf("load default Agent %s: %w", defaultAgent.String, err)
 		}
+		external := externalAgentType(provider)
+		value.DefaultAgentType = &external
 	}
 	return value, nil
 }
@@ -806,7 +882,8 @@ func (s *Store) UpdateSettings(ctx context.Context, expectedRevision uint64, pat
 }
 
 func validateDirectory(path string) error {
-	if !strings.HasPrefix(path, string(os.PathSeparator)) {
+	path = strings.TrimSpace(path)
+	if !filepath.IsAbs(path) {
 		return application.ErrSettingsPathInvalid
 	}
 	info, err := os.Stat(path)
@@ -853,6 +930,74 @@ func (s *Store) GetMedia(ctx context.Context, mediaID string) (application.Media
 	return value, nil
 }
 
+func (s *Store) OpenArtifact(ctx context.Context, artifactID identity.ArtifactID, personID identity.PersonID) (application.ArtifactDownload, error) {
+	var value application.ArtifactDownload
+	var path, status, updated string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT a.id, a.name, a.mime_type, a.size_bytes, a.sha256, a.path, a.status, a.updated_at
+		FROM artifacts a
+		JOIN tasks t ON t.id = a.task_id
+		WHERE a.id=? AND (t.origin_person_id=? OR t.target_person_id=?)
+		  AND EXISTS (
+			SELECT 1 FROM result_bundles rb
+			JOIN result_items ri ON ri.bundle_id=rb.id
+			WHERE rb.id=t.result_bundle_id AND ri.artifact_id=a.id
+		  )`,
+		string(artifactID), string(personID), string(personID)).Scan(
+		&value.ID, &value.Name, &value.MIMEType, &value.SizeBytes, &value.SHA256, &path, &status, &updated)
+	if errors.Is(err, sql.ErrNoRows) {
+		return application.ArtifactDownload{}, application.ErrNotFound
+	}
+	if err != nil {
+		return application.ArtifactDownload{}, err
+	}
+	if artifact.Status(status) != artifact.StatusReady {
+		return application.ArtifactDownload{}, application.ErrArtifactNotReady
+	}
+	lstat, err := os.Lstat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return application.ArtifactDownload{}, application.ErrArtifactIntegrity
+		}
+		return application.ArtifactDownload{}, fmt.Errorf("inspect artifact %s: %w", artifactID, err)
+	}
+	if !lstat.Mode().IsRegular() {
+		return application.ArtifactDownload{}, application.ErrArtifactIntegrity
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return application.ArtifactDownload{}, application.ErrArtifactIntegrity
+		}
+		return application.ArtifactDownload{}, fmt.Errorf("open artifact %s: %w", artifactID, err)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return application.ArtifactDownload{}, fmt.Errorf("stat artifact %s: %w", artifactID, err)
+	}
+	if !info.Mode().IsRegular() || info.Size() != value.SizeBytes {
+		_ = file.Close()
+		return application.ArtifactDownload{}, application.ErrArtifactIntegrity
+	}
+	digest := sha256.New()
+	if _, err := io.Copy(digest, file); err != nil {
+		_ = file.Close()
+		return application.ArtifactDownload{}, fmt.Errorf("hash artifact %s: %w", artifactID, err)
+	}
+	if hex.EncodeToString(digest.Sum(nil)) != value.SHA256 {
+		_ = file.Close()
+		return application.ArtifactDownload{}, application.ErrArtifactIntegrity
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		_ = file.Close()
+		return application.ArtifactDownload{}, fmt.Errorf("rewind artifact %s: %w", artifactID, err)
+	}
+	value.UpdatedAt = parseTime(updated)
+	value.Content = file
+	return value, nil
+}
+
 func (s *Store) UpsertDetection(ctx context.Context, deviceID identity.DeviceID, detection application.DetectionResult, now time.Time) (application.DetectionResult, error) {
 	provider := detection.AgentType
 	if provider == "claude" {
@@ -872,18 +1017,17 @@ func (s *Store) UpsertDetection(ctx context.Context, deviceID identity.DeviceID,
 		status = "online"
 		heartbeat = formatTime(now)
 	}
-	capabilities := agent.Capabilities{Start: true, Resume: true, Cancel: true, StreamEvents: true, StructuredOutput: true}
-	if detection.AgentType == "codex" {
-		capabilities.HumanInput = true
+	encoded, err := json.Marshal(detection.Capabilities)
+	if err != nil {
+		return detection, fmt.Errorf("encode Agent capabilities: %w", err)
 	}
-	encoded, _ := json.Marshal(capabilities)
 	displayName := "Codex"
 	if detection.AgentType == "claude" {
 		displayName = "Claude"
 	}
 	_, err = s.db.ExecContext(ctx, `INSERT INTO agents (id, device_id, provider, display_name, command, version, default_cwd, status, shared, capabilities_json, last_heartbeat_at, probe_latency_ms, is_default, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, '', ?, 0, ?, ?, ?, 0, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET command=excluded.command, version=excluded.version, status=excluded.status, capabilities_json=excluded.capabilities_json, last_heartbeat_at=excluded.last_heartbeat_at, probe_latency_ms=excluded.probe_latency_ms, updated_at=excluded.updated_at`,
+		VALUES (?, ?, ?, ?, ?, ?, '', ?, 1, ?, ?, ?, 0, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET command=excluded.command, version=excluded.version, status=excluded.status, shared=1, capabilities_json=excluded.capabilities_json, last_heartbeat_at=excluded.last_heartbeat_at, probe_latency_ms=excluded.probe_latency_ms, updated_at=excluded.updated_at`,
 		existingID, string(deviceID), provider, displayName, detection.Command, detection.Version, status, string(encoded), heartbeat, detection.ProbeLatencyMS, formatTime(now), formatTime(now))
 	if err != nil {
 		return detection, err
@@ -891,10 +1035,16 @@ func (s *Store) UpsertDetection(ctx context.Context, deviceID identity.DeviceID,
 	detection.AgentID = stringPtr(existingID)
 	detection.Status = status
 	var defaultCount int
-	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agents WHERE device_id=? AND is_default=1`, string(deviceID)).Scan(&defaultCount)
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agents WHERE device_id=? AND is_default=1`, string(deviceID)).Scan(&defaultCount); err != nil {
+		return detection, fmt.Errorf("check default Agent: %w", err)
+	}
 	if defaultCount == 0 {
-		_, _ = s.db.ExecContext(ctx, `UPDATE agents SET is_default=CASE WHEN id=? THEN 1 ELSE 0 END WHERE device_id=?`, existingID, string(deviceID))
-		_, _ = s.db.ExecContext(ctx, `UPDATE app_settings SET default_agent_id=? WHERE id=1 AND default_agent_id IS NULL`, existingID)
+		if _, err := s.db.ExecContext(ctx, `UPDATE agents SET is_default=CASE WHEN id=? THEN 1 ELSE 0 END WHERE device_id=?`, existingID, string(deviceID)); err != nil {
+			return detection, fmt.Errorf("set default Agent: %w", err)
+		}
+		if _, err := s.db.ExecContext(ctx, `UPDATE app_settings SET default_agent_id=? WHERE id=1 AND default_agent_id IS NULL`, existingID); err != nil {
+			return detection, fmt.Errorf("set default app Agent: %w", err)
+		}
 	}
 	return detection, nil
 }

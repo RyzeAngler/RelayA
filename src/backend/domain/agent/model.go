@@ -19,12 +19,10 @@ const (
 
 // Capabilities describes operations supported by an AgentEndpoint.
 type Capabilities struct {
-	Start            bool `json:"start"`
-	Resume           bool `json:"resume"`
-	Cancel           bool `json:"cancel"`
-	StreamEvents     bool `json:"stream_events"`
-	StructuredOutput bool `json:"structured_output"`
-	HumanInput       bool `json:"human_input"`
+	Start        bool `json:"start"`
+	Resume       bool `json:"resume"`
+	Cancel       bool `json:"cancel"`
+	StreamEvents bool `json:"stream_events"`
 }
 
 // Endpoint is a registered provider installation.

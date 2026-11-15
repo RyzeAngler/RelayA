@@ -20,8 +20,6 @@ const (
 	MessageHello MessageType = "hello"
 	// MessagePeerSnapshot publishes person and device registry data.
 	MessagePeerSnapshot MessageType = "peer.snapshot"
-	// MessageAgentSnapshot publishes shared Agent endpoints.
-	MessageAgentSnapshot MessageType = "agent.snapshot"
 	// MessageHeartbeat keeps a peer presence record alive.
 	MessageHeartbeat MessageType = "heartbeat"
 	// MessageTaskCreate creates a task on the target Hub.
@@ -32,10 +30,6 @@ const (
 	MessageTaskReject MessageType = "task.reject"
 	// MessageTaskStart announces execution start.
 	MessageTaskStart MessageType = "task.start"
-	// MessageTaskProgress publishes execution progress.
-	MessageTaskProgress MessageType = "task.progress"
-	// MessageTaskWaitingInput announces that execution is paused for input.
-	MessageTaskWaitingInput MessageType = "task.waiting_input"
 	// MessageTaskResult publishes the final result.
 	MessageTaskResult MessageType = "task.result"
 	// MessageTaskCancelRequest requests task cancellation.
@@ -46,8 +40,6 @@ const (
 	MessageTaskFailed MessageType = "task.failed"
 	// MessageTaskSnapshot reconciles a task after a revision gap.
 	MessageTaskSnapshot MessageType = "task.snapshot"
-	// MessageMessageCreate transfers a direct or task-scoped message.
-	MessageMessageCreate MessageType = "message.create"
 	// MessageAck acknowledges durable processing.
 	MessageAck MessageType = "ack"
 )

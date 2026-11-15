@@ -5,17 +5,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math/rand"
 	"strings"
 	"time"
 
 	"github.com/relaya/relaya/src/backend/domain/identity"
 	"github.com/relaya/relaya/src/backend/domain/wire"
+	"github.com/relaya/relaya/src/backend/pkg/hubprotocol"
 )
 
 const (
 	wirePollInterval = 500 * time.Millisecond
 	wireSendTimeout  = 3 * time.Second
-	wireRetryLimit   = 10
 	wireBatchSize    = 64
 )
 
@@ -34,27 +35,22 @@ type WireDeliveryService struct {
 	logger        *slog.Logger
 }
 
-// SetArtifactTransfer attaches the optional file transfer capability without
-// widening the MCP or LAN interfaces.
-func (s *WireDeliveryService) SetArtifactTransfer(files ArtifactTransfer) {
-	if s != nil {
-		s.files = files
-	}
-}
-
 // NewWireDeliveryService constructs the Hub-to-Hub delivery worker.
-func NewWireDeliveryService(tx TransactionManager, tasks *TaskService, transport WireTransport, localHubID identity.HubID, localPersonID identity.PersonID, localDeviceID identity.DeviceID, clock Clock, logger *slog.Logger) *WireDeliveryService {
+func NewWireDeliveryService(tx TransactionManager, tasks *TaskService, transport WireTransport, files ArtifactTransfer, localHubID identity.HubID, localPersonID identity.PersonID, localDeviceID identity.DeviceID, clock Clock, logger *slog.Logger) (*WireDeliveryService, error) {
+	if tx == nil || tasks == nil || transport == nil || files == nil {
+		return nil, fmt.Errorf("wire delivery service dependencies are required")
+	}
 	if clock == nil {
 		clock = SystemClock{}
 	}
-	return &WireDeliveryService{tx: tx, tasks: tasks, transport: transport, localHubID: localHubID, localPersonID: localPersonID, localDeviceID: localDeviceID, clock: clock, logger: logger}
+	return &WireDeliveryService{tx: tx, tasks: tasks, transport: transport, files: files, localHubID: localHubID, localPersonID: localPersonID, localDeviceID: localDeviceID, clock: clock, logger: logger}, nil
 }
 
 // Run processes inbound envelopes and retries pending outbox rows until the
 // Hub shuts down. A transient transport failure leaves the row pending; a
 // durable peer acknowledgement is the only event that completes delivery.
 func (s *WireDeliveryService) Run(ctx context.Context) error {
-	if s == nil || s.tx == nil || s.tasks == nil || s.transport == nil {
+	if s == nil {
 		return fmt.Errorf("wire delivery service dependencies are required")
 	}
 	messages := s.transport.Messages()
@@ -87,23 +83,30 @@ func (s *WireDeliveryService) dispatchDue(ctx context.Context) error {
 		return err
 	}
 	for _, message := range messages {
-		if message.Type == "task.create" && s.files != nil {
+		if message.Type == "task.create" || message.Type == "task.result" || message.Type == "task.snapshot" {
 			if err := s.files.EnqueueForTask(ctx, message.PeerHubID, identity.TaskID(message.AggregateID), message.Payload); err != nil {
 				return fmt.Errorf("enqueue artifacts for task %s: %w", message.AggregateID, err)
 			}
 		}
-		if message.Attempts >= wireRetryLimit {
-			if err := s.tx.Repositories().Wire.MarkRetry(ctx, message.ID, message.Attempts, nil, wire.StatusFailed); err != nil {
-				return fmt.Errorf("mark exhausted wire message %s failed: %w", message.ID, err)
+		if message.Type == "task.result" || message.Type == "task.snapshot" {
+			ready, readinessErr := s.files.ResultDeliveryReady(ctx, message.PeerHubID, message.Payload)
+			if readinessErr != nil {
+				return fmt.Errorf("check result artifacts for task %s: %w", message.AggregateID, readinessErr)
 			}
-			continue
+			if !ready {
+				nextRetry := now.Add(wirePollInterval)
+				if err := s.tx.Repositories().Wire.MarkRetry(ctx, message.ID, message.Attempts, &nextRetry, wire.StatusPending); err != nil {
+					return fmt.Errorf("defer task %s until result artifacts are delivered: %w", message.AggregateID, err)
+				}
+				continue
+			}
 		}
 		attempt := message.Attempts + 1
 		nextRetry := now.Add(retryDelay(attempt))
 		if err := s.tx.Repositories().Wire.MarkSent(ctx, message.ID, attempt, nextRetry); err != nil {
 			return fmt.Errorf("mark wire message %s sent: %w", message.ID, err)
 		}
-		envelope := wire.Envelope{Version: "1", ID: message.ID, Type: message.Type, FromHubID: s.localHubID, ToHubID: message.PeerHubID, AggregateID: message.AggregateID, AggregateRevision: message.AggregateRevision, SentAt: now.UTC(), Payload: append([]byte(nil), message.Payload...)}
+		envelope := wire.Envelope{Version: hubprotocol.Version, ID: message.ID, Type: message.Type, FromHubID: s.localHubID, ToHubID: message.PeerHubID, AggregateID: message.AggregateID, AggregateRevision: message.AggregateRevision, SentAt: now.UTC(), Payload: append([]byte(nil), message.Payload...)}
 		sendCtx, cancel := context.WithTimeout(ctx, wireSendTimeout)
 		sendErr := s.transport.Send(sendCtx, message.PeerHubID, envelope)
 		cancel()
@@ -112,11 +115,7 @@ func (s *WireDeliveryService) dispatchDue(ctx context.Context) error {
 		}
 		status := wire.StatusPending
 		var retryAt *time.Time
-		if attempt >= wireRetryLimit {
-			status = wire.StatusFailed
-		} else {
-			retryAt = &nextRetry
-		}
+		retryAt = &nextRetry
 		if retryErr := s.tx.Repositories().Wire.MarkRetry(ctx, message.ID, attempt, retryAt, status); retryErr != nil {
 			return fmt.Errorf("record wire message %s retry after %v: %w", message.ID, sendErr, retryErr)
 		}
@@ -129,21 +128,21 @@ func (s *WireDeliveryService) handleInbound(ctx context.Context, envelope wire.E
 	if envelope.ToHubID != s.localHubID || envelope.FromHubID == s.localHubID {
 		return fmt.Errorf("invalid Hub envelope route from=%s to=%s", envelope.FromHubID, envelope.ToHubID)
 	}
+	if envelope.Version != hubprotocol.Version || envelope.ID == "" || envelope.Type == "" {
+		return fmt.Errorf("invalid Hub envelope version or identity")
+	}
 	if envelope.Type == "ack" {
 		return s.handleAcknowledgement(ctx, envelope)
 	}
 	var acknowledgement wire.Ack
 	var err error
 	if strings.HasPrefix(envelope.Type, "file.") {
-		if s.files == nil {
-			return fmt.Errorf("file envelope received but file transfer is not configured")
-		}
 		acknowledgement, err = s.files.ApplyInbound(ctx, envelope)
 	} else {
 		acknowledgement, err = s.tasks.ApplyInboundTask(ctx, envelope, s.localPersonID, s.localDeviceID)
 	}
 	if err != nil {
-		acknowledgement = wire.Ack{MessageID: envelope.ID, Status: wire.AckFailed, AggregateRevision: envelope.AggregateRevision, ErrorCode: "INBOUND_PROCESSING_FAILED", Error: err.Error()}
+		acknowledgement = wire.Ack{MessageID: envelope.ID, Status: wire.AckRetryLater, ErrorCode: "INBOUND_PROCESSING_FAILED", Error: err.Error()}
 	}
 	return s.sendAcknowledgement(ctx, envelope, acknowledgement)
 }
@@ -160,14 +159,34 @@ func (s *WireDeliveryService) handleAcknowledgement(ctx context.Context, envelop
 	if err != nil {
 		return err
 	}
+	if message.Direction != "outbound" || message.PeerHubID != envelope.FromHubID || message.Type == "ack" {
+		return fmt.Errorf("acknowledgement %s does not belong to peer %s", acknowledgement.MessageID, envelope.FromHubID)
+	}
 	now := s.clock.Now()
-	if acknowledgement.Status != wire.AckProcessed && acknowledgement.Status != wire.AckDuplicate {
-		return s.tx.Repositories().Wire.MarkRetry(ctx, message.ID, message.Attempts, nil, wire.StatusFailed)
+	switch acknowledgement.Status {
+	case wire.AckProcessed, wire.AckDuplicate:
+		if err := s.tx.Repositories().Wire.MarkAcknowledged(ctx, message.ID, now); err != nil {
+			return err
+		}
+	case wire.AckRetryLater, wire.AckRevisionGap:
+		if acknowledgement.Status == wire.AckRevisionGap && strings.HasPrefix(message.Type, "task.") && message.Type != "task.snapshot" {
+			if err := s.recoverTaskStream(ctx, message); err != nil {
+				return err
+			}
+			break
+		}
+		nextRetry := now.Add(retryDelay(message.Attempts + 1))
+		if err := s.tx.Repositories().Wire.MarkRetry(ctx, message.ID, message.Attempts, &nextRetry, wire.StatusPending); err != nil {
+			return err
+		}
+	case wire.AckRejected:
+		if err := s.tx.Repositories().Wire.MarkRetry(ctx, message.ID, message.Attempts, nil, wire.StatusFailed); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("unsupported acknowledgement status %q", acknowledgement.Status)
 	}
-	if err := s.tx.Repositories().Wire.MarkAcknowledged(ctx, message.ID, now); err != nil {
-		return err
-	}
-	if message.Type == "task.create" {
+	if (acknowledgement.Status == wire.AckProcessed || acknowledgement.Status == wire.AckDuplicate) && message.Type == "task.create" {
 		if err := s.tasks.MarkDelivered(ctx, identity.TaskID(message.AggregateID), acknowledgement.AggregateRevision, string(envelope.FromHubID)); err != nil {
 			return fmt.Errorf("mark task %s delivered: %w", message.AggregateID, err)
 		}
@@ -175,12 +194,55 @@ func (s *WireDeliveryService) handleAcknowledgement(ctx context.Context, envelop
 	return nil
 }
 
+func (s *WireDeliveryService) recoverTaskStream(ctx context.Context, rejected wire.Message) error {
+	return s.tx.WithinTx(ctx, func(repos Repositories) error {
+		taskID := identity.TaskID(rejected.AggregateID)
+		payload, err := buildTaskSnapshot(ctx, repos, taskID)
+		if err != nil {
+			return err
+		}
+		encoded, err := json.Marshal(payload)
+		if err != nil {
+			return fmt.Errorf("encode task %s snapshot: %w", taskID, err)
+		}
+
+		messages, err := repos.Wire.ListByAggregate(ctx, rejected.AggregateID)
+		if err != nil {
+			return fmt.Errorf("load task messages for snapshot %s: %w", rejected.AggregateID, err)
+		}
+		keepMessageID := ""
+		for _, candidate := range messages {
+			if candidate.Direction != "outbound" || candidate.PeerHubID != rejected.PeerHubID || candidate.Type != "task.snapshot" || candidate.AggregateRevision != payload.Task.Revision {
+				continue
+			}
+			switch candidate.Status {
+			case wire.StatusPending, wire.StatusSent, wire.StatusAcknowledged:
+				keepMessageID = candidate.ID
+			}
+			if keepMessageID != "" {
+				break
+			}
+		}
+		if keepMessageID == "" {
+			snapshot := wire.NewOutbound(rejected.PeerHubID, "task.snapshot", rejected.AggregateID, payload.Task.Revision, encoded, s.clock.Now())
+			if err := repos.Wire.Insert(ctx, snapshot); err != nil {
+				return fmt.Errorf("insert task %s snapshot: %w", taskID, err)
+			}
+			keepMessageID = snapshot.ID
+		}
+		if err := repos.Wire.SupersedeStream(ctx, rejected.PeerHubID, rejected.AggregateID, keepMessageID); err != nil {
+			return fmt.Errorf("supersede task %s wire stream: %w", taskID, err)
+		}
+		return nil
+	})
+}
+
 func (s *WireDeliveryService) sendAcknowledgement(ctx context.Context, original wire.Envelope, acknowledgement wire.Ack) error {
 	payload, err := json.Marshal(acknowledgement)
 	if err != nil {
 		return err
 	}
-	envelope := wire.Envelope{Version: "1", ID: string(identity.NewMessageID()), Type: "ack", FromHubID: s.localHubID, ToHubID: original.FromHubID, AggregateID: original.AggregateID, AggregateRevision: acknowledgement.AggregateRevision, SentAt: s.clock.Now().UTC(), Payload: payload}
+	envelope := wire.Envelope{Version: hubprotocol.Version, ID: string(identity.NewMessageID()), Type: "ack", FromHubID: s.localHubID, ToHubID: original.FromHubID, AggregateID: original.AggregateID, AggregateRevision: acknowledgement.AggregateRevision, SentAt: s.clock.Now().UTC(), Payload: payload}
 	sendCtx, cancel := context.WithTimeout(ctx, wireSendTimeout)
 	defer cancel()
 	return s.transport.Send(sendCtx, original.FromHubID, envelope)
@@ -200,8 +262,13 @@ func retryDelay(attempt int) time.Duration {
 	for index := 1; index < attempt && delay < 30*time.Second; index++ {
 		delay *= 2
 	}
-	if delay > 30*time.Second {
-		return 30 * time.Second
+	maxDelay := 30 * time.Second
+	if delay >= maxDelay {
+		return maxDelay
 	}
-	return delay
+	jitterMax := 500 * time.Millisecond
+	if remaining := maxDelay - delay; remaining < jitterMax {
+		jitterMax = remaining
+	}
+	return delay + time.Duration(rand.Int63n(int64(jitterMax)+1))
 }

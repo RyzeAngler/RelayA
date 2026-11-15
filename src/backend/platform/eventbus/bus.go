@@ -49,10 +49,14 @@ func (b *Bus) PublishResource(value application.ResourceEvent) {
 	if len(b.resourceHistory) > b.historyLimit {
 		b.resourceHistory = append([]application.ResourceEvent(nil), b.resourceHistory[len(b.resourceHistory)-b.historyLimit:]...)
 	}
-	for _, subscriber := range b.resourceSubscribers {
+	for id, subscriber := range b.resourceSubscribers {
 		select {
 		case subscriber <- value:
 		default:
+			// A slow SSE client must reconnect and replay from history instead
+			// of silently observing a partial event stream.
+			delete(b.resourceSubscribers, id)
+			close(subscriber)
 		}
 	}
 	b.mu.Unlock()

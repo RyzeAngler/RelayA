@@ -37,6 +37,7 @@ const (
 	CodeAgentBusy               Code = 30003
 	CodeAgentNotLocal           Code = 30004
 	CodeAgentDetectionFailed    Code = 30005
+	CodeAgentUnavailable        Code = 30006
 	CodeMemberNotFound          Code = 40001
 	CodeMemberOffline           Code = 40002
 	CodeMemberCannotReceive     Code = 40003
@@ -46,6 +47,8 @@ const (
 	CodeMediaNotFound           Code = 60001
 	CodeMediaNotReady           Code = 60002
 	CodeMediaIntegrity          Code = 60003
+	CodeArtifactNotReady        Code = 60004
+	CodeArtifactIntegrity       Code = 60005
 	CodeEventCursorExpired      Code = 70001
 )
 
@@ -111,13 +114,15 @@ func mapError(err error) *APIError {
 		return &APIError{Code: CodeRevisionConflict, HTTPStatus: http.StatusPreconditionFailed, Message: "resource revision does not match If-Match"}
 	case errors.Is(err, application.ErrIdempotencyConflict):
 		return &APIError{Code: CodeIdempotencyConflict, HTTPStatus: http.StatusConflict, Message: "idempotency key was already used for another request"}
+	case errors.Is(err, application.ErrIdempotencyInProgress):
+		return &APIError{Code: CodeServiceUnavailable, HTTPStatus: http.StatusServiceUnavailable, Message: "idempotency request is still in progress"}
 	case errors.Is(err, application.ErrTaskNotRecipient):
 		return &APIError{Code: CodeTaskNotRecipient, HTTPStatus: http.StatusForbidden, Message: "current user is not the task recipient"}
 	case errors.Is(err, application.ErrTaskAlreadyDecided):
 		return &APIError{Code: CodeTaskAlreadyDecided, HTTPStatus: http.StatusConflict, Message: "task was already accepted or rejected"}
 	case errors.Is(err, application.ErrTaskFilesUnavailable):
 		return &APIError{Code: CodeTaskFilesUnavailable, HTTPStatus: http.StatusConflict, Message: "task input files are unavailable"}
-	case errors.Is(err, task.ErrInvalidTransition), errors.Is(err, task.ErrInvalidAssignment):
+	case errors.Is(err, application.ErrExecutionAlreadyStarted), errors.Is(err, task.ErrInvalidTransition), errors.Is(err, task.ErrInvalidAssignment):
 		return &APIError{Code: CodeTaskInvalidState, HTTPStatus: http.StatusConflict, Message: "task state does not allow this update"}
 	case errors.Is(err, application.ErrAgentNotFound):
 		return &APIError{Code: CodeAgentNotFound, HTTPStatus: http.StatusNotFound, Message: "agent not found"}
@@ -125,6 +130,8 @@ func mapError(err error) *APIError {
 		return &APIError{Code: CodeAgentOffline, HTTPStatus: http.StatusConflict, Message: "agent is offline"}
 	case errors.Is(err, application.ErrAgentBusy):
 		return &APIError{Code: CodeAgentBusy, HTTPStatus: http.StatusConflict, Message: "agent is busy"}
+	case errors.Is(err, application.ErrAgentUnavailable):
+		return &APIError{Code: CodeAgentUnavailable, HTTPStatus: http.StatusConflict, Message: "agent is unavailable"}
 	case errors.Is(err, application.ErrAgentNotLocal):
 		return &APIError{Code: CodeAgentNotLocal, HTTPStatus: http.StatusConflict, Message: "agent does not belong to the local device"}
 	case errors.Is(err, application.ErrAgentDetectionUnavailable):
@@ -137,6 +144,10 @@ func mapError(err error) *APIError {
 		return &APIError{Code: CodeAvatarInvalid, HTTPStatus: http.StatusUnprocessableEntity, Message: "avatar is invalid"}
 	case errors.Is(err, application.ErrMediaIntegrity):
 		return &APIError{Code: CodeMediaIntegrity, HTTPStatus: http.StatusInternalServerError, Message: "media integrity check failed"}
+	case errors.Is(err, application.ErrArtifactNotReady):
+		return &APIError{Code: CodeArtifactNotReady, HTTPStatus: http.StatusConflict, Message: "artifact is not ready"}
+	case errors.Is(err, application.ErrArtifactIntegrity):
+		return &APIError{Code: CodeArtifactIntegrity, HTTPStatus: http.StatusInternalServerError, Message: "artifact integrity check failed"}
 	case errors.Is(err, application.ErrForbidden):
 		return &APIError{Code: CodeForbidden, HTTPStatus: http.StatusForbidden, Message: "resource access is forbidden"}
 	case errors.Is(err, application.ErrNotFound):

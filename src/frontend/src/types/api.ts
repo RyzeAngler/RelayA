@@ -1,20 +1,23 @@
 /** Shared DTOs returned by the RelayA Desktop REST API. */
 
-export type PageKey = "overview" | "inbox" | "sent" | "team" | "agents" | "settings";
-
 export type PresenceStatus = "online" | "offline";
 export type NetworkStatus = "connected" | "disconnected" | "degraded";
 export type AgentType = "codex" | "claude";
 export type AgentStatus = "online" | "offline" | "degraded";
 export type AgentAvailability = "idle" | "busy" | "unavailable";
-export type TaskStatusGroup = "pending" | "running" | "completed" | "rejected" | "failed" | "cancelled";
+export type TaskStatusGroup =
+  | "pending"
+  | "running"
+  | "completed"
+  | "rejected"
+  | "failed"
+  | "cancelled";
 export type TaskStatus =
   | "queued"
   | "pending_acceptance"
   | "accepted"
   | "starting"
   | "running"
-  | "waiting_input"
   | "completed"
   | "rejected"
   | "failed"
@@ -79,6 +82,12 @@ export interface TaskPayload {
   description: string;
   input_files: TaskInputFile[];
   expected_result: string;
+  context_items: Array<{
+    kind: string;
+    title: string;
+    text?: string;
+    uri?: string;
+  }>;
 }
 
 export interface EligibleAgent {
@@ -88,6 +97,12 @@ export interface EligibleAgent {
   status: AgentStatus;
   availability: AgentAvailability;
   current_task_id: string | null;
+  capabilities?: {
+    start: boolean;
+    resume: boolean;
+    cancel: boolean;
+    stream_events: boolean;
+  };
   selectable: boolean;
   unavailable_reason: string | null;
 }
@@ -95,11 +110,37 @@ export interface EligibleAgent {
 export interface TaskDetail extends TaskSummary {
   payload: TaskPayload;
   assigned_agent_id: string | null;
+  outcome?: TaskOutcome;
+  cancel_requested_at?: string;
   permissions: {
     can_accept: boolean;
     can_reject: boolean;
+    can_execute: boolean;
   };
   eligible_agents?: EligibleAgent[];
+}
+
+export interface TaskOutcome {
+  status: TaskStatus;
+  summary?: string;
+  items?: Array<{
+    id: string;
+    ordinal: number;
+    kind: string;
+    title: string;
+    content: string;
+    artifact_id?: string;
+  }>;
+  artifacts?: Array<{
+    artifact_id: string;
+    name: string;
+    mime_type: string;
+    size_bytes: number;
+    availability: string;
+  }>;
+  failure?: { code: string; message: string };
+  started_at?: string;
+  completed_at?: string;
 }
 
 export interface Pagination {
@@ -109,25 +150,6 @@ export interface Pagination {
   total_pages: number;
   has_previous: boolean;
   has_next: boolean;
-}
-
-export interface OverviewData {
-  relaya: RelayAState;
-  task_counts: {
-    pending_inbox: number;
-    running: number;
-    completed_today: number;
-    sent_today: number;
-    timezone: string;
-    day_started_at: string;
-  };
-  recent_tasks: TaskSummary[];
-  online_members: {
-    total: number;
-    items: PersonRef[];
-  };
-  local_agents: LocalAgent[];
-  generated_at: string;
 }
 
 export interface TeamMember {
@@ -211,6 +233,12 @@ export interface ConnectionPeer {
   port: number;
   status: PresenceStatus;
   network_status: NetworkStatus;
+  connection_state:
+    | "discovered"
+    | "connecting"
+    | "authenticated"
+    | "disconnected"
+    | "authentication_failed";
   latency_ms: number;
   app_version?: string;
   protocol_version?: string;

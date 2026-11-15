@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -170,17 +171,12 @@ func (s *Server) patchTask(w http.ResponseWriter, r *http.Request) {
 	}
 	s.idempotentMutation(w, r, 64*1024, true, func(body []byte) (int, any, http.Header, error) {
 		var request struct {
-			Status          string  `json:"status"`
-			AssignedAgentID *string `json:"assigned_agent_id"`
+			Status string `json:"status"`
 		}
 		if err := decodeJSON(body, &request); err != nil {
 			return 0, nil, nil, invalidJSON(err)
 		}
 		decision := application.TaskDecision{Status: task.Status(request.Status), ExpectedRevision: expected}
-		if request.AssignedAgentID != nil {
-			converted := identity.AgentID(*request.AssignedAgentID)
-			decision.AssignedAgentID = &converted
-		}
 		value, err := s.service.DecideTask(r.Context(), identity.TaskID(r.PathValue("task_id")), decision)
 		if err != nil {
 			return 0, nil, nil, err
@@ -188,6 +184,49 @@ func (s *Server) patchTask(w http.ResponseWriter, r *http.Request) {
 		headers := make(http.Header)
 		headers.Set("ETag", quoteRevision(value.Revision))
 		return http.StatusOK, value, headers, nil
+	})
+}
+
+func (s *Server) taskAttempts(w http.ResponseWriter, r *http.Request) {
+	if !s.requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	expected, err := parseIfMatch(r)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	s.idempotentMutation(w, r, 64*1024, true, func(body []byte) (int, any, http.Header, error) {
+		var request struct {
+			AgentID          string `json:"agent_id"`
+			LocalProjectPath string `json:"local_project_path"`
+		}
+		if err := decodeJSON(body, &request); err != nil {
+			return 0, nil, nil, invalidJSON(err)
+		}
+		value, err := s.service.ExecuteTask(
+			r.Context(),
+			identity.TaskID(r.PathValue("task_id")),
+			identity.AgentID(request.AgentID),
+			request.LocalProjectPath,
+			expected,
+		)
+		if err != nil {
+			return 0, nil, nil, err
+		}
+		headers := make(http.Header)
+		headers.Set("ETag", quoteRevision(value.Revision))
+		return http.StatusOK, value, headers, nil
+	})
+}
+
+func (s *Server) cancelTask(w http.ResponseWriter, r *http.Request) {
+	if !s.requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	s.idempotentMutation(w, r, 1, false, func([]byte) (int, any, http.Header, error) {
+		value, err := s.service.CancelTask(r.Context(), identity.TaskID(r.PathValue("task_id")))
+		return http.StatusOK, value, nil, err
 	})
 }
 
@@ -346,6 +385,29 @@ func (s *Server) media(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(value.Content)
 }
 
+func (s *Server) artifact(w http.ResponseWriter, r *http.Request) {
+	if !s.requireMethod(w, r, http.MethodGet) {
+		return
+	}
+	value, err := s.service.Artifact(r.Context(), r.PathValue("artifact_id"))
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	defer value.Content.Close()
+	etag := `"sha256-` + value.SHA256 + `"`
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", value.MIMEType)
+	w.Header().Set("Content-Length", strconv.FormatInt(value.SizeBytes, 10))
+	w.Header().Set("Content-Disposition", `attachment; filename*=UTF-8''`+url.PathEscape(value.Name))
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.Header().Set("ETag", etag)
+	http.ServeContent(w, r, value.Name, value.UpdatedAt, value.Content)
+}
+
 type mutationFunc func([]byte) (status int, data any, headers http.Header, err error)
 
 func (s *Server) idempotentMutation(w http.ResponseWriter, r *http.Request, maxBody int64, requireJSON bool, operation mutationFunc) {
@@ -373,21 +435,34 @@ func (s *Server) idempotentMutation(w http.ResponseWriter, r *http.Request, maxB
 	digest := sha256.Sum256(body)
 	hash := hex.EncodeToString(digest[:])
 	if s.idempotency != nil {
-		record, found, lookupErr := s.idempotency.GetIdempotency(r.Context(), key)
-		if lookupErr != nil {
-			s.writeError(w, r, lookupErr)
+		s.idempotencyMu.Lock()
+		defer s.idempotencyMu.Unlock()
+		record, created, beginErr := s.idempotency.BeginIdempotency(r.Context(), application.IdempotencyRecord{
+			Key: key, Method: r.Method, Path: r.URL.Path, RequestHash: hash, CreatedAt: time.Now().UTC(),
+		})
+		if beginErr != nil {
+			s.writeError(w, r, beginErr)
 			return
 		}
-		if found {
+		if !created {
 			if record.Method != r.Method || record.Path != r.URL.Path || record.RequestHash != hash {
 				s.writeError(w, r, application.ErrIdempotencyConflict)
 				return
 			}
-			w.Header().Set("Content-Type", "application/json; charset=utf-8")
-			w.Header().Set("Idempotency-Replayed", "true")
-			w.WriteHeader(record.HTTPStatus)
-			_, _ = w.Write(record.ResponseJSON)
-			return
+			switch record.State {
+			case application.IdempotencyStateCompleted:
+				w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				w.Header().Set("Idempotency-Replayed", "true")
+				w.WriteHeader(record.HTTPStatus)
+				_, _ = w.Write(record.ResponseJSON)
+				return
+			case application.IdempotencyStateProcessing:
+				s.writeError(w, r, application.ErrIdempotencyInProgress)
+				return
+			default:
+				s.writeError(w, r, fmt.Errorf("idempotency key %s has invalid state %q", key, record.State))
+				return
+			}
 		}
 	}
 	status, data, headers, operationErr := operation(body)
@@ -404,10 +479,12 @@ func (s *Server) idempotentMutation(w http.ResponseWriter, r *http.Request, maxB
 		s.writeError(w, r, encodeErr)
 		return
 	}
-	if s.idempotency != nil && status < http.StatusInternalServerError {
-		record := application.IdempotencyRecord{Key: key, Method: r.Method, Path: r.URL.Path, RequestHash: hash, HTTPStatus: status, ResponseJSON: encoded, CreatedAt: time.Now().UTC()}
-		if err := s.idempotency.PutIdempotency(context.WithoutCancel(r.Context()), record); err != nil {
+	if s.idempotency != nil {
+		record := application.IdempotencyRecord{Key: key, Method: r.Method, Path: r.URL.Path, RequestHash: hash, State: application.IdempotencyStateCompleted, HTTPStatus: status, ResponseJSON: encoded}
+		if err := s.idempotency.CompleteIdempotency(context.WithoutCancel(r.Context()), record); err != nil {
 			s.config.Logger.Error("persist idempotency response", "request_id", requestID(r), "error", err)
+			s.writeError(w, r, fmt.Errorf("persist idempotency response: %w", err))
+			return
 		}
 	}
 	for name, values := range headers {

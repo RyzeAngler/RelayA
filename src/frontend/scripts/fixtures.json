@@ -1,0 +1,482 @@
+{
+  "node": {
+    "person": {
+      "person_id": "p_wang",
+      "display_name": "王宁",
+      "avatar_url": null
+    },
+    "device": {
+      "device_id": "d_wang",
+      "name": "MacBook Pro"
+    },
+    "relaya": {
+      "name": "RelayA",
+      "status": "online",
+      "network_status": "connected",
+      "latency_ms": 12,
+      "listen_address": "127.0.0.1:9090",
+      "app_version": "0.1.0",
+      "protocol_version": "1"
+    }
+  },
+  "settings": {
+    "profile": {
+      "person_id": "p_wang",
+      "display_name": "王宁",
+      "avatar_url": null
+    },
+    "relaya": {
+      "name": "RelayA",
+      "status": "online",
+      "network_status": "connected",
+      "latency_ms": 12,
+      "listen_address": "127.0.0.1:9090",
+      "app_version": "0.1.0",
+      "protocol_version": "1"
+    },
+    "default_agent_id": "a_codex",
+    "default_agent_type": "codex",
+    "storage": {
+      "data_directory": "/Users/w/RelayA/data",
+      "file_directory": "/Users/w/RelayA/files"
+    },
+    "notifications": {
+      "task_received": true,
+      "task_completed": true
+    },
+    "timezone": "Asia/Shanghai",
+    "last_saved_at": "2026-11-15T09:00:00Z",
+    "revision": 3
+  },
+  "agents": {
+    "items": [
+      {
+        "agent_id": "a_codex",
+        "agent_type": "codex",
+        "display_name": "Codex",
+        "capability_label": "代码与项目执行",
+        "version": "1.0.0",
+        "status": "online",
+        "availability": "idle",
+        "current_task": null,
+        "last_heartbeat_at": "2026-11-15T09:40:00Z",
+        "probe_latency_ms": 12,
+        "is_default": true
+      },
+      {
+        "agent_id": "a_claude",
+        "agent_type": "claude",
+        "display_name": "Claude Code",
+        "capability_label": "代码与项目执行",
+        "version": "1.0.0",
+        "status": "online",
+        "availability": "idle",
+        "current_task": null,
+        "last_heartbeat_at": "2026-11-15T09:40:00Z",
+        "probe_latency_ms": 12,
+        "is_default": false
+      }
+    ],
+    "checked_at": "2026-11-15T09:45:00Z"
+  },
+  "connection": {
+    "enabled": true,
+    "key_configured": true,
+    "key_fingerprint": "4a9c…7d21",
+    "discovery_address": "239.1.2.3:9092",
+    "peer_listen_address": "0.0.0.0:9091",
+    "revision": 1,
+    "peers": [
+      {
+        "hub_id": "h_p_lin",
+        "person_id": "p_lin",
+        "device_id": "d_p_lin",
+        "display_name": "林远",
+        "device_name": "MacBook Pro",
+        "address": "192.168.1.10",
+        "port": 9091,
+        "status": "online",
+        "network_status": "connected",
+        "connection_state": "authenticated",
+        "latency_ms": 12,
+        "last_seen_at": "2026-11-15T09:45:00Z"
+      },
+      {
+        "hub_id": "h_p_chen",
+        "person_id": "p_chen",
+        "device_id": "d_p_chen",
+        "display_name": "陈溪",
+        "device_name": "Windows PC",
+        "address": "192.168.1.10",
+        "port": 9091,
+        "status": "online",
+        "network_status": "connected",
+        "connection_state": "authenticated",
+        "latency_ms": 18,
+        "last_seen_at": "2026-11-15T09:45:00Z"
+      }
+    ]
+  },
+  "tasks": [
+    {
+      "task_id": "RA-042",
+      "title": "发布版本审查",
+      "sender": {
+        "person_id": "p_lin",
+        "display_name": "林远",
+        "avatar_url": null
+      },
+      "recipient": {
+        "person_id": "p_wang",
+        "display_name": "王宁",
+        "avatar_url": null
+      },
+      "created_at": "2026-11-15T09:40:00Z",
+      "received_at": "2026-11-15T09:40:02Z",
+      "updated_at": "2026-11-15T09:45:00Z",
+      "status": "accepted",
+      "status_group": "pending",
+      "revision": 2,
+      "assigned_agent_id": null,
+      "permissions": {
+        "can_accept": false,
+        "can_reject": false,
+        "can_execute": true
+      },
+      "eligible_agents": [
+        {
+          "agent_id": "a_codex",
+          "agent_type": "codex",
+          "display_name": "Codex",
+          "status": "online",
+          "availability": "idle",
+          "current_task_id": null,
+          "selectable": true,
+          "unavailable_reason": null
+        },
+        {
+          "agent_id": "a_claude",
+          "agent_type": "claude",
+          "display_name": "Claude Code",
+          "status": "online",
+          "availability": "idle",
+          "current_task_id": null,
+          "selectable": true,
+          "unavailable_reason": null
+        }
+      ],
+      "payload": {
+        "title": "发布版本审查",
+        "description": "完成 API 审查与回归验证。检查任务接收、执行状态和结果文件，整理本次发布的验证记录。",
+        "input_files": [
+          {
+            "file_id": "f_patch",
+            "name": "api-diff.patch",
+            "mime_type": "text/plain",
+            "size_bytes": 4096,
+            "availability": "ready"
+          },
+          {
+            "file_id": "f_req",
+            "name": "requirements.md",
+            "mime_type": "text/markdown",
+            "size_bytes": 2048,
+            "availability": "ready"
+          }
+        ],
+        "expected_result": "回归验证记录与发现的问题。",
+        "context_items": []
+      }
+    },
+    {
+      "task_id": "RA-043",
+      "title": "更新部署文档",
+      "sender": {
+        "person_id": "p_wang",
+        "display_name": "王宁",
+        "avatar_url": null
+      },
+      "recipient": {
+        "person_id": "p_lin",
+        "display_name": "林远",
+        "avatar_url": null
+      },
+      "created_at": "2026-11-15T09:39:00Z",
+      "received_at": "2026-11-15T09:39:02Z",
+      "updated_at": "2026-11-15T09:45:00Z",
+      "status": "running",
+      "status_group": "running",
+      "revision": 2,
+      "assigned_agent_id": null,
+      "permissions": {
+        "can_accept": false,
+        "can_reject": false,
+        "can_execute": false
+      },
+      "eligible_agents": [
+        {
+          "agent_id": "a_codex",
+          "agent_type": "codex",
+          "display_name": "Codex",
+          "status": "online",
+          "availability": "idle",
+          "current_task_id": null,
+          "selectable": true,
+          "unavailable_reason": null
+        },
+        {
+          "agent_id": "a_claude",
+          "agent_type": "claude",
+          "display_name": "Claude Code",
+          "status": "online",
+          "availability": "idle",
+          "current_task_id": null,
+          "selectable": true,
+          "unavailable_reason": null
+        }
+      ],
+      "payload": {
+        "title": "更新部署文档",
+        "description": "完成 API 审查与回归验证。检查任务接收、执行状态和结果文件，整理本次发布的验证记录。",
+        "input_files": [
+          {
+            "file_id": "f_patch",
+            "name": "api-diff.patch",
+            "mime_type": "text/plain",
+            "size_bytes": 4096,
+            "availability": "ready"
+          },
+          {
+            "file_id": "f_req",
+            "name": "requirements.md",
+            "mime_type": "text/markdown",
+            "size_bytes": 2048,
+            "availability": "ready"
+          }
+        ],
+        "expected_result": "回归验证记录与发现的问题。",
+        "context_items": []
+      }
+    },
+    {
+      "task_id": "RA-044",
+      "title": "整理测试结果",
+      "sender": {
+        "person_id": "p_chen",
+        "display_name": "陈溪",
+        "avatar_url": null
+      },
+      "recipient": {
+        "person_id": "p_wang",
+        "display_name": "王宁",
+        "avatar_url": null
+      },
+      "created_at": "2026-11-15T09:38:00Z",
+      "received_at": "2026-11-15T09:38:02Z",
+      "updated_at": "2026-11-15T09:45:00Z",
+      "status": "pending_acceptance",
+      "status_group": "pending",
+      "revision": 2,
+      "assigned_agent_id": null,
+      "permissions": {
+        "can_accept": true,
+        "can_reject": true,
+        "can_execute": false
+      },
+      "eligible_agents": [
+        {
+          "agent_id": "a_codex",
+          "agent_type": "codex",
+          "display_name": "Codex",
+          "status": "online",
+          "availability": "idle",
+          "current_task_id": null,
+          "selectable": true,
+          "unavailable_reason": null
+        },
+        {
+          "agent_id": "a_claude",
+          "agent_type": "claude",
+          "display_name": "Claude Code",
+          "status": "online",
+          "availability": "idle",
+          "current_task_id": null,
+          "selectable": true,
+          "unavailable_reason": null
+        }
+      ],
+      "payload": {
+        "title": "整理测试结果",
+        "description": "完成 API 审查与回归验证。检查任务接收、执行状态和结果文件，整理本次发布的验证记录。",
+        "input_files": [
+          {
+            "file_id": "f_patch",
+            "name": "api-diff.patch",
+            "mime_type": "text/plain",
+            "size_bytes": 4096,
+            "availability": "ready"
+          },
+          {
+            "file_id": "f_req",
+            "name": "requirements.md",
+            "mime_type": "text/markdown",
+            "size_bytes": 2048,
+            "availability": "ready"
+          }
+        ],
+        "expected_result": "回归验证记录与发现的问题。",
+        "context_items": []
+      }
+    },
+    {
+      "task_id": "RA-045",
+      "title": "环境迁移检查",
+      "sender": {
+        "person_id": "p_wang",
+        "display_name": "王宁",
+        "avatar_url": null
+      },
+      "recipient": {
+        "person_id": "p_chen",
+        "display_name": "陈溪",
+        "avatar_url": null
+      },
+      "created_at": "2026-11-15T09:37:00Z",
+      "received_at": "2026-11-15T09:37:02Z",
+      "updated_at": "2026-11-15T09:45:00Z",
+      "status": "completed",
+      "status_group": "completed",
+      "revision": 2,
+      "assigned_agent_id": null,
+      "permissions": {
+        "can_accept": false,
+        "can_reject": false,
+        "can_execute": false
+      },
+      "eligible_agents": [
+        {
+          "agent_id": "a_codex",
+          "agent_type": "codex",
+          "display_name": "Codex",
+          "status": "online",
+          "availability": "idle",
+          "current_task_id": null,
+          "selectable": true,
+          "unavailable_reason": null
+        },
+        {
+          "agent_id": "a_claude",
+          "agent_type": "claude",
+          "display_name": "Claude Code",
+          "status": "online",
+          "availability": "idle",
+          "current_task_id": null,
+          "selectable": true,
+          "unavailable_reason": null
+        }
+      ],
+      "payload": {
+        "title": "环境迁移检查",
+        "description": "完成 API 审查与回归验证。检查任务接收、执行状态和结果文件，整理本次发布的验证记录。",
+        "input_files": [
+          {
+            "file_id": "f_patch",
+            "name": "api-diff.patch",
+            "mime_type": "text/plain",
+            "size_bytes": 4096,
+            "availability": "ready"
+          },
+          {
+            "file_id": "f_req",
+            "name": "requirements.md",
+            "mime_type": "text/markdown",
+            "size_bytes": 2048,
+            "availability": "ready"
+          }
+        ],
+        "expected_result": "回归验证记录与发现的问题。",
+        "context_items": []
+      },
+      "outcome": {
+        "status": "completed",
+        "summary": "环境与依赖检查完成。",
+        "items": [],
+        "artifacts": [
+          {
+            "artifact_id": "artifact_report",
+            "name": "migration-report.md",
+            "mime_type": "text/markdown",
+            "size_bytes": 32,
+            "availability": "ready"
+          }
+        ]
+      }
+    }
+  ],
+  "members": [
+    {
+      "person_id": "p_lin",
+      "display_name": "林远",
+      "avatar_url": null,
+      "presence_status": "online",
+      "current_device": {
+        "device_id": "d_p_lin",
+        "name": "MacBook Pro",
+        "relaya_version": "0.1.0"
+      },
+      "latency_ms": 12,
+      "can_receive_tasks": true,
+      "cannot_receive_reason": null,
+      "last_seen_at": "2026-11-15T09:45:00Z",
+      "timezone": "Asia/Shanghai",
+      "current_device_id": "d_p_lin",
+      "devices": [
+        {
+          "device_id": "d_p_lin",
+          "name": "MacBook Pro",
+          "hostname": "local",
+          "os": "macOS",
+          "arch": "arm64",
+          "relaya": {
+            "status": "online",
+            "app_version": "0.1.0",
+            "protocol_version": "1",
+            "last_seen_at": "2026-11-15T09:45:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "person_id": "p_chen",
+      "display_name": "陈溪",
+      "avatar_url": null,
+      "presence_status": "online",
+      "current_device": {
+        "device_id": "d_p_chen",
+        "name": "Windows PC",
+        "relaya_version": "0.1.0"
+      },
+      "latency_ms": 18,
+      "can_receive_tasks": true,
+      "cannot_receive_reason": null,
+      "last_seen_at": "2026-11-15T09:45:00Z",
+      "timezone": "Asia/Shanghai",
+      "current_device_id": "d_p_chen",
+      "devices": [
+        {
+          "device_id": "d_p_chen",
+          "name": "Windows PC",
+          "hostname": "local",
+          "os": "Windows",
+          "arch": "arm64",
+          "relaya": {
+            "status": "online",
+            "app_version": "0.1.0",
+            "protocol_version": "1",
+            "last_seen_at": "2026-11-15T09:45:00Z"
+          }
+        }
+      ]
+    }
+  ]
+}
