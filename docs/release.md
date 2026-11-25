@@ -22,9 +22,10 @@ Windows 安装包在 Windows CI Runner 或 Windows 主机生成；macOS 包在 m
 - `desktop/package.json` 的 Electron 应用版本；
 - `src/backend/cmd/relay-hub/main.go` 的 Hub `buildVersion`；
 - `src/backend/cmd/relay-mcp/main.go` 的 MCP `buildVersion`；
+- `plugins/relaya-codex/plugin.json` 的插件版本；
 - `CHANGELOG.md` 对应版本记录。
 
-当前版本号还没有集中到单一配置文件，修改版本时必须同步检查这三个位置。
+当前版本号还没有集中到单一配置文件，修改版本时必须同步检查上述位置。
 
 ## 3. 本地构建
 
@@ -66,7 +67,8 @@ npm --prefix desktop run package -- --platform windows --arch x64
 1. 构建 React 前端；
 2. 为目标平台和架构交叉编译 `relay-hub`、`relay-mcp`；
 3. 将临时二进制放入 `desktop/resources/`；
-4. 调用 electron-builder 生成安装包。
+4. 复用 MCP 二进制生成匹配架构的本地 Codex marketplace，打包 Skill 和 manifest；
+5. 调用 electron-builder 生成安装包。
 
 产物写入 `release/`，临时的 `desktop/resources/`、`dist/`、`bin/` 和依赖目录都被 Git 忽略，不得提交。
 
@@ -94,11 +96,20 @@ npm run build
 1. 在干净系统环境安装；
 2. 启动 Desktop，确认 Hub 能正常启动；
 3. 设置身份和局域网口令；
-4. 配置安装包内 `relay-mcp`；
+4. 点击原生菜单 **RelayA → 安装 RelayA 到 Codex…** 安装插件，或为其他 MCP Client 配置安装包内 `relay-mcp`；
 5. 确认 `team_profile` 能返回；
 6. 用另一台电脑完成一次真实任务投递、接受、执行和结果回传；
 7. 关闭并重新启动应用，确认数据仍在；
 8. 升级到新版本，确认用户数据没有被安装目录覆盖。
+
+Codex 插件发布前还需使用独立临时 `CODEX_HOME` 检查安装、启用、重复安装、升级和卸载。用目标 Codex 加载 Skill 和 MCP inventory，再实际调用 `team_profile`。安装路径包含空格时也需检查。macOS 与 Windows 包都必须保留 `codex-plugin/.agents/plugins/marketplace.json`、`.relaya-marketplace.json` 和匹配平台的原生 bridge。安装格式、原生执行、原宿主自动回传分别记录验收结果。操作命令见 [插件说明](../plugins/relaya-codex/README.md)。
+
+本机安装器和打包回归使用以下命令，CI quality 阶段也会执行。
+
+```bash
+npm --prefix desktop test
+node --test scripts/package-codex-plugin.test.mjs
+```
 
 首版 schema 发生变化时，升级测试前必须使用全新的用户数据目录，或先备份并移走旧的 `data/` 目录。当前版本会明确拒绝旧 schema，不会自动迁移或删除旧任务数据。
 
@@ -133,7 +144,7 @@ Electron 启动时会：
 4. 等待 `/api/v1/health` 成功；
 5. 打开 React Desktop 页面。
 
-MCP Client 需要单独按配置启动安装包内的 `relay-mcp`。macOS 默认寻找与 Desktop 相同用户数据目录中的 `data/relaya.sock`；Windows 默认连接当前用户的 `\\.\pipe\relaya-hub`。因此安装包 MCP 配置不应指向源码目录或开发环境 `var/`。
+Codex 插件安装后，由 Codex 启动插件 cache 内的 `relay-mcp`。其他 MCP Client 按配置启动安装包内的 `relay-mcp`。macOS 默认寻找与 Desktop 相同用户数据目录中的 `data/relaya.sock`；Windows 默认连接当前用户的 `\\.\pipe\relaya-hub`。因此安装包 MCP 配置不应指向源码目录或开发环境 `var/`。
 
 ## 7. 升级和卸载
 

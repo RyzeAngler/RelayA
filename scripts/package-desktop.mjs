@@ -2,6 +2,7 @@ import { mkdirSync, rmSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { resolve, join } from "node:path";
 import { platform as hostPlatform } from "node:process";
+import { packageCodexPlugin } from "./package-codex-plugin.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const frontendDir = join(root, "src", "frontend");
@@ -66,6 +67,8 @@ for (const arch of arches) {
   run("go", ["build", "-trimpath", "-ldflags=-s -w", "-o", mcpOutput, "./src/backend/cmd/relay-mcp"], { env });
   if (!existsSync(hubOutput)) throw new Error(`Go 构建没有生成 ${hubOutput}`);
   if (!existsSync(mcpOutput)) throw new Error(`Go 构建没有生成 ${mcpOutput}`);
+
+  packageCodexPlugin({ platform, arch, outputDir: join(resourceRoot, "codex-plugin"), bridgePath: mcpOutput });
 
   const builder = join(desktopDir, "node_modules", ".bin", hostPlatform === "win32" ? "electron-builder.cmd" : "electron-builder");
   run(builder, [target.builderFlag, format, `--${arch}`], { cwd: desktopDir });

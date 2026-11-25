@@ -28,6 +28,8 @@ func registerMCPMethods(router *localrpc.Router, service *application.MCPService
 		{"team.agents", mcpRPCHandler[application.MCPAgentsInput, application.MCPAgentsResult](service.Agents)},
 		{"task.create", mcpRPCHandler[application.MCPDelegateInput, application.MCPTaskCreated](service.Delegate)},
 		{"task.list", mcpRPCHandler[application.MCPTasksInput, application.TaskPage](service.Tasks)},
+		{"task.result.ack", mcpRPCHandler[application.MCPResultAckInput, application.MCPResultAck](service.ResultAck)},
+		{"task.result.fetch", mcpRPCHandler[application.MCPResultFetchInput, application.MCPResultFile](service.ResultFetch)},
 		{"task.get", mcpRPCHandler[application.MCPTaskInput, application.TaskDetailView](service.Task)},
 		{"task.wait", mcpRPCHandler[application.MCPTaskWaitInput, application.MCPTaskWaitResult](service.Wait)},
 		{"task.cancel", mcpRPCHandler[application.MCPTaskInput, application.TaskDetailView](service.Cancel)},
@@ -42,6 +44,10 @@ func registerMCPMethods(router *localrpc.Router, service *application.MCPService
 
 func mcpRPCHandler[In any, Out any](call func(context.Context, In) (Out, error)) localrpc.MethodHandler {
 	return func(ctx context.Context, request localapi.Request) (any, *localapi.Error) {
+		if request.ProtocolVersion != localapi.Version {
+			return nil, &localapi.Error{Code: "INCOMPATIBLE_LOCAL_API", Message: "RelayA bridge and Hub local API versions must match"}
+		}
+		ctx = localapi.WithCaller(ctx, request.Caller)
 		input, err := decodeMCPParams[In](request.Params)
 		if err != nil {
 			return nil, &localapi.Error{Code: "INVALID_PARAMS", Message: err.Error()}

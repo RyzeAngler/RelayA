@@ -8,7 +8,7 @@
   "main": "main.cjs",
   "scripts": {
     "dev": "electron .",
-    "test": "node --test provider-environment.test.cjs",
+    "test": "node --test provider-environment.test.cjs codex-plugin.test.cjs",
     "package": "node ../scripts/package-desktop.mjs",
     "dist": "electron-builder"
   },
@@ -26,7 +26,8 @@
     "files": [
       "main.cjs",
       "preload.cjs",
-      "provider-environment.cjs"
+      "provider-environment.cjs",
+      "codex-plugin.cjs"
     ],
     "extraResources": [
       {
@@ -42,6 +43,11 @@
         "filter": [
           "**/*"
         ]
+      },
+      {
+        "from": "resources/codex-plugin",
+        "to": "codex-plugin",
+        "filter": ["**/*", ".agents/**/*", ".relaya-marketplace.json"]
       },
       {
         "from": "resources/relay-mcp",

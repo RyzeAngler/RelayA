@@ -50,7 +50,17 @@ bin/relay-mcp
 
 安装包版本默认使用当前用户的 RelayA 数据目录，通常不设置 `-ipc` 参数：macOS 使用用户数据目录中的 Unix socket，Windows 使用只允许当前用户的 Named Pipe。环境变量 `RELAYA_IPC` 只用于显式指定本机 IPC 端点，不存在 TCP fallback。
 
-## 2. 配置 Codex CLI
+## 2. 安装 Codex 插件
+
+在 RelayA Desktop 原生菜单选择 **RelayA → 安装 RelayA 到 Codex…**，一次安装协作 Skill 和本机 MCP。安装支持 Codex CLI 0.154.0 或更高版本，菜单操作完成后重启或重新加载对应配置的 Codex。
+
+安装器通过登录 shell 的 PATH 定位 Codex，并在结果窗口显示实际二进制和配置目录。旧独立 RelayA MCP 注册或同名未知 marketplace 会显示冲突和恢复步骤。安装只在用户主动选择菜单后执行。
+
+源码开发、Windows 平台包、隔离配置和升级卸载步骤见 [Codex 插件说明](../plugins/relaya-codex/README.md)。插件内 bridge 与 Hub 会检查本地接口版本，版本不匹配时更新两者后重试。
+
+自动回传取决于任务返回的 `return_delivery` 和本机已验证宿主配置。当前 Unix 实验适配器需要明确的原宿主 endpoint 和原会话白名单，Windows 使用查询模式。普通插件安装完成后，可通过 `team_task_wait` 和 `team_task` 取回结果。
+
+### 旧版独立 MCP 配置
 
 Codex CLI 支持 `codex mcp` 命令时，使用命令注册本机 stdio 服务：
 
@@ -127,6 +137,8 @@ claude mcp list
 | `team_task` | 查看一条任务的详情、状态和结果 |
 | `team_task_wait` | 在限定时间内等待任务进入终态 |
 | `team_task_cancel` | 取消本机发起的任务 |
+| `team_result_fetch` | 把可见任务的已校验结果文件导出到 Hub 缓存并返回本机路径 |
+| `team_result_ack` | 成功读取终态结果与所需文件后，确认原会话已消费指定通知和结果版本 |
 
 RelayA 不通过 MCP 暴露 SQLite、局域网连接管理、任意命令执行或 Provider 进程控制。接收任务、选择执行 Agent 和启动本机 Agent 由接收方 Desktop 完成。
 
@@ -136,9 +148,9 @@ Agent 按照下面的顺序使用工具：
 
 1. `team_profile`：确认本机 Hub 正常。
 2. `team_members`：查询目标成员的 `person_id`，任务目标使用该 ID。
-3. `team_agents`：确认本机 Agent 可用。
-4. `team_delegate`：创建任务并保存返回的 `task_id`。
-5. `team_task_wait`：等待结果；超时后可再次等待，禁止重复创建同一任务。
+3. `team_delegate`：使用稳定 `idempotency_key` 创建任务，保存返回的 `task_id`；丢失响应时用同一参数和同一键恢复。
+4. 检查 `return_delivery`；查询模式可按 task ID 取回结果。
+5. 用户要求等待时使用 `team_task_wait`，超时后继续查询已有任务。
 6. `team_task`：需要时查看完整任务和结果。
 
 一个最小任务参数示例：
@@ -146,6 +158,7 @@ Agent 按照下面的顺序使用工具：
 ```json
 {
   "target_person_id": "person-id-from-team-members",
+  "idempotency_key": "unique-stable-key-for-this-handoff",
   "title": "检查构建状态",
   "description": "在目标项目中运行测试，仅报告失败项，不修改文件。",
   "expected_output": "返回测试命令、失败摘要和处理建议。"
@@ -162,6 +175,10 @@ Agent 按照下面的顺序使用工具：
 ```
 
 `preferred_provider` 只接受对外 Provider 名称 `codex` 或 `claude`；`preferred_agent_id` 必须是目标成员当前可接收任务的精确 Agent ID。提供任一约束后，RelayA 必须找到同时满足约束的在线目标，否则任务创建失败，不会静默改派到其他 Provider 或 Agent。未提供约束时，Hub 按当前在线且具备 `start` 能力的 Agent 选择路由。
+
+`team_agents` 列出本机 Agent。指定远端 `preferred_agent_id` 需要已知属于目标成员的精确 ID。
+
+读取终态结果及原请求所需文件成功后，检查 `return_delivery.can_acknowledge`。该值为 `true` 时，使用返回的 `terminal_revision`、`notification_id` 和 `task_id` 调用 `team_result_ack`。查询工具返回结果与确认消费分别执行，工具响应丢失后仍可恢复通知。
 
 需要发送文件时，使用 `context_items` 引用本机允许发送的文件；RelayA 先登记、传输并校验文件，再允许接收方开始执行任务。接收方可以先接受任务认领，再等待输入文件 ready 后选择本机项目目录和 Agent；密码、API Token 和私钥禁止作为任务输入发送。
 

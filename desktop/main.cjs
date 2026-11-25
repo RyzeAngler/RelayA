@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, Menu, MenuItem } = require("electron");
 const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const fs = require("node:fs");
@@ -6,6 +6,7 @@ const http = require("node:http");
 const net = require("node:net");
 const path = require("node:path");
 const { buildProviderEnvironment } = require("./provider-environment.cjs");
+const { createCodexRunner, installCodexPlugin, resolveCodexExecutable } = require("./codex-plugin.cjs");
 
 app.setName("RelayA");
 
@@ -18,6 +19,7 @@ if (!hasSingleInstance) {
   let hubIpcPath;
   let mainWindow;
   let quitting = false;
+	let installingCodexPlugin = false;
 	let apiToken;
 	let stopHubPromise;
 	const selectProjectDirectoryChannel = "relaya:select-project-directory";
@@ -30,6 +32,60 @@ if (!hasSingleInstance) {
   function hubBinary() {
     const name = process.platform === "win32" ? "relay-hub.exe" : "relay-hub";
     return resourcePath("relay-hub", name);
+  }
+
+  async function installIntoCodex() {
+    if (installingCodexPlugin) return;
+    installingCodexPlugin = true;
+    let executable;
+    let codexHome;
+    try {
+      const environment = buildProviderEnvironment();
+      // An explicit Desktop launch profile takes precedence over shell startup files.
+      for (const key of ["CODEX_HOME", "RELAYA_CODEX_PATH"]) {
+        if (process.env[key]) environment[key] = process.env[key];
+      }
+      if (environment.CODEX_HOME && !path.isAbsolute(environment.CODEX_HOME)) {
+        throw new Error("CODEX_HOME 必须是绝对路径。请在启动 RelayA 时指定目标 Codex 配置目录的完整路径。");
+      }
+      codexHome = environment.CODEX_HOME || path.join(app.getPath("home"), ".codex");
+      executable = resolveCodexExecutable(environment);
+      const marketplaceRoot = resourcePath("codex-plugin");
+      if (!fs.existsSync(path.join(marketplaceRoot, ".agents", "plugins", "marketplace.json"))) {
+        throw new Error("找不到已构建的 RelayA Codex 插件。源码开发请先运行 make codex-plugin，并按插件 README 安装；桌面发布包请重新安装 RelayA。");
+      }
+      const run = createCodexRunner({ executable, environment });
+      await installCodexPlugin({ marketplaceRoot, run });
+      await dialog.showMessageBox(mainWindow, {
+        type: "info",
+        title: "RelayA Codex 插件",
+        message: "RelayA 插件已安装并启用",
+        detail: `重启或重新加载使用该配置的 Codex，便可使用 RelayA Skill 和 MCP。\n\nCodex CLI\n${executable}\n\n配置目录\n${codexHome}`,
+      });
+    } catch (error) {
+      await dialog.showMessageBox(mainWindow, {
+        type: "error",
+        title: "Codex 插件安装失败",
+        message: "RelayA 插件安装未完成",
+        detail: `${error instanceof Error ? error.message : String(error)}\n\nCodex CLI\n${executable || "未找到"}\n\n配置目录\n${codexHome || "未解析"}`,
+      });
+    } finally {
+      installingCodexPlugin = false;
+    }
+  }
+
+  function installApplicationMenu() {
+    const menu = Menu.buildFromTemplate([
+      { role: process.platform === "darwin" ? "appMenu" : "fileMenu", label: "RelayA" },
+      { role: "editMenu" },
+      { role: "viewMenu" },
+      { role: "windowMenu" },
+    ]);
+    menu.items[0].submenu.insert(1, new MenuItem({
+      label: "安装 RelayA 到 Codex…",
+      click: () => void installIntoCodex(),
+    }));
+    Menu.setApplicationMenu(menu);
   }
 
   function findFreePort() {
@@ -308,6 +364,7 @@ if (!hasSingleInstance) {
 
   app.whenReady().then(async () => {
     try {
+      installApplicationMenu();
       await createWindow();
     } catch (error) {
       console.error(error);

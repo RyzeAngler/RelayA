@@ -25,6 +25,8 @@ jobs:
       - run: go test ./... -count=1
       - run: go vet ./...
       - run: go test -race ./... -count=1
+      - run: npm --prefix desktop test
+      - run: node --test scripts/package-codex-plugin.test.mjs
       - run: npm --prefix src/frontend ci
       - run: npm --prefix src/frontend test
       - run: npm --prefix src/frontend run build

@@ -29,6 +29,7 @@ type MCPAgentsResult struct {
 // It intentionally does not expose database, network, or provider-process
 // controls.
 type MCPDelegateInput struct {
+	IdempotencyKey    string               `json:"idempotency_key,omitempty"`
 	TargetPersonID    string               `json:"target_person_id"`
 	PreferredProvider string               `json:"preferred_provider,omitempty"`
 	PreferredAgentID  string               `json:"preferred_agent_id,omitempty"`
@@ -43,11 +44,12 @@ type MCPDelegateInput struct {
 // MCPTaskCreated is returned after the task and its first outbox message have
 // been committed locally.
 type MCPTaskCreated struct {
-	TaskID         string `json:"task_id"`
-	TraceID        string `json:"trace_id"`
-	Status         string `json:"status"`
-	Revision       uint64 `json:"revision"`
-	TargetPersonID string `json:"target_person_id"`
+	ReturnDelivery *ClientBinding `json:"return_delivery,omitempty"`
+	TaskID         string         `json:"task_id"`
+	TraceID        string         `json:"trace_id"`
+	Status         string         `json:"status"`
+	Revision       uint64         `json:"revision"`
+	TargetPersonID string         `json:"target_person_id"`
 }
 
 // MCPTasksInput is a mailbox-scoped task query. Mailbox must be inbox or sent.
@@ -76,4 +78,32 @@ type MCPTaskWaitResult struct {
 	Task      TaskDetailView `json:"task"`
 	Completed bool           `json:"completed"`
 	TimedOut  bool           `json:"timed_out"`
+}
+
+// MCPResultFetchInput selects a result file through its visible task.
+type MCPResultFetchInput struct {
+	TaskID     string `json:"task_id"`
+	ArtifactID string `json:"artifact_id"`
+}
+
+type MCPResultFile struct {
+	Path      string `json:"path"`
+	Name      string `json:"name"`
+	MIMEType  string `json:"mime_type"`
+	SizeBytes int64  `json:"size_bytes"`
+	SHA256    string `json:"sha256"`
+}
+
+// MCPResultAckInput confirms a terminal result after the original client has received it.
+type MCPResultAckInput struct {
+	TaskID           string `json:"task_id"`
+	TerminalRevision uint64 `json:"terminal_revision"`
+	NotificationID   string `json:"notification_id"`
+}
+
+type MCPResultAck struct {
+	TaskID           string `json:"task_id"`
+	TerminalRevision uint64 `json:"terminal_revision"`
+	NotificationID   string `json:"notification_id"`
+	State            string `json:"state"`
 }

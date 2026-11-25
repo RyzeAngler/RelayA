@@ -36,6 +36,8 @@ type CreateTaskCommand struct {
 	ExpectedOutput    string
 	Execution         task.ExecutionSpec
 	Context           contextbundle.Bundle
+	ClientBinding     *ClientBinding
+	Creation          *TaskCreationRecord
 }
 
 // AcceptTaskCommand describes a target person's acceptance decision. Accepting
@@ -134,6 +136,18 @@ func NewTaskService(tx TransactionManager, routes RouteResolver, clock Clock, ev
 
 // Create persists a task, its context, trace event, and outbox message atomically.
 func (s *TaskService) Create(ctx context.Context, cmd CreateTaskCommand) (*task.Task, error) {
+	if cmd.Creation != nil {
+		existing, found, err := s.tx.Repositories().Returns.FindCreation(ctx, cmd.Creation.Scope, cmd.Creation.Key)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			if existing.Hash != cmd.Creation.Hash {
+				return nil, fmt.Errorf("idempotency_key already used with different task content: %w", ErrInvalidArgument)
+			}
+			return s.Get(ctx, existing.TaskID)
+		}
+	}
 	if cmd.TargetPersonID == "" || cmd.Title == "" {
 		return nil, errors.New("target person and title are required")
 	}
@@ -165,6 +179,20 @@ func (s *TaskService) Create(ctx context.Context, cmd CreateTaskCommand) (*task.
 	}
 
 	if err := s.tx.WithinTx(ctx, func(repos Repositories) error {
+		if cmd.Creation != nil {
+			existing, found, err := repos.Returns.FindCreation(ctx, cmd.Creation.Scope, cmd.Creation.Key)
+			if err != nil {
+				return err
+			}
+			if found {
+				if existing.Hash != cmd.Creation.Hash {
+					return fmt.Errorf("idempotency_key already used with different task content: %w", ErrInvalidArgument)
+				}
+				created, err = repos.Tasks.Get(ctx, existing.TaskID)
+				eventRecord = nil
+				return err
+			}
+		}
 		if err := repos.Contexts.Insert(ctx, cmd.Context); err != nil {
 			return err
 		}
@@ -176,6 +204,20 @@ func (s *TaskService) Create(ctx context.Context, cmd CreateTaskCommand) (*task.
 		}
 		if err := repos.Events.Insert(ctx, eventRecord); err != nil {
 			return err
+		}
+		if cmd.ClientBinding != nil {
+			binding := *cmd.ClientBinding
+			binding.TaskID = created.ID
+			if err := repos.Returns.Bind(ctx, binding); err != nil {
+				return err
+			}
+		}
+		if cmd.Creation != nil {
+			creation := *cmd.Creation
+			creation.TaskID = created.ID
+			if err := repos.Returns.SaveCreation(ctx, creation); err != nil {
+				return err
+			}
 		}
 		return repos.Wire.Insert(ctx, wireRecord)
 	}); err != nil {

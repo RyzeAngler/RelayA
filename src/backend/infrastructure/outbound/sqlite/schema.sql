@@ -314,3 +314,35 @@ CREATE TABLE IF NOT EXISTS desktop_events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_desktop_events_created ON desktop_events(created_at);
+
+-- Local client routing and result delivery never leave this Hub.
+CREATE TABLE IF NOT EXISTS client_bindings (
+ id TEXT PRIMARY KEY,
+ task_id TEXT NOT NULL UNIQUE REFERENCES tasks(id),
+ client_kind TEXT NOT NULL,
+ thread_id TEXT NOT NULL,
+ call_id TEXT NOT NULL,
+ profile_ref TEXT NOT NULL,
+ mode TEXT NOT NULL,
+ reason TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mcp_task_creations (
+ scope TEXT NOT NULL,
+ business_key TEXT NOT NULL,
+ request_hash TEXT NOT NULL,
+ task_id TEXT NOT NULL REFERENCES tasks(id),
+ PRIMARY KEY(scope,business_key)
+);
+CREATE TABLE IF NOT EXISTS return_outbox (
+ id TEXT PRIMARY KEY,
+ task_id TEXT NOT NULL REFERENCES tasks(id),
+ terminal_revision INTEGER NOT NULL,
+ binding_id TEXT NOT NULL REFERENCES client_bindings(id),
+ state TEXT NOT NULL,
+ submission_id TEXT NOT NULL DEFAULT '',
+ reason TEXT NOT NULL DEFAULT '',
+ attempts INTEGER NOT NULL DEFAULT 0,
+ next_attempt_at TEXT NOT NULL,
+ UNIQUE(task_id,terminal_revision,binding_id)
+);
+CREATE INDEX IF NOT EXISTS idx_return_outbox_due ON return_outbox(state,next_attempt_at);

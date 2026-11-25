@@ -31,6 +31,7 @@ type Repositories struct {
 	Artifacts ArtifactRepository
 	Events    EventRepository
 	Wire      WireRepository
+	Returns   ReturnRepository
 }
 
 // AgentRepository contains agent checks that must participate in task

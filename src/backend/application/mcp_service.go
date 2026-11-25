@@ -2,9 +2,13 @@ package application
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
+	"github.com/relaya/relaya/src/backend/pkg/localapi"
 	"strings"
 	"time"
 
@@ -24,10 +28,11 @@ const (
 // boundary in the application layer means MCP and Desktop share use cases,
 // while the protocol process remains stateless and transport-focused.
 type MCPService struct {
-	repo      DesktopRepository
-	tasks     *TaskService
-	artifacts ArtifactRegistrar
-	clock     Clock
+	repo          DesktopRepository
+	tasks         *TaskService
+	artifacts     ArtifactRegistrar
+	clock         Clock
+	returnAdapter ReturnAdapter
 }
 
 // NewMCPService constructs the narrow Agent collaboration facade.
@@ -40,6 +45,9 @@ func NewMCPService(repo DesktopRepository, tasks *TaskService, artifacts Artifac
 	}
 	return &MCPService{repo: repo, tasks: tasks, artifacts: artifacts, clock: clock}, nil
 }
+
+// SetReturnAdapter configures the local host adapter before serving requests.
+func (s *MCPService) SetReturnAdapter(adapter ReturnAdapter) { s.returnAdapter = adapter }
 
 // Profile returns the local Hub identity visible to an MCP client.
 func (s *MCPService) Profile(ctx context.Context) (LocalNodeView, error) {
@@ -105,6 +113,49 @@ func (s *MCPService) Delegate(ctx context.Context, input MCPDelegateInput) (MCPT
 		preferredAgentID = &converted
 	}
 
+	binding := &ClientBinding{ID: uuid.NewString(), ClientKind: "codex", Mode: "query_only", Reason: "Codex call metadata threadId is missing"}
+	caller := localapi.CallerFromContext(ctx)
+	binding.ThreadID = caller.ThreadID
+	binding.CallID = caller.CallID
+	if caller.ThreadID != "" {
+		binding.Reason = "original Codex host is not configured or verified"
+		if s.returnAdapter != nil {
+			capability, checkErr := s.returnAdapter.Check(ctx, caller.ThreadID)
+			binding.ProfileRef = capability.ProfileRef
+			binding.Reason = capability.Reason
+			if checkErr != nil {
+				binding.Reason = checkErr.Error()
+			} else if capability.Available {
+				binding.Mode = "automatic"
+			}
+		}
+	}
+	var creation *TaskCreationRecord
+	if key := strings.TrimSpace(input.IdempotencyKey); key != "" {
+		if len(key) > 200 {
+			return MCPTaskCreated{}, fmt.Errorf("idempotency_key exceeds 200 characters: %w", ErrInvalidArgument)
+		}
+		encoded, err := json.Marshal(input)
+		if err != nil {
+			return MCPTaskCreated{}, err
+		}
+		hash := sha256.Sum256(encoded)
+		creation = &TaskCreationRecord{Scope: string(personID) + "/" + string(deviceID) + "/" + caller.ThreadID, Key: key, Hash: hex.EncodeToString(hash[:])}
+		existing, found, err := s.tasks.tx.Repositories().Returns.FindCreation(ctx, creation.Scope, creation.Key)
+		if err != nil {
+			return MCPTaskCreated{}, err
+		}
+		if found {
+			if existing.Hash != creation.Hash {
+				return MCPTaskCreated{}, fmt.Errorf("idempotency_key already used with different task content: %w", ErrInvalidArgument)
+			}
+			current, err := s.tasks.Get(ctx, existing.TaskID)
+			if err != nil {
+				return MCPTaskCreated{}, err
+			}
+			return s.createdResponse(ctx, current)
+		}
+	}
 	contextItems := append([]contextbundle.Item(nil), input.ContextItems...)
 	registeredArtifactIDs, err := s.prepareLocalArtifacts(ctx, contextItems)
 	if err != nil {
@@ -112,6 +163,7 @@ func (s *MCPService) Delegate(ctx context.Context, input MCPDelegateInput) (MCPT
 	}
 	contextValue := contextbundle.NewBundle(input.ContextSummary, contextItems, s.clock.Now())
 	created, err := s.tasks.Create(ctx, CreateTaskCommand{
+		ClientBinding: binding, Creation: creation,
 		OriginPersonID: personID, OriginDeviceID: deviceID,
 		TargetPersonID: identity.PersonID(targetID), PreferredProvider: provider,
 		PreferredAgentID: preferredAgentID, Title: title, Description: input.Description,
@@ -127,10 +179,31 @@ func (s *MCPService) Delegate(ctx context.Context, input MCPDelegateInput) (MCPT
 		}
 		return MCPTaskCreated{}, err
 	}
-	return MCPTaskCreated{
-		TaskID: string(created.ID), TraceID: created.TraceID, Status: string(created.Status),
-		Revision: created.Revision, TargetPersonID: string(created.TargetPersonID),
-	}, nil
+	// A concurrent retry may have committed first. Remove only this call's unbound files.
+	for _, id := range registeredArtifactIDs {
+		value, loadErr := s.tasks.tx.Repositories().Artifacts.Get(ctx, id)
+		if loadErr != nil {
+			return MCPTaskCreated{}, loadErr
+		}
+		if value.TaskID == nil {
+			if err := s.artifacts.DeleteLocal(ctx, id); err != nil {
+				return MCPTaskCreated{}, err
+			}
+		}
+	}
+	return s.createdResponse(ctx, created)
+}
+
+func (s *MCPService) createdResponse(ctx context.Context, created *task.Task) (MCPTaskCreated, error) {
+	binding, found, err := s.tasks.tx.Repositories().Returns.Binding(ctx, created.ID)
+	if err != nil {
+		return MCPTaskCreated{}, err
+	}
+	output := MCPTaskCreated{TaskID: string(created.ID), TraceID: created.TraceID, Status: string(created.Status), Revision: created.Revision, TargetPersonID: string(created.TargetPersonID)}
+	if found {
+		output.ReturnDelivery = &binding
+	}
+	return output, nil
 }
 
 func (s *MCPService) prepareLocalArtifacts(ctx context.Context, items []contextbundle.Item) ([]identity.ArtifactID, error) {
@@ -227,7 +300,19 @@ func (s *MCPService) Task(ctx context.Context, input MCPTaskInput) (TaskDetailVi
 	if err != nil {
 		return TaskDetailView{}, err
 	}
-	return s.repo.GetTaskDetail(ctx, identity.TaskID(taskID), personID, false)
+	detail, err := s.repo.GetTaskDetail(ctx, identity.TaskID(taskID), personID, false)
+	if err != nil {
+		return TaskDetailView{}, err
+	}
+	repo := s.tasks.tx.Repositories().Returns
+
+	detail.ReturnDelivery, err = repo.Status(ctx, identity.TaskID(taskID))
+	if detail.ReturnDelivery != nil {
+		caller := localapi.CallerFromContext(ctx)
+		binding := detail.ReturnDelivery.Binding
+		detail.ReturnDelivery.CanAcknowledge = caller.ClientKind == "codex" && caller.ThreadID != "" && binding.ClientKind == "codex" && binding.ThreadID == caller.ThreadID
+	}
+	return detail, err
 }
 
 // Wait polls a task until it reaches a terminal state or the caller's bounded

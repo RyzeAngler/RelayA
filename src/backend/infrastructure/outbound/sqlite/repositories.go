@@ -39,6 +39,7 @@ func repositories(db executor) application.Repositories {
 		Artifacts: artifactRepository{db: r.db},
 		Events:    eventRepository{db: r.db},
 		Wire:      wireRepository{db: r.db},
+		Returns:   returnRepository{db: r.db},
 	}
 }
 
@@ -240,7 +241,10 @@ func (r taskRepository) Update(ctx context.Context, value *task.Task) error {
 		string(value.Status), value.Revision, value.FailureCode, value.FailureMessage, formatTime(value.UpdatedAt),
 		optionalTime(value.ReceivedAt), optionalTime(value.AcceptedAt), optionalTime(value.StartedAt), optionalTime(value.CompletedAt), optionalTime(value.CancelRequestedAt), string(execution), string(value.ID),
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	return (returnRepository{db: r.db}).enqueueTerminal(ctx, value)
 }
 
 type attemptRepository struct{ db executor }

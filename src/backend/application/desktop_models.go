@@ -236,22 +236,23 @@ type TaskPermissions struct {
 }
 
 type TaskDetailView struct {
-	TaskID            string           `json:"task_id"`
-	Payload           TaskPayloadView  `json:"payload"`
-	Sender            PersonRef        `json:"sender"`
-	Recipient         PersonRef        `json:"recipient"`
-	CreatedAt         time.Time        `json:"created_at"`
-	ReceivedAt        *time.Time       `json:"received_at"`
-	UpdatedAt         time.Time        `json:"updated_at"`
-	Status            string           `json:"status"`
-	StatusGroup       string           `json:"status_group"`
-	AssignedAgentID   *string          `json:"assigned_agent_id"`
-	AcceptedAt        *time.Time       `json:"accepted_at,omitempty"`
-	CancelRequestedAt *time.Time       `json:"cancel_requested_at,omitempty"`
-	Revision          uint64           `json:"revision"`
-	Permissions       TaskPermissions  `json:"permissions"`
-	EligibleAgents    []LocalAgentView `json:"eligible_agents,omitempty"`
-	Outcome           *TaskOutcomeView `json:"outcome,omitempty"`
+	ReturnDelivery    *ReturnNotification `json:"return_delivery,omitempty"`
+	TaskID            string              `json:"task_id"`
+	Payload           TaskPayloadView     `json:"payload"`
+	Sender            PersonRef           `json:"sender"`
+	Recipient         PersonRef           `json:"recipient"`
+	CreatedAt         time.Time           `json:"created_at"`
+	ReceivedAt        *time.Time          `json:"received_at"`
+	UpdatedAt         time.Time           `json:"updated_at"`
+	Status            string              `json:"status"`
+	StatusGroup       string              `json:"status_group"`
+	AssignedAgentID   *string             `json:"assigned_agent_id"`
+	AcceptedAt        *time.Time          `json:"accepted_at,omitempty"`
+	CancelRequestedAt *time.Time          `json:"cancel_requested_at,omitempty"`
+	Revision          uint64              `json:"revision"`
+	Permissions       TaskPermissions     `json:"permissions"`
+	EligibleAgents    []LocalAgentView    `json:"eligible_agents,omitempty"`
+	Outcome           *TaskOutcomeView    `json:"outcome,omitempty"`
 }
 
 type TaskOutcomeView struct {

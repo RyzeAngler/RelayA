@@ -62,9 +62,22 @@ func TestServerExposesOnlyCollaborationTools(t *testing.T) {
 	got := make([]string, 0, len(tools.Tools))
 	for _, tool := range tools.Tools {
 		got = append(got, tool.Name)
+		if tool.Annotations == nil {
+			t.Fatalf("%s has no annotations", tool.Name)
+		}
+		switch tool.Name {
+		case "team_delegate", "team_task_cancel", "team_result_fetch", "team_result_ack":
+			if tool.Annotations.ReadOnlyHint {
+				t.Fatalf("%s incorrectly read only", tool.Name)
+			}
+		default:
+			if !tool.Annotations.ReadOnlyHint {
+				t.Fatalf("%s should be read only", tool.Name)
+			}
+		}
 	}
 	sort.Strings(got)
-	want := []string{"team_agents", "team_delegate", "team_members", "team_profile", "team_task", "team_task_cancel", "team_task_wait", "team_tasks"}
+	want := []string{"team_agents", "team_delegate", "team_members", "team_profile", "team_result_ack", "team_result_fetch", "team_task", "team_task_cancel", "team_task_wait", "team_tasks"}
 	if len(got) != len(want) {
 		t.Fatalf("tool count = %d, want %d (%v)", len(got), len(want), got)
 	}

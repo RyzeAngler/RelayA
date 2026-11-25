@@ -24,6 +24,7 @@ import (
 	"github.com/relaya/relaya/src/backend/infrastructure/inbound/restapi"
 	"github.com/relaya/relaya/src/backend/infrastructure/outbound/provider"
 	"github.com/relaya/relaya/src/backend/infrastructure/outbound/sqlite"
+	"github.com/relaya/relaya/src/backend/pkg/hubprotocol"
 	"github.com/relaya/relaya/src/backend/pkg/localapi"
 	"github.com/relaya/relaya/src/backend/platform/eventbus"
 	"github.com/relaya/relaya/src/backend/platform/lan"
@@ -33,20 +34,21 @@ import (
 const buildVersion = "0.1.0"
 
 type config struct {
-	dbPath         string
-	ipcPath        string
-	httpAddress    string
-	apiToken       string
-	allowedOrigin  string
-	dataDir        string
-	fileDir        string
-	staticDir      string
-	displayName    string
-	relayaName     string
-	peerAddress    string
-	advertiseHost  string
-	discoveryGroup string
-	discoveryPort  int
+	dbPath            string
+	ipcPath           string
+	httpAddress       string
+	apiToken          string
+	allowedOrigin     string
+	dataDir           string
+	fileDir           string
+	staticDir         string
+	displayName       string
+	relayaName        string
+	peerAddress       string
+	advertiseHost     string
+	discoveryGroup    string
+	discoveryPort     int
+	codexReturnConfig string
 }
 
 func main() {
@@ -69,10 +71,11 @@ func main() {
 	advertiseHost := flag.String("peer-host", "", "LAN peer advertised host (defaults to the first active IPv4 address)")
 	discoveryGroup := flag.String("discovery-group", "239.255.90.65", "LAN discovery IPv4 multicast group")
 	discoveryPort := flag.Int("discovery-port", 39191, "LAN discovery UDP port")
+	codexReturnConfig := flag.String("codex-return-config", os.Getenv("RELAYA_CODEX_RETURN_CONFIG"), "trusted original Codex App Server registration file (automatic result return is disabled when empty)")
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	value := config{dbPath: *dbPath, ipcPath: *ipcPath, httpAddress: *httpAddress, apiToken: *apiToken, allowedOrigin: *allowedOrigin, dataDir: *dataDir, fileDir: *fileDir, staticDir: *staticDir, displayName: *displayName, relayaName: *relayaName, peerAddress: *peerAddress, advertiseHost: *advertiseHost, discoveryGroup: *discoveryGroup, discoveryPort: *discoveryPort}
+	value := config{codexReturnConfig: *codexReturnConfig, dbPath: *dbPath, ipcPath: *ipcPath, httpAddress: *httpAddress, apiToken: *apiToken, allowedOrigin: *allowedOrigin, dataDir: *dataDir, fileDir: *fileDir, staticDir: *staticDir, displayName: *displayName, relayaName: *relayaName, peerAddress: *peerAddress, advertiseHost: *advertiseHost, discoveryGroup: *discoveryGroup, discoveryPort: *discoveryPort}
 	if err := runConfigured(value, logger); err != nil && !errors.Is(err, context.Canceled) {
 		logger.Error("relay-hub stopped", "error", err)
 		os.Exit(1)
@@ -141,7 +144,7 @@ func runConfigured(cfg config, logger *slog.Logger) error {
 	if err := store.EnsureLocalNode(context.Background(), sqlite.BootstrapConfig{
 		DisplayName: cfg.displayName, Timezone: time.Local.String(), DeviceName: hostname,
 		Hostname: hostname, OS: runtime.GOOS, Arch: runtime.GOARCH, RelayAName: cfg.relayaName,
-		ListenAddress: host, Port: port, AppVersion: buildVersion, ProtocolVersion: localapi.Version,
+		ListenAddress: host, Port: port, AppVersion: buildVersion, ProtocolVersion: hubprotocol.Version,
 		DataDirectory: cfg.dataDir, FileDirectory: cfg.fileDir,
 	}, time.Now().UTC()); err != nil {
 		return err
@@ -185,7 +188,7 @@ func runConfigured(cfg config, logger *slog.Logger) error {
 	queue := application.NewExecutionQueue(coordinator, store, 64)
 	lanManager, err := lan.New(lan.Config{
 		KeyStore: store, HubID: localNode.RelayA.HubID,
-		AppVersion: buildVersion, ProtocolVersion: localapi.Version, PeerAddress: cfg.peerAddress,
+		AppVersion: buildVersion, ProtocolVersion: hubprotocol.Version, PeerAddress: cfg.peerAddress,
 		AdvertiseHost: cfg.advertiseHost, DiscoveryGroup: cfg.discoveryGroup, DiscoveryPort: cfg.discoveryPort, Events: events, Peers: store, Snapshot: store,
 	})
 	if err != nil {
@@ -219,6 +222,9 @@ func runConfigured(cfg config, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	returnAdapter := configuredCodexReturnAdapter(cfg.codexReturnConfig, logger)
+	mcpService.SetReturnAdapter(returnAdapter)
+	returnDelivery := application.NewReturnDeliveryService(store, returnAdapter, application.SystemClock{})
 	if err := registerMCPMethods(router, mcpService); err != nil {
 		return err
 	}
@@ -229,7 +235,7 @@ func runConfigured(cfg config, logger *slog.Logger) error {
 	localServer := &localrpc.Server{Endpoint: cfg.ipcPath, Handler: router}
 	restServer := restapi.New(restapi.Config{Address: cfg.httpAddress, Token: cfg.apiToken, StaticDir: cfg.staticDir, AppVersion: buildVersion, ProtocolVersion: localapi.Version, AllowedOrigin: cfg.allowedOrigin, Logger: logger}, desktopService, store, events)
 	logger.Info("relay-hub started", "db", cfg.dbPath, "ipc", cfg.ipcPath, "http", cfg.httpAddress)
-	errorsChannel := make(chan error, 5)
+	errorsChannel := make(chan error, 6)
 	var services sync.WaitGroup
 	startService := func(run func() error) {
 		services.Add(1)
@@ -242,6 +248,7 @@ func runConfigured(cfg config, logger *slog.Logger) error {
 	startService(func() error { return restServer.Serve(ctx) })
 	startService(func() error { return queue.Run(ctx, 2) })
 	startService(func() error { return wireDelivery.Run(ctx) })
+	startService(func() error { return returnDelivery.Run(ctx) })
 	startService(func() error {
 		select {
 		case err := <-lanManager.Errors():

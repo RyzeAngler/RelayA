@@ -4,14 +4,16 @@ package localapi
 import "encoding/json"
 
 // Version is the local API protocol version.
-const Version = "1"
+const Version = "2"
 
 // Request is one newline-delimited JSON-RPC request.
 type Request struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      string          `json:"id"`
-	Method  string          `json:"method"`
-	Params  json.RawMessage `json:"params,omitempty"`
+	ProtocolVersion string          `json:"protocol_version,omitempty"`
+	Caller          Caller          `json:"caller,omitempty"`
+	JSONRPC         string          `json:"jsonrpc"`
+	ID              string          `json:"id"`
+	Method          string          `json:"method"`
+	Params          json.RawMessage `json:"params,omitempty"`
 }
 
 // Response is one newline-delimited JSON-RPC response.
@@ -42,5 +44,5 @@ func NewRequest(id, method string, params any) (Request, error) {
 	if err != nil {
 		return Request{}, err
 	}
-	return Request{JSONRPC: "2.0", ID: id, Method: method, Params: encoded}, nil
+	return Request{ProtocolVersion: Version, JSONRPC: "2.0", ID: id, Method: method, Params: encoded}, nil
 }

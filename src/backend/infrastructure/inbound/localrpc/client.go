@@ -21,6 +21,13 @@ func (c Client) Call(ctx context.Context, request localapi.Request, result any) 
 		return fmt.Errorf("dial localrpc: %w", err)
 	}
 	defer connection.Close()
+	if deadline, ok := ctx.Deadline(); ok {
+		if err := connection.SetDeadline(deadline); err != nil {
+			return err
+		}
+	}
+	stop := context.AfterFunc(ctx, func() { _ = connection.Close() })
+	defer stop()
 	if err := json.NewEncoder(connection).Encode(request); err != nil {
 		return fmt.Errorf("encode localrpc request: %w", err)
 	}

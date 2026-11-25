@@ -116,12 +116,17 @@ RelayA stores task state and files locally and exchanges them directly between H
 
 ### Connect your agent through MCP
 
-For a source checkout on macOS/Linux, register the built bridge with your agent using the commands below. Run these from the repository root while the Hub is running.
+In packaged RelayA Desktop, choose **RelayA → 安装 RelayA 到 Codex…** in the native menu to install the Codex plugin. It bundles the RelayA Skill and a native MCP bridge. The menu requires Codex CLI 0.154.0 or later and reports the CLI and configuration directory it used. Reload that Codex configuration after installation.
+
+For a source checkout, build a plugin with the development Hub's IPC endpoint. This example targets Apple Silicon macOS. Use `x64` for Intel Macs. See the [plugin guide](plugins/relaya-codex/README.md) for other platforms, upgrades, and isolated installation.
 
 **Codex CLI**
 
 ```bash
-codex mcp add relaya -- "$PWD/bin/relay-mcp" -ipc "$PWD/var/relaya.sock"
+node scripts/package-codex-plugin.mjs --platform mac --arch arm64 \
+  --ipc "$PWD/var/relaya.sock"
+node scripts/install-codex-plugin.mjs \
+  --marketplace "$PWD/release/codex-plugin/mac-arm64"
 ```
 
 **Claude Code**
@@ -144,6 +149,10 @@ Wait for the task result.
 | `team_delegate` | Create a task for a specific member |
 | `team_tasks`, `team_task` | List tasks and read task details |
 | `team_task_wait`, `team_task_cancel` | Wait for completion or cancel a task you sent |
+| `team_result_fetch` | Retrieve a verified result artifact into the local Hub cache |
+| `team_result_ack` | Acknowledge a terminal notification after reading the result and required files |
+
+Automatic Codex result notifications require a separately verified original-host configuration. The current experimental adapter supports explicitly configured Unix hosts with Codex 0.154.0. Tasks report `return_delivery`, and query mode supports retrieving results by task ID. See the [plugin guide](plugins/relaya-codex/README.md) for the configuration boundary and remaining Desktop verification.
 
 The MCP bridge uses stdio and connects to the Hub through private local IPC. Packaged applications use their bundled `relay-mcp` and the desktop's default IPC endpoint. The [MCP guide](docs/mcp.md) includes configuration examples for Windows, packaged apps, and other MCP clients.
 

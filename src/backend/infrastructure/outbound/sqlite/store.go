@@ -60,9 +60,8 @@ func Open(path string) (*Store, error) {
 // Close releases the SQLite connection.
 func (s *Store) Close() error { return s.db.Close() }
 
-// Migrate creates the current local schema. The pre-1.0 application has no
-// legacy schema migration path; a development database is recreated when the
-// schema changes.
+// Migrate adds current tables after validating the existing base schema.
+// Incompatible base schemas are rejected before any schema statements run.
 func (s *Store) Migrate(ctx context.Context) error {
 	if err := s.validateCurrentSchema(ctx); err != nil {
 		return fmt.Errorf("migrate sqlite: %w", err)

@@ -14,7 +14,7 @@ RELAYA_MAC_ARCHES ?= arm64,x64
 RELAYA_WINDOWS_ARCH ?= x64
 NPM ?= npm
 
-.PHONY: deps backend mcp test build frontend-deps desktop-deps package-mac package-windows package
+.PHONY: deps backend mcp test build frontend-deps desktop-deps package-mac package-windows package codex-plugin
 
 deps:
 	GOPROXY="$(GOPROXY)" $(GO) mod download
@@ -55,3 +55,6 @@ package-windows: frontend-deps desktop-deps
 	$(NPM) --prefix desktop run package -- --platform windows --arch "$(RELAYA_WINDOWS_ARCH)"
 
 package: package-mac
+
+codex-plugin:
+	node scripts/package-codex-plugin.mjs
