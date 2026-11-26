@@ -30,17 +30,66 @@ type Config struct {
 	ThreadIDs     []string `json:"thread_ids"`
 }
 
+// NotificationFormatter renders the notification body queued to the Codex thread.
+type NotificationFormatter func(Request) string
+
+// Option configures an Adapter instance.
+type Option func(*Adapter)
+
+// WithTimeout overrides the per-RPC timeout used when talking to Codex.
+func WithTimeout(timeout time.Duration) Option {
+	return func(a *Adapter) {
+		if timeout > 0 {
+			a.timeout = timeout
+		}
+	}
+}
+
+// WithNotificationFormatter customizes the notification text submitted to Codex.
+func WithNotificationFormatter(formatter NotificationFormatter) Option {
+	return func(a *Adapter) {
+		if formatter != nil {
+			a.formatNotification = formatter
+		}
+	}
+}
+
 type Adapter struct {
-	config  Config
-	socket  string
-	timeout time.Duration
+	config             Config
+	socket             string
+	timeout            time.Duration
+	formatNotification NotificationFormatter
+}
+
+// Config returns a defensive copy of the adapter's validated configuration.
+func (a *Adapter) Config() Config {
+	if a == nil {
+		return Config{}
+	}
+	copyCfg := a.config
+	copyCfg.ThreadIDs = slices.Clone(a.config.ThreadIDs)
+	return copyCfg
+}
+
+// SocketPath returns the validated Unix socket path for the registered Codex endpoint.
+func (a *Adapter) SocketPath() string {
+	if a == nil {
+		return ""
+	}
+	return a.socket
 }
 
 // NewFromConfigFile reads a same-user registration. An empty path disables
 // automatic return. There is deliberately no implicit daemon discovery.
-func NewFromConfigFile(path string) (*Adapter, error) {
+func NewFromConfigFile(path string, opts ...Option) (*Adapter, error) {
 	if path == "" {
-		return &Adapter{}, nil
+		adapter := &Adapter{timeout: 5 * time.Second, formatNotification: DefaultNotificationText}
+		for _, opt := range opts {
+			if opt != nil {
+				opt(adapter)
+			}
+		}
+		return adapter, nil
 	}
 	if !filepath.IsAbs(path) {
 		return nil, errors.New("Codex return config path must be absolute")
@@ -69,10 +118,11 @@ func NewFromConfigFile(path string) (*Adapter, error) {
 	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
 		return nil, errors.New("Codex return config must contain one JSON object")
 	}
-	return newAdapter(config)
+	return New(config, opts...)
 }
 
-func newAdapter(config Config) (*Adapter, error) {
+// New validates config and constructs a Codex return Adapter.
+func New(config Config, opts ...Option) (*Adapter, error) {
 	endpoint, err := url.Parse(config.Endpoint)
 	if err != nil || endpoint.Scheme != "unix" || endpoint.Host != "" ||
 		endpoint.RawQuery != "" || endpoint.Fragment != "" || endpoint.User != nil ||
@@ -97,7 +147,18 @@ func newAdapter(config Config) (*Adapter, error) {
 			return nil, errors.New("Codex return thread_ids must be unique canonical UUIDs")
 		}
 	}
-	return &Adapter{config: config, socket: endpoint.Path, timeout: 5 * time.Second}, nil
+	adapter := &Adapter{
+		config:             config,
+		socket:             endpoint.Path,
+		timeout:            5 * time.Second,
+		formatNotification: DefaultNotificationText,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(adapter)
+		}
+	}
+	return adapter, nil
 }
 
 func (a *Adapter) profile(threadID string) (string, error) {

@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/relaya/relaya/src/backend/application"
@@ -34,15 +33,15 @@ type Config struct {
 }
 
 type Server struct {
-	config        Config
-	service       *application.DesktopService
-	idempotency   application.IdempotencyRepository
-	idempotencyMu sync.Mutex
-	events        EventSource
-	handler       http.Handler
+	config           Config
+	service          DesktopFacade
+	idempotency      application.IdempotencyRepository
+	idempotencyLocks keyedLocker
+	events           EventSource
+	handler          http.Handler
 }
 
-func New(config Config, service *application.DesktopService, idempotency application.IdempotencyRepository, events EventSource) *Server {
+func New(config Config, service DesktopFacade, idempotency application.IdempotencyRepository, events EventSource) *Server {
 	if config.Logger == nil {
 		config.Logger = slog.Default()
 	}
@@ -250,21 +249,10 @@ func (s *Server) requireMethod(w http.ResponseWriter, r *http.Request, allowed .
 			return true
 		}
 	}
-	w.Header().Set("Allow", joinMethods(allowed))
+	w.Header().Set("Allow", strings.Join(allowed, ", "))
 	value := &APIError{Code: CodeMethodNotAllowed, HTTPStatus: http.StatusMethodNotAllowed, Message: "method not allowed"}
 	writeEnvelope(w, value.HTTPStatus, failureEnvelope(requestID(r), value))
 	return false
-}
-
-func joinMethods(values []string) string {
-	if len(values) == 0 {
-		return ""
-	}
-	result := values[0]
-	for _, value := range values[1:] {
-		result += ", " + value
-	}
-	return result
 }
 
 func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {

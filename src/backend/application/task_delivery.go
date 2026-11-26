@@ -11,6 +11,7 @@ import (
 	"github.com/relaya/relaya/src/backend/domain/identity"
 	"github.com/relaya/relaya/src/backend/domain/task"
 	"github.com/relaya/relaya/src/backend/domain/wire"
+	"github.com/relaya/relaya/src/backend/pkg/hubprotocol"
 )
 
 // ApplyInboundTask applies one authenticated, durably delivered task message
@@ -28,7 +29,8 @@ func (s *TaskService) ApplyInboundTask(ctx context.Context, envelope wire.Envelo
 	if payload.Task == nil || string(payload.Task.ID) != envelope.AggregateID || payload.Task.ID == "" {
 		return wire.Ack{}, errors.New("task envelope contains an invalid task snapshot")
 	}
-	if envelope.Type == "task.cancel.request" {
+	messageType := hubprotocol.MessageType(envelope.Type)
+	if messageType == hubprotocol.MessageTaskCancelRequest {
 		return s.ApplyInboundCancel(ctx, envelope, localPersonID, localDeviceID)
 	}
 
@@ -46,7 +48,7 @@ func (s *TaskService) ApplyInboundTask(ctx context.Context, envelope wire.Envelo
 		}
 
 		if existing, getErr := repos.Wire.Get(ctx, envelope.ID); getErr == nil {
-			if existing.Direction != "inbound" {
+			if existing.Direction != wire.DirectionInbound {
 				return fmt.Errorf("wire message %s already belongs to outbound delivery", envelope.ID)
 			}
 		} else {
@@ -58,7 +60,7 @@ func (s *TaskService) ApplyInboundTask(ctx context.Context, envelope wire.Envelo
 			}
 		}
 
-		if envelope.Type == "task.create" {
+		if messageType == hubprotocol.MessageTaskCreate {
 			acknowledgement, record = applyInboundCreate(ctx, repos, envelope, payload, localPersonID, localDeviceID, now)
 		} else {
 			acknowledgement, record = applyInboundState(ctx, repos, envelope, payload, localPersonID, localDeviceID, now)
@@ -68,8 +70,8 @@ func (s *TaskService) ApplyInboundTask(ctx context.Context, envelope wire.Envelo
 		}
 		return repos.Wire.SaveInboundAck(ctx, envelope.ID, acknowledgement)
 	}); err != nil {
-		var deferred *inboundApplyDeferredError
-		if !errors.As(err, &deferred) {
+		deferred, ok := errors.AsType[*inboundApplyDeferredError](err)
+		if !ok {
 			return wire.Ack{}, err
 		}
 		acknowledgement = deferred.acknowledgement
@@ -106,7 +108,7 @@ func applyInboundCreate(ctx context.Context, repos Repositories, envelope wire.E
 	if err := received.Transition(task.StatusPendingAcceptance, now); err != nil {
 		return rejectedAck(envelope, "INVALID_TASK_STATE", err.Error()), nil
 	}
-	received.ReceivedAt = timestampPtr(now)
+	received.ReceivedAt = new(now.UTC())
 	record := event.New(received.ID, received.TraceID, received.Revision, "task.received", "hub", string(envelope.FromHubID), nil, now)
 	if err := ensureInboundContext(ctx, repos, *payload.Context); err != nil {
 		return retryLaterAck(envelope, "CONTEXT_PERSIST_FAILED", err.Error()), nil
@@ -121,8 +123,11 @@ func applyInboundCreate(ctx context.Context, repos Repositories, envelope wire.E
 }
 
 func applyInboundState(ctx context.Context, repos Repositories, envelope wire.Envelope, payload wire.TaskStatePayload, localPersonID identity.PersonID, localDeviceID identity.DeviceID, now time.Time) (wire.Ack, *event.Event) {
-	switch envelope.Type {
-	case "task.accept", "task.reject", "task.start", "task.result", "task.cancelled", "task.failed", "task.snapshot":
+	messageType := hubprotocol.MessageType(envelope.Type)
+	switch messageType {
+	case hubprotocol.MessageTaskAccept, hubprotocol.MessageTaskReject, hubprotocol.MessageTaskStart,
+		hubprotocol.MessageTaskResult, hubprotocol.MessageTaskCancelled, hubprotocol.MessageTaskFailed,
+		hubprotocol.MessageTaskSnapshot:
 	default:
 		return rejectedAck(envelope, "UNSUPPORTED_TASK_MESSAGE", "unsupported task message type"), nil
 	}
@@ -135,7 +140,7 @@ func applyInboundState(ctx context.Context, repos Repositories, envelope wire.En
 	}
 	current, err := repos.Tasks.Get(ctx, remote.ID)
 	if errors.Is(err, ErrNotFound) {
-		if envelope.Type != "task.snapshot" {
+		if messageType != hubprotocol.MessageTaskSnapshot {
 			return revisionGapAck(envelope, "TASK_NOT_FOUND", "task.create must be delivered before task state messages", 0), nil
 		}
 		return applyMissingTaskSnapshot(ctx, repos, envelope, payload, now)
@@ -149,10 +154,10 @@ func applyInboundState(ctx context.Context, repos Repositories, envelope wire.En
 	if remote.Revision <= current.Revision {
 		return wire.Ack{MessageID: envelope.ID, Status: wire.AckDuplicate, AggregateRevision: current.Revision}, nil
 	}
-	if envelope.Type != "task.snapshot" && remote.Revision != current.Revision+1 {
+	if messageType != hubprotocol.MessageTaskSnapshot && remote.Revision != current.Revision+1 {
 		return revisionGapAck(envelope, "REVISION_GAP", fmt.Sprintf("received revision %d after local revision %d", remote.Revision, current.Revision), current.Revision), nil
 	}
-	if envelope.Type == "task.snapshot" {
+	if messageType == hubprotocol.MessageTaskSnapshot {
 		if err := validateTaskSnapshot(envelope, payload); err != nil {
 			return rejectedAckAt(envelope, current.Revision, "INVALID_TASK_SNAPSHOT", err.Error()), nil
 		}
@@ -190,6 +195,9 @@ func applyInboundState(ctx context.Context, repos Repositories, envelope wire.En
 	if err := repos.Tasks.Update(ctx, &updated); err != nil {
 		return retryLaterAckAt(envelope, current.Revision, "TASK_UPDATE_FAILED", err.Error()), nil
 	}
+	if err := enqueueTerminalReturn(ctx, repos, &updated); err != nil {
+		return retryLaterAckAt(envelope, current.Revision, "RETURN_OUTBOX_FAILED", err.Error()), nil
+	}
 	if err := repos.Events.Insert(ctx, payload.Event); err != nil {
 		return retryLaterAckAt(envelope, current.Revision, "EVENT_PERSIST_FAILED", err.Error()), nil
 	}
@@ -209,7 +217,7 @@ func applyMissingTaskSnapshot(ctx context.Context, repos Repositories, envelope 
 	}
 	restored := *remote
 	if restored.ReceivedAt == nil && restored.Status != task.StatusQueued {
-		restored.ReceivedAt = timestampPtr(now)
+		restored.ReceivedAt = new(now.UTC())
 	}
 	if err := repos.Tasks.Insert(ctx, &restored); err != nil {
 		return retryLaterAck(envelope, "TASK_PERSIST_FAILED", err.Error()), nil
@@ -228,6 +236,9 @@ func applyMissingTaskSnapshot(ctx context.Context, repos Repositories, envelope 
 		if err := ensureInboundResult(ctx, repos, *payload.Result, remote.ID); err != nil {
 			return retryLaterAck(envelope, "RESULT_PERSIST_FAILED", err.Error()), nil
 		}
+	}
+	if err := enqueueTerminalReturn(ctx, repos, &restored); err != nil {
+		return retryLaterAck(envelope, "RETURN_OUTBOX_FAILED", err.Error()), nil
 	}
 	if err := repos.Events.Insert(ctx, payload.Event); err != nil {
 		return retryLaterAck(envelope, "EVENT_PERSIST_FAILED", err.Error()), nil
@@ -257,6 +268,9 @@ func applyExistingTaskSnapshot(ctx context.Context, repos Repositories, envelope
 	updated := *payload.Task
 	if err := repos.Tasks.Update(ctx, &updated); err != nil {
 		return retryLaterAckAt(envelope, current.Revision, "TASK_UPDATE_FAILED", err.Error()), nil
+	}
+	if err := enqueueTerminalReturn(ctx, repos, &updated); err != nil {
+		return retryLaterAckAt(envelope, current.Revision, "RETURN_OUTBOX_FAILED", err.Error()), nil
 	}
 	if err := repos.Events.Insert(ctx, payload.Event); err != nil {
 		return retryLaterAckAt(envelope, current.Revision, "EVENT_PERSIST_FAILED", err.Error()), nil
@@ -301,7 +315,7 @@ func validateInboundExecutionState(remote *task.Task, payload wire.TaskStatePayl
 }
 
 func inboundWireMessage(envelope wire.Envelope, now time.Time) wire.Message {
-	return wire.Message{ID: envelope.ID, PeerHubID: envelope.FromHubID, StreamKey: wire.StreamKey(envelope.FromHubID, envelope.AggregateID), Direction: "inbound", Type: envelope.Type, AggregateID: envelope.AggregateID, AggregateRevision: envelope.AggregateRevision, Payload: append([]byte(nil), envelope.Payload...), Status: wire.StatusReceived, CreatedAt: now}
+	return wire.Message{ID: envelope.ID, PeerHubID: envelope.FromHubID, StreamKey: wire.StreamKey(envelope.FromHubID, envelope.AggregateID), Direction: wire.DirectionInbound, Type: envelope.Type, AggregateID: envelope.AggregateID, AggregateRevision: envelope.AggregateRevision, Payload: append([]byte(nil), envelope.Payload...), Status: wire.StatusReceived, CreatedAt: now}
 }
 
 func rejectedAck(envelope wire.Envelope, code, message string) wire.Ack {

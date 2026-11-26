@@ -16,6 +16,7 @@ import (
 type CommandDetector struct {
 	Timeout      time.Duration
 	Adapter      ProviderCapabilityAdapter
+	Registry     *Registry
 	CommandPaths map[string]string
 }
 
@@ -26,12 +27,20 @@ type ProviderCapabilityAdapter interface {
 	Capabilities(agent.Provider) (agent.Capabilities, error)
 }
 
+func (d CommandDetector) registry() *Registry {
+	if d.Registry != nil {
+		return d.Registry
+	}
+	return DefaultRegistry()
+}
+
 func (d CommandDetector) Detect(ctx context.Context, agentTypes []string) ([]application.DetectionResult, error) {
 	if d.Adapter == nil {
 		return nil, errors.New("provider capability adapter is required")
 	}
+	registry := d.registry()
 	if len(agentTypes) == 0 {
-		agentTypes = []string{"codex", "claude"}
+		agentTypes = registry.ExternalTypes()
 	}
 	timeout := d.Timeout
 	if timeout <= 0 {
@@ -39,15 +48,15 @@ func (d CommandDetector) Detect(ctx context.Context, agentTypes []string) ([]app
 	}
 	results := make([]application.DetectionResult, 0, len(agentTypes))
 	for _, agentType := range agentTypes {
-		providerType, err := providerForAgentType(agentType)
-		if err != nil {
-			return nil, err
+		driver, ok := registry.LookupByExternalType(agentType)
+		if !ok {
+			return nil, fmt.Errorf("unsupported agent type %q: %w", agentType, application.ErrInvalidArgument)
 		}
-		capabilities, err := d.Adapter.Capabilities(providerType)
+		capabilities, err := d.Adapter.Capabilities(driver.Provider())
 		if err != nil {
 			return nil, fmt.Errorf("resolve %s capabilities: %w", agentType, err)
 		}
-		commandName := d.commandPath(agentType)
+		commandName := d.commandPath(driver)
 		started := time.Now()
 		path, err := resolveCommandPath(commandName)
 		if err != nil {
@@ -86,13 +95,16 @@ func (d CommandDetector) Detect(ctx context.Context, agentTypes []string) ([]app
 	return results, nil
 }
 
-func (d CommandDetector) commandPath(agentType string) string {
+func (d CommandDetector) commandPath(driver Driver) string {
 	if d.CommandPaths != nil {
-		if command := strings.TrimSpace(d.CommandPaths[agentType]); command != "" {
+		if command := strings.TrimSpace(d.CommandPaths[driver.ExternalType()]); command != "" {
 			return command
 		}
 	}
-	return agentType
+	if cmd := strings.TrimSpace(driver.DefaultCommand()); cmd != "" {
+		return cmd
+	}
+	return driver.ExternalType()
 }
 
 func resolveCommandPath(command string) (string, error) {
@@ -109,17 +121,6 @@ func resolveCommandPath(command string) (string, error) {
 		return "", fmt.Errorf("resolve absolute provider command path: %w", err)
 	}
 	return absolute, nil
-}
-
-func providerForAgentType(agentType string) (agent.Provider, error) {
-	switch agentType {
-	case "codex":
-		return agent.ProviderCodex, nil
-	case "claude":
-		return agent.ProviderClaudeCode, nil
-	default:
-		return "", fmt.Errorf("unsupported agent type %q: %w", agentType, application.ErrInvalidArgument)
-	}
 }
 
 var _ application.AgentDetector = CommandDetector{}

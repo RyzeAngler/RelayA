@@ -2,14 +2,10 @@ package application
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path"
 	"path/filepath"
 	"strings"
 	"unicode"
@@ -55,6 +51,7 @@ type CollectedResult struct {
 type ResultCollectorConfig struct {
 	FileDirectory    string
 	OwnerPersonID    identity.PersonID
+	Files            ResultStagingStore
 	Clock            Clock
 	MaxManifestBytes int64
 	MaxFiles         int
@@ -67,6 +64,7 @@ type ResultCollectorConfig struct {
 type ResultCollector struct {
 	resultRoot       string
 	ownerPersonID    identity.PersonID
+	files            ResultStagingStore
 	clock            Clock
 	maxManifestBytes int64
 	maxFiles         int
@@ -83,13 +81,12 @@ func NewResultCollector(config ResultCollectorConfig) (*ResultCollector, error) 
 	if config.OwnerPersonID == "" {
 		return nil, errors.New("result collector owner person is required")
 	}
-	root, err := filepath.Abs(strings.TrimSpace(config.FileDirectory))
-	if err != nil {
-		return nil, fmt.Errorf("resolve result collector file directory: %w", err)
+	if config.Files == nil {
+		return nil, errors.New("result collector staging store is required")
 	}
-	resultRoot := filepath.Join(root, "results")
-	if err := os.MkdirAll(resultRoot, 0o700); err != nil {
-		return nil, fmt.Errorf("create result collector directory: %w", err)
+	resultRoot, err := config.Files.EnsureRoot(config.FileDirectory)
+	if err != nil {
+		return nil, err
 	}
 	if config.MaxManifestBytes <= 0 {
 		config.MaxManifestBytes = defaultResultManifest
@@ -113,6 +110,7 @@ func NewResultCollector(config ResultCollectorConfig) (*ResultCollector, error) 
 	return &ResultCollector{
 		resultRoot:       resultRoot,
 		ownerPersonID:    config.OwnerPersonID,
+		files:            config.Files,
 		clock:            clock,
 		maxManifestBytes: config.MaxManifestBytes,
 		maxFiles:         config.MaxFiles,
@@ -125,7 +123,7 @@ func NewResultCollector(config ResultCollectorConfig) (*ResultCollector, error) 
 // execution attempt. The directory remains the durable local result location
 // after collection; it is never replaced by a Provider-supplied absolute path.
 func (c *ResultCollector) StagingDirectory(ctx context.Context, attemptID identity.AttemptID) (string, error) {
-	if c == nil || c.resultRoot == "" {
+	if c == nil || c.resultRoot == "" || c.files == nil {
 		return "", errors.New("result collector is not configured")
 	}
 	if err := ctx.Err(); err != nil {
@@ -135,11 +133,7 @@ func (c *ResultCollector) StagingDirectory(ctx context.Context, attemptID identi
 	if value == "" || value == "." || value == ".." || filepath.Base(value) != value || strings.ContainsAny(value, `/\\:`) {
 		return "", errors.New("attempt id is not a safe result directory name")
 	}
-	directory := filepath.Join(c.resultRoot, value)
-	if err := os.MkdirAll(directory, 0o700); err != nil {
-		return "", fmt.Errorf("create result staging directory: %w", err)
-	}
-	return directory, nil
+	return c.files.EnsureAttemptDir(c.resultRoot, value)
 }
 
 // AppendPromptContract adds the mandatory result manifest contract to a
@@ -174,7 +168,7 @@ func (c *ResultCollector) Collect(ctx context.Context, taskID identity.TaskID, a
 		return CollectedResult{}, err
 	}
 	manifestPath := filepath.Join(directory, resultManifestName)
-	manifestBytes, err := readBoundedRegularFile(directory, manifestPath, c.maxManifestBytes)
+	manifestBytes, err := c.files.ReadBoundedRegularFile(directory, manifestPath, c.maxManifestBytes)
 	if err != nil {
 		return CollectedResult{}, fmt.Errorf("read result manifest: %w", err)
 	}
@@ -220,14 +214,11 @@ func (c *ResultCollector) Collect(ctx context.Context, taskID identity.TaskID, a
 		if err := ctx.Err(); err != nil {
 			return CollectedResult{}, err
 		}
-		relative, fullPath, err := resolveResultPath(directory, declared.Path)
+		relative, fullPath, size, sha256Hex, err := c.files.ResolveAndHashResultFile(directory, declared.Path, c.maxFileBytes)
 		if err != nil {
-			return CollectedResult{}, err
+			return CollectedResult{}, fmt.Errorf("collect result file %q: %w", declared.Path, err)
 		}
-		key := relative
-		if os.PathSeparator == '\\' {
-			key = strings.ToLower(key)
-		}
+		key := c.files.NormalizeManifestKey(relative)
 		if _, exists := seen[key]; exists {
 			return CollectedResult{}, fmt.Errorf("result manifest contains duplicate path %q", declared.Path)
 		}
@@ -235,29 +226,31 @@ func (c *ResultCollector) Collect(ctx context.Context, taskID identity.TaskID, a
 		if relative == resultManifestName {
 			return CollectedResult{}, errors.New("result manifest cannot declare itself as an artifact")
 		}
-
-		value, err := c.hashResultFile(directory, fullPath)
-		if err != nil {
-			return CollectedResult{}, fmt.Errorf("collect result file %q: %w", declared.Path, err)
-		}
-		if value.SizeBytes > c.maxFileBytes {
+		if size > c.maxFileBytes {
 			return CollectedResult{}, fmt.Errorf("result file %q exceeds maximum size", declared.Path)
 		}
-		if totalBytes > c.maxTotalBytes-value.SizeBytes {
+		if totalBytes > c.maxTotalBytes-size {
 			return CollectedResult{}, errors.New("result files exceed maximum total size")
 		}
-		totalBytes += value.SizeBytes
-		value.ID = identity.NewArtifactID()
-		value.OwnerPersonID = c.ownerPersonID
-		value.TaskID = taskIDPtr(taskID)
-		value.Name = filepath.Base(relative)
-		value.MIMEType, err = normalizeResultMIME(declared.MIMEType)
+		totalBytes += size
+		mimeType, err := normalizeResultMIME(declared.MIMEType)
 		if err != nil {
 			return CollectedResult{}, fmt.Errorf("result file %q has invalid mime type: %w", declared.Path, err)
 		}
-		value.Status = artifact.StatusReady
-		value.CreatedAt = c.clock.Now().UTC()
-		value.UpdatedAt = value.CreatedAt
+		now := c.clock.Now().UTC()
+		value := artifact.Artifact{
+			ID:            identity.NewArtifactID(),
+			OwnerPersonID: c.ownerPersonID,
+			TaskID:        new(taskID),
+			Name:          filepath.Base(relative),
+			MIMEType:      mimeType,
+			SizeBytes:     size,
+			SHA256:        sha256Hex,
+			Path:          fullPath,
+			Status:        artifact.StatusReady,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+		}
 		artifacts = append(artifacts, value)
 		artifactID := value.ID
 		title := strings.TrimSpace(declared.Title)
@@ -266,7 +259,7 @@ func (c *ResultCollector) Collect(ctx context.Context, taskID identity.TaskID, a
 		}
 		items = append(items, result.Item{ID: string(identity.NewMessageID()), Ordinal: len(items) + 1, Kind: result.KindArtifact, Title: title, ArtifactID: &artifactID})
 	}
-	if err := validateResultDirectory(directory, seen); err != nil {
+	if err := c.files.ValidateResultDirectory(directory, resultManifestName, seen); err != nil {
 		return CollectedResult{}, err
 	}
 
@@ -283,179 +276,6 @@ func (c *ResultCollector) Collect(ctx context.Context, taskID identity.TaskID, a
 	return CollectedResult{Bundle: collected, Artifacts: artifacts}, nil
 }
 
-func validateResultDirectory(directory string, declared map[string]struct{}) error {
-	err := filepath.WalkDir(directory, func(currentPath string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if currentPath == directory {
-			return nil
-		}
-		if entry.Type()&os.ModeSymlink != 0 {
-			return fmt.Errorf("result directory contains symbolic link %q", currentPath)
-		}
-		if entry.IsDir() {
-			return nil
-		}
-		if !entry.Type().IsRegular() {
-			return fmt.Errorf("result directory contains non-regular file %q", currentPath)
-		}
-		relative, err := filepath.Rel(directory, currentPath)
-		if err != nil {
-			return err
-		}
-		if relative == resultManifestName {
-			return nil
-		}
-		key := relative
-		if os.PathSeparator == '\\' {
-			key = strings.ToLower(key)
-		}
-		if _, ok := declared[key]; !ok {
-			return fmt.Errorf("result file %q is not declared in the manifest", relative)
-		}
-		return nil
-	})
-	if err != nil {
-		return fmt.Errorf("validate result directory: %w", err)
-	}
-	return nil
-}
-
-func (c *ResultCollector) hashResultFile(root, filePath string) (artifact.Artifact, error) {
-	if err := validateRegularFileUnder(root, filePath); err != nil {
-		return artifact.Artifact{}, err
-	}
-	file, err := os.Open(filePath)
-	if err != nil {
-		return artifact.Artifact{}, err
-	}
-	info, err := file.Stat()
-	if err != nil {
-		_ = file.Close()
-		return artifact.Artifact{}, err
-	}
-	if !info.Mode().IsRegular() {
-		_ = file.Close()
-		return artifact.Artifact{}, errors.New("result path is not a regular file")
-	}
-	digest := sha256.New()
-	size, copyErr := io.Copy(digest, io.LimitReader(file, c.maxFileBytes+1))
-	closeErr := file.Close()
-	if copyErr != nil {
-		return artifact.Artifact{}, copyErr
-	}
-	if closeErr != nil {
-		return artifact.Artifact{}, closeErr
-	}
-	if size > c.maxFileBytes {
-		return artifact.Artifact{}, errors.New("result file exceeds maximum size")
-	}
-	after, err := os.Stat(filePath)
-	if err != nil {
-		return artifact.Artifact{}, err
-	}
-	if after.Size() != size {
-		return artifact.Artifact{}, errors.New("result file changed while collecting")
-	}
-	return artifact.Artifact{SizeBytes: size, SHA256: hex.EncodeToString(digest.Sum(nil)), Path: filePath}, nil
-}
-
-func readBoundedRegularFile(root, filePath string, maxBytes int64) ([]byte, error) {
-	if err := validateRegularFileUnder(root, filePath); err != nil {
-		return nil, err
-	}
-	file, err := os.Open(filePath)
-	if err != nil {
-		return nil, err
-	}
-	info, err := file.Stat()
-	if err != nil {
-		_ = file.Close()
-		return nil, err
-	}
-	if info.Size() > maxBytes {
-		_ = file.Close()
-		return nil, errors.New("result manifest exceeds maximum size")
-	}
-	value, readErr := io.ReadAll(io.LimitReader(file, maxBytes+1))
-	closeErr := file.Close()
-	if readErr != nil {
-		return nil, readErr
-	}
-	if closeErr != nil {
-		return nil, closeErr
-	}
-	if int64(len(value)) > maxBytes {
-		return nil, errors.New("result manifest exceeds maximum size")
-	}
-	return value, nil
-}
-
-func resolveResultPath(root, rawPath string) (string, string, error) {
-	rawPath = strings.TrimSpace(rawPath)
-	if rawPath == "" || strings.ContainsAny(rawPath, "\x00\\:") || path.IsAbs(rawPath) || filepath.IsAbs(rawPath) {
-		return "", "", fmt.Errorf("result path %q is not a relative portable path", rawPath)
-	}
-	clean := filepath.Clean(filepath.FromSlash(rawPath))
-	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(os.PathSeparator)) {
-		return "", "", fmt.Errorf("result path %q escapes the staging directory", rawPath)
-	}
-	fullPath := filepath.Join(root, clean)
-	relative, err := filepath.Rel(root, fullPath)
-	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) || filepath.IsAbs(relative) {
-		return "", "", fmt.Errorf("result path %q escapes the staging directory", rawPath)
-	}
-	if err := validateRegularFileUnder(root, fullPath); err != nil {
-		return "", "", fmt.Errorf("validate result path %q: %w", rawPath, err)
-	}
-	return relative, fullPath, nil
-}
-
-func validateRegularFileUnder(root, filePath string) error {
-	root, err := filepath.Abs(root)
-	if err != nil {
-		return err
-	}
-	filePath, err = filepath.Abs(filePath)
-	if err != nil {
-		return err
-	}
-	relative, err := filepath.Rel(root, filePath)
-	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) || filepath.IsAbs(relative) {
-		return errors.New("result path escapes its staging directory")
-	}
-	rootInfo, err := os.Lstat(root)
-	if err != nil {
-		return err
-	}
-	if rootInfo.Mode()&os.ModeSymlink != 0 || !rootInfo.IsDir() {
-		return errors.New("result staging directory is not a real directory")
-	}
-	parts := strings.Split(relative, string(os.PathSeparator))
-	cursor := root
-	for index, part := range parts {
-		cursor = filepath.Join(cursor, part)
-		info, statErr := os.Lstat(cursor)
-		if statErr != nil {
-			return statErr
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return errors.New("symbolic link parent is not allowed in result paths")
-		}
-		if index == len(parts)-1 {
-			if !info.Mode().IsRegular() {
-				return errors.New("result path is not a regular file")
-			}
-			continue
-		}
-		if !info.IsDir() {
-			return errors.New("result path parent is not a directory")
-		}
-	}
-	return nil
-}
-
 func normalizeResultMIME(value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -467,9 +287,4 @@ func normalizeResultMIME(value string) (string, error) {
 	return value, nil
 }
 
-func taskIDPtr(value identity.TaskID) *identity.TaskID { return &value }
-
-var _ interface {
-	StagingDirectory(context.Context, identity.AttemptID) (string, error)
-	Collect(context.Context, identity.TaskID, identity.AttemptID, result.Bundle) (CollectedResult, error)
-} = (*ResultCollector)(nil)
+var _ ResultOutputCollector = (*ResultCollector)(nil)

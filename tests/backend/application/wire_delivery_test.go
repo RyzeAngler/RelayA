@@ -19,6 +19,7 @@ import (
 	"github.com/relaya/relaya/src/backend/domain/profile"
 	"github.com/relaya/relaya/src/backend/domain/task"
 	"github.com/relaya/relaya/src/backend/domain/wire"
+	"github.com/relaya/relaya/src/backend/infrastructure/outbound/filestore"
 	"github.com/relaya/relaya/src/backend/infrastructure/outbound/sqlite"
 	"github.com/relaya/relaya/src/backend/platform/eventbus"
 )
@@ -36,7 +37,7 @@ func TestApplyInboundTaskCreateAndStateIsIdempotent(t *testing.T) {
 	insertWireProfile(t, ctx, store, localPerson, localDevice, localHub, now)
 	insertWireProfile(t, ctx, store, originPerson, originDevice, originHub, now)
 
-	taskValue := task.New(identity.NewTaskID(), string(identity.NewTraceID()), originPerson, originDevice, localPerson, localDevice, nil, nil, "Review", "Review the change", "A report", task.ExecutionSpec{}, identity.NewBundleID(), now)
+	taskValue := task.New(task.NewParams{ID: identity.NewTaskID(), TraceID: identity.NewTraceID(), OriginPersonID: originPerson, OriginDeviceID: originDevice, TargetPersonID: localPerson, TargetDeviceID: localDevice, Title: "Review", Description: "Review the change", ExpectedOutput: "A report", ContextID: identity.NewBundleID(), Now: now})
 	bundle := contextbundle.NewBundle("context", []contextbundle.Item{{ID: "item-1", Ordinal: 1, Kind: contextbundle.KindFact, Title: "fact", Text: "value"}}, now)
 	taskValue.ContextBundleID = bundle.ID
 	payload, err := json.Marshal(wire.TaskStatePayload{Task: taskValue, Context: &bundle})
@@ -45,7 +46,7 @@ func TestApplyInboundTaskCreateAndStateIsIdempotent(t *testing.T) {
 	}
 	envelope := wire.Envelope{Version: "1", ID: "wire-create-1", Type: "task.create", FromHubID: originHub, ToHubID: localHub, AggregateID: string(taskValue.ID), AggregateRevision: taskValue.Revision, SentAt: now, Payload: payload}
 
-	service, err := application.NewTaskService(store, store, wireTestClock{now}, eventbus.New(), application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }))
+	service, err := application.NewTaskService(store, store, wireTestClock{now}, eventbus.New(), application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }), filestore.New())
 	if err != nil {
 		t.Fatalf("NewTaskService: %v", err)
 	}
@@ -119,11 +120,11 @@ func TestInboundCancelStopsSessionBeforePublishingCancelled(t *testing.T) {
 	service, err := application.NewTaskService(store, store, wireTestClock{now}, eventbus.New(), application.ExecutionCancellerFunc(func(context.Context, agent.Session) error {
 		cancelled++
 		return nil
-	}))
+	}), filestore.New())
 	if err != nil {
 		t.Fatalf("NewTaskService: %v", err)
 	}
-	value := task.New(identity.NewTaskID(), string(identity.NewTraceID()), originPerson, originDevice, localPerson, localDevice, nil, nil, "Cancel me", "Long task", "done", task.ExecutionSpec{}, identity.NewBundleID(), now)
+	value := task.New(task.NewParams{ID: identity.NewTaskID(), TraceID: identity.NewTraceID(), OriginPersonID: originPerson, OriginDeviceID: originDevice, TargetPersonID: localPerson, TargetDeviceID: localDevice, Title: "Cancel me", Description: "Long task", ExpectedOutput: "done", ContextID: identity.NewBundleID(), Now: now})
 	bundle := contextbundle.NewBundle("context", nil, now)
 	value.ContextBundleID = bundle.ID
 	payload, err := json.Marshal(wire.TaskStatePayload{Task: value, Context: &bundle})
@@ -208,7 +209,7 @@ func TestLocalCancelRecordsRequestWithoutFakingRemoteTerminalState(t *testing.T)
 	}
 	service, err := application.NewTaskService(store, store, wireTestClock{now}, eventbus.New(), application.ExecutionCancellerFunc(func(context.Context, agent.Session) error {
 		return errors.New("unexpected local provider cancellation")
-	}))
+	}), filestore.New())
 	if err != nil {
 		t.Fatalf("NewTaskService: %v", err)
 	}
@@ -248,7 +249,7 @@ func TestWireDeliveryRetriesAndAcknowledgesOutbox(t *testing.T) {
 	insertWireProfile(t, ctx, store, localPerson, localDevice, localHub, now)
 	insertWireProfile(t, ctx, store, originPerson, originDevice, originHub, now)
 
-	created := task.New(identity.NewTaskID(), string(identity.NewTraceID()), localPerson, localDevice, originPerson, originDevice, nil, nil, "Delegate", "Do work", "done", task.ExecutionSpec{}, identity.NewBundleID(), now)
+	created := task.New(task.NewParams{ID: identity.NewTaskID(), TraceID: identity.NewTraceID(), OriginPersonID: localPerson, OriginDeviceID: localDevice, TargetPersonID: originPerson, TargetDeviceID: originDevice, Title: "Delegate", Description: "Do work", ExpectedOutput: "done", ContextID: identity.NewBundleID(), Now: now})
 	bundle := contextbundle.NewBundle("context", nil, now)
 	created.ContextBundleID = bundle.ID
 	message := wire.NewOutbound(originHub, "task.create", string(created.ID), created.Revision, []byte(`{"task":{}}`), now)
@@ -265,11 +266,11 @@ func TestWireDeliveryRetriesAndAcknowledgesOutbox(t *testing.T) {
 	}
 
 	transport := newRetryingTransport()
-	service, err := application.NewTaskService(store, store, wireTestClock{now}, eventbus.New(), application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }))
+	service, err := application.NewTaskService(store, store, wireTestClock{now}, eventbus.New(), application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }), filestore.New())
 	if err != nil {
 		t.Fatalf("NewTaskService: %v", err)
 	}
-	artifacts, err := application.NewArtifactService(store, t.TempDir(), localPerson, application.SystemClock{})
+	artifacts, err := application.NewArtifactService(store, filestore.New(), t.TempDir(), localPerson, application.SystemClock{})
 	if err != nil {
 		t.Fatalf("NewArtifactService: %v", err)
 	}
@@ -362,7 +363,7 @@ func TestArtifactTransferWritesChunksAndVerifiesHash(t *testing.T) {
 	if err := os.WriteFile(sourcePath, content, 0o600); err != nil {
 		t.Fatalf("write source artifact: %v", err)
 	}
-	sourceArtifacts, err := application.NewArtifactService(sourceStore, sourceDir, sourcePerson, wireTestClock{now})
+	sourceArtifacts, err := application.NewArtifactService(sourceStore, filestore.New(), sourceDir, sourcePerson, wireTestClock{now})
 	if err != nil {
 		t.Fatalf("NewArtifactService source: %v", err)
 	}
@@ -385,7 +386,7 @@ func TestArtifactTransferWritesChunksAndVerifiesHash(t *testing.T) {
 	if len(messages) != 3 || messages[0].Type != "file.offer" || messages[1].Type != "file.chunk" || messages[2].Type != "file.complete" {
 		t.Fatalf("artifact messages = %#v", messages)
 	}
-	targetArtifacts, err := application.NewArtifactService(targetStore, targetDir, targetPerson, wireTestClock{now})
+	targetArtifacts, err := application.NewArtifactService(targetStore, filestore.New(), targetDir, targetPerson, wireTestClock{now})
 	if err != nil {
 		t.Fatalf("NewArtifactService target: %v", err)
 	}
@@ -448,7 +449,7 @@ func TestArtifactTransferRejectsTaskMismatchAndMisalignedChunk(t *testing.T) {
 	if err := os.WriteFile(sourcePath, []byte("strict artifact"), 0o600); err != nil {
 		t.Fatalf("write source artifact: %v", err)
 	}
-	sourceArtifacts, err := application.NewArtifactService(sourceStore, sourceDir, sourcePerson, wireTestClock{now})
+	sourceArtifacts, err := application.NewArtifactService(sourceStore, filestore.New(), sourceDir, sourcePerson, wireTestClock{now})
 	if err != nil {
 		t.Fatalf("NewArtifactService source: %v", err)
 	}
@@ -464,7 +465,7 @@ func TestArtifactTransferRejectsTaskMismatchAndMisalignedChunk(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list artifact messages: %v", err)
 	}
-	targetArtifacts, err := application.NewArtifactService(targetStore, t.TempDir(), targetPerson, wireTestClock{now})
+	targetArtifacts, err := application.NewArtifactService(targetStore, filestore.New(), t.TempDir(), targetPerson, wireTestClock{now})
 	if err != nil {
 		t.Fatalf("NewArtifactService target: %v", err)
 	}

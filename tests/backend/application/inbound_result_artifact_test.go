@@ -19,6 +19,7 @@ import (
 	"github.com/relaya/relaya/src/backend/domain/result"
 	"github.com/relaya/relaya/src/backend/domain/task"
 	"github.com/relaya/relaya/src/backend/domain/wire"
+	"github.com/relaya/relaya/src/backend/infrastructure/outbound/filestore"
 	"github.com/relaya/relaya/src/backend/platform/eventbus"
 )
 
@@ -31,7 +32,7 @@ func TestInboundTaskResultWaitsForReadyArtifact(t *testing.T) {
 	insertWireProfile(t, ctx, store, originPerson, originDevice, originHub, now)
 	insertWireProfile(t, ctx, store, targetPerson, targetDevice, targetHub, now)
 
-	value := task.New(identity.NewTaskID(), string(identity.NewTraceID()), originPerson, originDevice, targetPerson, targetDevice, nil, nil, "Result", "wait for file", "report", task.ExecutionSpec{}, identity.NewBundleID(), now)
+	value := task.New(task.NewParams{ID: identity.NewTaskID(), TraceID: identity.NewTraceID(), OriginPersonID: originPerson, OriginDeviceID: originDevice, TargetPersonID: targetPerson, TargetDeviceID: targetDevice, Title: "Result", Description: "wait for file", ExpectedOutput: "report", ContextID: identity.NewBundleID(), Now: now})
 	bundle := contextbundle.NewBundle("context", nil, now)
 	value.ContextBundleID = bundle.ID
 	if err := value.Transition(task.StatusPendingAcceptance, now); err != nil {
@@ -97,7 +98,7 @@ func TestInboundTaskResultWaitsForReadyArtifact(t *testing.T) {
 	}
 	envelope := wire.Envelope{Version: "1", ID: "inbound-result-artifact", Type: "task.result", FromHubID: targetHub, ToHubID: originHub, AggregateID: string(remote.ID), AggregateRevision: remote.Revision, SentAt: now, Payload: payload}
 
-	service, err := application.NewTaskService(store, store, wireTestClock{now}, eventbus.New(), application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }))
+	service, err := application.NewTaskService(store, store, wireTestClock{now}, eventbus.New(), application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }), filestore.New())
 	if err != nil {
 		t.Fatalf("NewTaskService: %v", err)
 	}

@@ -111,41 +111,45 @@ var ErrInvalidTransition = errors.New("invalid task state transition")
 // ErrInvalidAssignment indicates that an assignment does not match the task.
 var ErrInvalidAssignment = errors.New("invalid task assignment")
 
+// NewParams contains the required fields to construct a new queued task.
+type NewParams struct {
+	ID                identity.TaskID
+	TraceID           string
+	OriginPersonID    identity.PersonID
+	OriginDeviceID    identity.DeviceID
+	TargetPersonID    identity.PersonID
+	TargetDeviceID    identity.DeviceID
+	PreferredProvider *agent.Provider
+	PreferredAgentID  *identity.AgentID
+	Title             string
+	Description       string
+	ExpectedOutput    string
+	Execution         ExecutionSpec
+	ContextID         identity.BundleID
+	Now               time.Time
+}
+
 // New creates a queued task with revision one.
-func New(
-	id identity.TaskID,
-	traceID string,
-	originPersonID identity.PersonID,
-	originDeviceID identity.DeviceID,
-	targetPersonID identity.PersonID,
-	targetDeviceID identity.DeviceID,
-	preferredProvider *agent.Provider,
-	preferredAgentID *identity.AgentID,
-	title string,
-	description string,
-	expectedOutput string,
-	execution ExecutionSpec,
-	contextID identity.BundleID,
-	now time.Time,
-) *Task {
+func New(params NewParams) *Task {
+	now := params.Now.UTC()
 	return &Task{
-		ID:                id,
-		TraceID:           traceID,
-		OriginPersonID:    originPersonID,
-		OriginDeviceID:    originDeviceID,
-		TargetPersonID:    targetPersonID,
-		TargetDeviceID:    targetDeviceID,
-		PreferredProvider: preferredProvider,
-		PreferredAgentID:  preferredAgentID,
-		Title:             title,
-		Description:       description,
-		ExpectedOutput:    expectedOutput,
-		Execution:         execution,
-		ContextBundleID:   contextID,
+		ID:                params.ID,
+		TraceID:           params.TraceID,
+		OriginPersonID:    params.OriginPersonID,
+		OriginDeviceID:    params.OriginDeviceID,
+		TargetPersonID:    params.TargetPersonID,
+		TargetDeviceID:    params.TargetDeviceID,
+		PreferredProvider: params.PreferredProvider,
+		PreferredAgentID:  params.PreferredAgentID,
+		Title:             params.Title,
+		Description:       params.Description,
+		ExpectedOutput:    params.ExpectedOutput,
+		Execution:         params.Execution,
+		ContextBundleID:   params.ContextID,
 		Status:            StatusQueued,
 		Revision:          1,
-		CreatedAt:         now.UTC(),
-		UpdatedAt:         now.UTC(),
+		CreatedAt:         now,
+		UpdatedAt:         now,
 	}
 }
 
@@ -212,21 +216,15 @@ func (t *Task) Transition(next Status, now time.Time) error {
 	t.Revision++
 	t.UpdatedAt = now.UTC()
 	if next == StatusAccepted {
-		t.AcceptedAt = timePtr(now)
+		t.AcceptedAt = new(now.UTC())
 	}
 	if next == StatusRunning && t.StartedAt == nil {
-		t.StartedAt = timePtr(now)
+		t.StartedAt = new(now.UTC())
 	}
 	if next == StatusCompleted || next == StatusRejected || next == StatusCancelled {
-		t.CompletedAt = timePtr(now)
+		t.CompletedAt = new(now.UTC())
 	}
 	return nil
-}
-
-// ClearFailure removes a previous attempt failure before retrying.
-func (t *Task) ClearFailure() {
-	t.FailureCode = ""
-	t.FailureMessage = ""
 }
 
 func validTransition(from, to Status) bool {
@@ -246,9 +244,4 @@ func validTransition(from, to Status) bool {
 	default:
 		return false
 	}
-}
-
-func timePtr(value time.Time) *time.Time {
-	value = value.UTC()
-	return &value
 }

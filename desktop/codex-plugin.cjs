@@ -4,16 +4,16 @@ const os = require("node:os");
 const path = require("node:path");
 
 const marketplaceName = "relaya-local";
-const pluginID = `relaya@${marketplaceName}`;
+const pluginId = `relaya@${marketplaceName}`;
 
 function resolveCodexExecutable(environment, platform = process.platform) {
-  const pathAPI = platform === "win32" ? path.win32 : path;
+  const pathApi = platform === "win32" ? path.win32 : path;
   const pathKey = Object.keys(environment).find((key) => key.toLowerCase() === "path");
   const names = platform === "win32" ? ["codex.exe", "codex.cmd"] : ["codex"];
   const candidates = environment.RELAYA_CODEX_PATH
     ? [environment.RELAYA_CODEX_PATH]
     : String(environment[pathKey] || "").split(platform === "win32" ? ";" : ":")
-      .filter(Boolean).flatMap((directory) => names.map((name) => pathAPI.join(directory, name)));
+      .filter(Boolean).flatMap((directory) => names.map((name) => pathApi.join(directory, name)));
   const entry = candidates.find((candidate) => {
     try {
       fs.accessSync(candidate, platform === "win32" ? fs.constants.F_OK : fs.constants.X_OK);
@@ -128,7 +128,7 @@ async function inspectCodexPlugin({ marketplaceRoot, run }) {
 async function installCodexPlugin({ marketplaceRoot, run }) {
   await inspectCodexPlugin({ marketplaceRoot, run });
   await run(["plugin", "marketplace", "add", marketplaceRoot, "--json"]);
-  const result = JSON.parse(await run(["plugin", "add", pluginID, "--json"]));
+  const result = JSON.parse(await run(["plugin", "add", pluginId, "--json"]));
   return result;
 }
 

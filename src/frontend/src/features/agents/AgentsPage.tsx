@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, Bot, Check, RefreshCw, Sparkles } from "lucide-react";
 import { toast } from "sonner";
@@ -11,9 +11,18 @@ import {
   Loading,
   QueryError,
 } from "../../components/ui";
-import { formatDate, relativeTime } from "../../lib/format";
+import { formatDate, formatRelativeTime } from "../../lib/format";
 import { useWorkspace } from "../../state/workspace";
-import type { AgentDetectionData } from "../../types/api";
+import type { AgentDetectionData, AgentType } from "../../types/api";
+
+const AGENT_META: Record<AgentType, { displayName: string; icon: ReactNode }> =
+  {
+    codex: { displayName: "Codex", icon: <Bot size={32} strokeWidth={1.6} /> },
+    claude: {
+      displayName: "Claude Code",
+      icon: <Sparkles size={32} strokeWidth={1.6} />,
+    },
+  };
 
 export function AgentsPage() {
   const agents = useQuery(queries.agents());
@@ -69,10 +78,11 @@ export function AgentsPage() {
       ) : agents.data?.items.length ? (
         <div className="agent-grid">
           {agents.data.items.map((agent) => {
+            const meta = AGENT_META[agent.agent_type];
             const isDefault = settings.data
               ? settings.data.default_agent_id === agent.agent_id
               : agent.is_default;
-            const available =
+            const isAvailable =
               agent.status === "online" && agent.availability !== "unavailable";
             return (
               <article
@@ -81,15 +91,11 @@ export function AgentsPage() {
               >
                 <header>
                   <span className="agent-icon">
-                    {agent.agent_type === "codex" ? (
-                      <Bot size={32} strokeWidth={1.6} />
-                    ) : (
-                      <Sparkles size={32} strokeWidth={1.6} />
-                    )}
+                    {meta?.icon ?? <Bot size={32} strokeWidth={1.6} />}
                   </span>
                   <Badge
                     tone={
-                      available
+                      isAvailable
                         ? agent.availability === "busy"
                           ? "violet"
                           : "green"
@@ -97,7 +103,7 @@ export function AgentsPage() {
                     }
                     pulse={agent.availability === "busy"}
                   >
-                    {available
+                    {isAvailable
                       ? agent.availability === "busy"
                         ? "执行中"
                         : "可用"
@@ -114,7 +120,7 @@ export function AgentsPage() {
                   <div>
                     <dt>最近响应</dt>
                     <dd title={formatDate(agent.last_heartbeat_at)}>
-                      {relativeTime(agent.last_heartbeat_at)}
+                      {formatRelativeTime(agent.last_heartbeat_at)}
                     </dd>
                   </div>
                   <div>
@@ -140,7 +146,7 @@ export function AgentsPage() {
                     </span>
                   ) : (
                     <Button
-                      disabled={!available || setDefault.isPending}
+                      disabled={!isAvailable || setDefault.isPending}
                       busy={
                         setDefault.isPending &&
                         setDefault.variables === agent.agent_id
@@ -176,7 +182,8 @@ export function AgentsPage() {
             .map((result) => (
               <div className="error-state" key={result.agent_type}>
                 <strong>
-                  {result.agent_type === "codex" ? "Codex" : "Claude Code"}
+                  {AGENT_META[result.agent_type]?.displayName ??
+                    result.agent_type}
                 </strong>
                 <span>{result.error}</span>
               </div>

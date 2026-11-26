@@ -10,6 +10,7 @@ import (
 	"github.com/relaya/relaya/src/backend/domain/agent"
 	"github.com/relaya/relaya/src/backend/domain/contextbundle"
 	"github.com/relaya/relaya/src/backend/domain/identity"
+	"github.com/relaya/relaya/src/backend/infrastructure/outbound/filestore"
 	"github.com/relaya/relaya/src/backend/infrastructure/outbound/sqlite"
 	"github.com/relaya/relaya/src/backend/platform/eventbus"
 )
@@ -33,7 +34,7 @@ func TestExecutionLeasePreventsDuplicateAttemptAndAllowsExpiredRecovery(t *testi
 	if err := store.UpsertAgent(ctx, agent.Endpoint{ID: agentID, DeviceID: targetDevice, Provider: agent.ProviderCodex, DisplayName: "Codex", Command: "codex", Version: "test", Status: "online", Shared: true, Capabilities: agent.Capabilities{Start: true}, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatalf("UpsertAgent: %v", err)
 	}
-	service, err := application.NewTaskService(store, store, fixedClock{value: now}, eventbus.New(), application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }))
+	service, err := application.NewTaskService(store, store, fixedClock{value: now}, eventbus.New(), application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }), filestore.New())
 	if err != nil {
 		t.Fatalf("NewTaskService: %v", err)
 	}

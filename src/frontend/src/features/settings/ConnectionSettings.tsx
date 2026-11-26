@@ -14,11 +14,13 @@ import {
   QueryError,
   Section,
 } from "../../components/ui";
+import type { ConnectionPeer } from "../../types/api";
 import { copyText } from "../../lib/format";
 
-const peerLabels: Record<string, string> = {
+const peerLabels: Record<ConnectionPeer["connection_state"], string> = {
   authenticated: "在线",
   connecting: "连接中",
+  handshaking: "握手中",
   authentication_failed: "密钥不匹配",
   discovered: "已发现",
   disconnected: "已断开",
@@ -36,9 +38,9 @@ export function ConnectionSettings({
   const connection = useQuery(queries.connection());
   const client = useQueryClient();
   const [key, setKey] = useState("");
-  const [visible, setVisible] = useState(false);
-  const [clearing, setClearing] = useState(false);
-  const valid = /^[a-fA-F0-9]{64}$/.test(key.trim());
+  const [isKeyVisible, setIsKeyVisible] = useState(false);
+  const [isClearDialogOpen, setIsClearDialogOpen] = useState(false);
+  const isKeyValid = /^[a-fA-F0-9]{64}$/.test(key.trim());
   useEffect(() => {
     onDirtyChange(Boolean(key));
   }, [key, onDirtyChange]);
@@ -47,7 +49,7 @@ export function ConnectionSettings({
     onSuccess: (value) => {
       client.setQueryData(queries.connection().queryKey, value);
       setKey("");
-      setVisible(false);
+      setIsKeyVisible(false);
       void client.invalidateQueries({ queryKey: ["node"] });
       toast.success("连接已保存");
     },
@@ -57,7 +59,7 @@ export function ConnectionSettings({
     onSuccess: (value) => {
       client.setQueryData(queries.connection().queryKey, value);
       setKey("");
-      setClearing(false);
+      setIsClearDialogOpen(false);
       void client.invalidateQueries({ queryKey: ["node"] });
       toast.success("网络密钥已清除");
     },
@@ -66,7 +68,7 @@ export function ConnectionSettings({
     mutationFn: () => copyText(key),
     onSuccess: () => toast.success("网络密钥已复制"),
   });
-  const connected = connection.data?.peers.some(
+  const isConnected = connection.data?.peers.some(
     (peer) => peer.connection_state === "authenticated",
   );
   return (
@@ -76,8 +78,8 @@ export function ConnectionSettings({
       className="connection-settings"
       action={
         connection.data && (
-          <Badge tone={connected ? "green" : "neutral"}>
-            {connected
+          <Badge tone={isConnected ? "green" : "neutral"}>
+            {isConnected
               ? "已连接"
               : connection.data.enabled
                 ? "发现中"
@@ -102,9 +104,9 @@ export function ConnectionSettings({
               <div className="secret-input inset">
                 <input
                   id="network-key"
-                  aria-invalid={Boolean(key) && !valid}
+                  aria-invalid={Boolean(key) && !isKeyValid}
                   value={key}
-                  type={visible ? "text" : "password"}
+                  type={isKeyVisible ? "text" : "password"}
                   autoComplete="off"
                   spellCheck={false}
                   placeholder={
@@ -116,17 +118,17 @@ export function ConnectionSettings({
                   onKeyDown={(event) => {
                     if (event.key === "Enter") {
                       event.preventDefault();
-                      if (valid && !save.isPending) save.mutate();
+                      if (isKeyValid && !save.isPending) save.mutate();
                     }
                   }}
                   disabled={save.isPending || clear.isPending}
                 />
                 <IconButton
-                  label={visible ? "隐藏网络密钥" : "显示网络密钥"}
+                  label={isKeyVisible ? "隐藏网络密钥" : "显示网络密钥"}
                   className="flat"
-                  onClick={() => setVisible(!visible)}
+                  onClick={() => setIsKeyVisible(!isKeyVisible)}
                 >
-                  {visible ? <EyeOff /> : <Eye />}
+                  {isKeyVisible ? <EyeOff /> : <Eye />}
                 </IconButton>
                 {key && (
                   <IconButton
@@ -143,7 +145,7 @@ export function ConnectionSettings({
                   disabled={save.isPending || clear.isPending}
                   onClick={() => {
                     setKey(generateNetworkKey());
-                    setVisible(false);
+                    setIsKeyVisible(false);
                   }}
                 >
                   生成
@@ -151,14 +153,14 @@ export function ConnectionSettings({
                 <Button
                   variant="primary"
                   busy={save.isPending}
-                  disabled={!valid || clear.isPending}
+                  disabled={!isKeyValid || clear.isPending}
                   onClick={() => save.mutate()}
                 >
                   保存连接
                 </Button>
               </div>
             </div>
-            {Boolean(key) && !valid && (
+            {Boolean(key) && !isKeyValid && (
               <p className="field-error">密钥需要 64 位十六进制字符</p>
             )}
             <div className="peers-heading">
@@ -220,7 +222,7 @@ export function ConnectionSettings({
                   variant="ghost"
                   className="danger-text compact"
                   disabled={save.isPending || clear.isPending}
-                  onClick={() => setClearing(true)}
+                  onClick={() => setIsClearDialogOpen(true)}
                 >
                   <Trash2 size={15} />
                   清除密钥
@@ -231,12 +233,12 @@ export function ConnectionSettings({
         )
       )}
       <Confirm
-        open={clearing}
+        open={isClearDialogOpen}
         title="清除网络密钥？"
         description="局域网连接和节点发现将停止。重新配置密钥后可以恢复连接。"
         confirmLabel="清除密钥"
         danger
-        onClose={() => setClearing(false)}
+        onClose={() => setIsClearDialogOpen(false)}
         busy={clear.isPending}
         onConfirm={() => clear.mutate()}
       />

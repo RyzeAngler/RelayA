@@ -25,6 +25,7 @@ import (
 	"github.com/relaya/relaya/src/backend/domain/result"
 	"github.com/relaya/relaya/src/backend/domain/task"
 	"github.com/relaya/relaya/src/backend/infrastructure/inbound/restapi"
+	"github.com/relaya/relaya/src/backend/infrastructure/outbound/filestore"
 	"github.com/relaya/relaya/src/backend/infrastructure/outbound/sqlite"
 	"github.com/relaya/relaya/src/backend/platform/eventbus"
 )
@@ -375,12 +376,13 @@ func newFixture(t *testing.T) testFixture {
 
 	bus := eventbus.New()
 	clock := fixedClock{now: now}
-	tasks, err := application.NewTaskService(store, store, clock, bus, application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }))
+	files := filestore.New()
+	tasks, err := application.NewTaskService(store, store, clock, bus, application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }), files)
 	if err != nil {
 		t.Fatalf("NewTaskService: %v", err)
 	}
 	contextValue := contextbundle.NewBundle("review context", []contextbundle.Item{{ID: "fact-1", Ordinal: 1, Kind: contextbundle.KindFact, Title: "Request context", Text: "request context"}}, now)
-	created := task.New(identity.NewTaskID(), string(identity.NewTraceID()), remotePerson, remoteDevice, localPerson, localDevice, nil, nil, "Review the API", "Review the implementation", "A concise report", task.ExecutionSpec{TimeoutSeconds: 60}, contextValue.ID, now)
+	created := task.New(task.NewParams{ID: identity.NewTaskID(), TraceID: identity.NewTraceID(), OriginPersonID: remotePerson, OriginDeviceID: remoteDevice, TargetPersonID: localPerson, TargetDeviceID: localDevice, Title: "Review the API", Description: "Review the implementation", ExpectedOutput: "A concise report", Execution: task.ExecutionSpec{TimeoutSeconds: 60}, ContextID: contextValue.ID, Now: now})
 	if err := store.WithinTx(ctx, func(repositories application.Repositories) error {
 		if err := repositories.Contexts.Insert(ctx, contextValue); err != nil {
 			return err
@@ -406,7 +408,7 @@ func newFixture(t *testing.T) testFixture {
 		t.Fatalf("prepare inbox task: %v", err)
 	}
 
-	desktop, err := application.NewDesktopService(store, tasks, nil, testDispatcher{}, testConnectionManager{}, clock, bus)
+	desktop, err := application.NewDesktopService(store, tasks, nil, testDispatcher{}, testConnectionManager{}, files, files, clock, bus)
 	if err != nil {
 		t.Fatalf("NewDesktopService: %v", err)
 	}

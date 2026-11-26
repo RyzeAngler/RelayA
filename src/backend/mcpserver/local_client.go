@@ -5,8 +5,8 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
-	"github.com/relaya/relaya/src/backend/infrastructure/inbound/localrpc"
 	"github.com/relaya/relaya/src/backend/pkg/localapi"
+	"github.com/relaya/relaya/src/backend/pkg/localrpc"
 )
 
 // LocalClient forwards call-scoped host metadata over the private Hub endpoint.

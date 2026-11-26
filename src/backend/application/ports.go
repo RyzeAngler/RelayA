@@ -3,7 +3,6 @@ package application
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/relaya/relaya/src/backend/domain/agent"
@@ -15,10 +14,6 @@ import (
 	"github.com/relaya/relaya/src/backend/domain/task"
 	"github.com/relaya/relaya/src/backend/domain/wire"
 )
-
-// ErrExecutionAlreadyStarted means the accepted task already has an execution
-// attempt and cannot be started a second time.
-var ErrExecutionAlreadyStarted = errors.New("task execution has already started")
 
 // Repositories groups the repositories used inside one database transaction.
 type Repositories struct {
@@ -146,3 +141,49 @@ type SystemClock struct{}
 
 // Now returns the current UTC time.
 func (SystemClock) Now() time.Time { return time.Now().UTC() }
+
+// Narrow service-to-service interfaces so Desktop, MCP, Execution, and Wire
+// delivery depend on abstractions rather than concrete TaskService/Supervisor types.
+
+type DesktopTaskCommands interface {
+	Get(context.Context, identity.TaskID) (*task.Task, error)
+	Accept(context.Context, AcceptTaskCommand) (*task.Task, error)
+	Start(context.Context, StartTaskCommand) (*task.Task, error)
+	Reject(context.Context, RejectTaskCommand) error
+	Cancel(context.Context, CancelTaskCommand) error
+	Fail(context.Context, FailTaskCommand) error
+}
+
+type MCPTaskCommands interface {
+	Get(context.Context, identity.TaskID) (*task.Task, error)
+	Create(context.Context, CreateTaskCommand) (*task.Task, error)
+	Cancel(context.Context, CancelTaskCommand) error
+}
+
+type ExecutionTaskCommands interface {
+	Get(context.Context, identity.TaskID) (*task.Task, error)
+	BeginExecutionSession(context.Context, identity.TaskID, identity.AttemptID, identity.AgentID, string) (*agent.Session, error)
+	RecordSessionProcess(context.Context, identity.TaskID, identity.AttemptID, identity.SessionID, string, int) error
+	MarkSessionRunning(context.Context, identity.TaskID, identity.AttemptID, identity.SessionID, string, int, string) error
+	TouchSession(context.Context, identity.SessionID) error
+	Complete(context.Context, CompleteTaskCommand) error
+	Fail(context.Context, FailTaskCommand) error
+}
+
+type ExecutionSupervisorPort interface {
+	Register(agent.Session)
+	Update(agent.Session)
+	Unregister(identity.SessionID)
+	Start(context.Context, ExecutionJob, identity.SessionID) (ProviderSessionHandle, <-chan ProviderEvent, error)
+	Resume(context.Context, ExecutionJob, agent.Session) (ProviderSessionHandle, <-chan ProviderEvent, error)
+	Cancel(context.Context, agent.Session) error
+}
+
+type ExecutionRunner interface {
+	Execute(context.Context, DispatchRequest) error
+}
+
+type WireTaskApplier interface {
+	ApplyInboundTask(context.Context, wire.Envelope, identity.PersonID, identity.DeviceID) (wire.Ack, error)
+	MarkDelivered(context.Context, identity.TaskID, uint64, string) error
+}

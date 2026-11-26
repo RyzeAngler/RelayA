@@ -11,6 +11,7 @@ import (
 
 	"github.com/relaya/relaya/src/backend/infrastructure/inbound/localrpc"
 	"github.com/relaya/relaya/src/backend/pkg/localapi"
+	pkglocalrpc "github.com/relaya/relaya/src/backend/pkg/localrpc"
 )
 
 type windowsTestHandler struct{}
@@ -37,7 +38,7 @@ func TestServerAndClientExchangeJSONRPCOverNamedPipe(t *testing.T) {
 		t.Fatalf("NewRequest: %v", err)
 	}
 	for {
-		err = (localrpc.Client{Endpoint: endpoint}).Call(context.Background(), request, &result)
+		err = (pkglocalrpc.Client{Endpoint: endpoint}).Call(context.Background(), request, &result)
 		if err == nil {
 			break
 		}

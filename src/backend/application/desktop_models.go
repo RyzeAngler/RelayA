@@ -2,42 +2,13 @@ package application
 
 import (
 	"context"
-	"errors"
 	"io"
 	"time"
 
 	"github.com/relaya/relaya/src/backend/domain/agent"
+	"github.com/relaya/relaya/src/backend/domain/event"
 	"github.com/relaya/relaya/src/backend/domain/identity"
 	"github.com/relaya/relaya/src/backend/domain/task"
-)
-
-var (
-	ErrNotFound                = errors.New("resource not found")
-	ErrInvalidArgument         = errors.New("invalid argument")
-	ErrForbidden               = errors.New("forbidden")
-	ErrRevisionConflict        = errors.New("revision conflict")
-	ErrTaskNotRecipient        = errors.New("task recipient does not match local profile")
-	ErrTaskAlreadyDecided      = errors.New("task was already accepted or rejected")
-	ErrTaskFilesUnavailable    = errors.New("task input files are unavailable")
-	ErrAgentNotFound           = errors.New("agent not found")
-	ErrAgentOffline            = errors.New("agent is offline")
-	ErrAgentBusy               = errors.New("agent is busy")
-	ErrAgentUnavailable        = errors.New("agent is unavailable")
-	ErrAgentNotLocal           = errors.New("agent does not belong to the local device")
-	ErrSettingsInvalid         = errors.New("settings are invalid")
-	ErrSettingsPathInvalid     = errors.New("settings path is unavailable")
-	ErrIdempotencyConflict     = errors.New("idempotency key conflict")
-	ErrIdempotencyInProgress   = errors.New("idempotency request is still in progress")
-	ErrMediaIntegrity          = errors.New("media integrity check failed")
-	ErrArtifactNotReady        = errors.New("artifact is not ready")
-	ErrArtifactIntegrity       = errors.New("artifact integrity check failed")
-	ErrLocalStateLost          = errors.New("local execution state is unavailable")
-	ErrSessionMismatch         = errors.New("provider session does not match task attempt")
-	ErrSessionNotResumable     = errors.New("provider session is not resumable")
-	ErrSessionNotActive        = errors.New("provider session is not active")
-	ErrSessionProcessUntracked = errors.New("provider session process is untracked")
-	ErrExecutionLeaseLost      = errors.New("execution lease is no longer owned")
-	ErrExecutionNotRunnable    = errors.New("execution attempt is no longer runnable")
 )
 
 type PersonRef struct {
@@ -439,14 +410,9 @@ type DetectionView struct {
 	Results     []DetectionResult `json:"results"`
 }
 
-type ResourceEvent struct {
-	EventID      string    `json:"event_id"`
-	Type         string    `json:"type"`
-	ResourceType string    `json:"resource_type"`
-	ResourceID   string    `json:"resource_id"`
-	Revision     uint64    `json:"revision"`
-	OccurredAt   time.Time `json:"occurred_at"`
-}
+// ResourceEvent aliases event.ResourceEvent so platform/eventbus and
+// platform/lan can publish UI invalidations without importing application.
+type ResourceEvent = event.ResourceEvent
 
 type ResourceEventPublisher interface {
 	PublishResource(ResourceEvent)
@@ -466,23 +432,86 @@ type AttemptDispatcher interface {
 	Enqueue(context.Context, DispatchRequest) error
 }
 
-type DesktopRepository interface {
+// Cohesive consumer-scoped persistence interfaces composed into DesktopRepository
+// and MCPReadRepository according to the Interface Segregation Principle.
+
+type LocalProfileReader interface {
+	GetLocalProfile(context.Context) (identity.PersonID, identity.DeviceID, identity.HubID, error)
+}
+
+type LocalNodeReader interface {
 	GetLocalNode(context.Context) (LocalNodeView, error)
+}
+
+type OverviewReader interface {
 	GetOverview(context.Context, identity.PersonID, int, int, time.Time) (OverviewView, error)
+}
+
+type TeamReader interface {
 	ListTeamMembers(context.Context, TeamMemberFilter) (TeamMemberPage, error)
 	GetTeamMember(context.Context, identity.PersonID) (TeamMemberView, error)
+}
+
+type TaskViewReader interface {
 	ListTaskViews(context.Context, identity.PersonID, TaskListFilter) (TaskPage, error)
 	GetTaskDetail(context.Context, identity.TaskID, identity.PersonID, bool) (TaskDetailView, error)
+}
+
+type TaskReadinessChecker interface {
+	TaskInputFilesReady(context.Context, identity.TaskID) (bool, error)
+}
+
+type LocalAgentReader interface {
 	ListLocalAgents(context.Context, identity.DeviceID, string, bool) ([]LocalAgentView, error)
 	GetLocalAgent(context.Context, identity.AgentID, identity.DeviceID, bool) (LocalAgentView, error)
+}
+
+type LocalAgentRepository interface {
+	LocalAgentReader
+	UpsertDetection(context.Context, identity.DeviceID, DetectionResult, time.Time) (DetectionResult, error)
+}
+
+type SettingsReader interface {
 	GetSettings(context.Context) (SettingsView, error)
+}
+
+type SettingsRepository interface {
+	SettingsReader
 	UpdateSettings(context.Context, uint64, SettingsPatch, time.Time) (SettingsUpdateResult, error)
+}
+
+type MediaRepository interface {
 	PutAvatar(context.Context, identity.PersonID, string, []byte, time.Time) (MediaView, error)
 	GetMedia(context.Context, string) (Media, error)
-	OpenArtifact(context.Context, identity.ArtifactID, identity.PersonID) (ArtifactDownload, error)
-	UpsertDetection(context.Context, identity.DeviceID, DetectionResult, time.Time) (DetectionResult, error)
-	GetLocalProfile(context.Context) (identity.PersonID, identity.DeviceID, identity.HubID, error)
-	TaskInputFilesReady(context.Context, identity.TaskID) (bool, error)
+}
+
+type ArtifactMetadataReader interface {
+	GetVisibleArtifact(context.Context, identity.ArtifactID, identity.PersonID) (VisibleArtifact, error)
+}
+
+// DesktopRepository composes the read/write projections needed by DesktopService.
+type DesktopRepository interface {
+	LocalProfileReader
+	LocalNodeReader
+	OverviewReader
+	TeamReader
+	TaskViewReader
+	TaskReadinessChecker
+	LocalAgentRepository
+	SettingsRepository
+	MediaRepository
+	ArtifactMetadataReader
+}
+
+// MCPReadRepository exposes only the read-only projections required by MCPService.
+type MCPReadRepository interface {
+	LocalProfileReader
+	LocalNodeReader
+	TeamReader
+	TaskViewReader
+	LocalAgentReader
+	SettingsReader
+	ArtifactMetadataReader
 }
 
 type IdempotencyRecord struct {

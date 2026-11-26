@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { desktopApi, DesktopApiError } from "./desktopApi";
 import type { TaskSummary } from "../types/api";
 
-export function errorMessage(error: unknown): string {
+export function formatErrorMessage(error: unknown): string {
   if (error instanceof DesktopApiError && error.status === 409)
     return "数据已更新，请刷新后重试";
   if (error instanceof TypeError) return "无法连接 RelayA，请检查本机服务";
@@ -25,7 +25,7 @@ export const queryClient = new QueryClient({
     },
   },
   mutationCache: new MutationCache({
-    onError: (error) => toast.error(errorMessage(error)),
+    onError: (error) => toast.error(formatErrorMessage(error)),
   }),
 });
 
@@ -116,7 +116,7 @@ export const queries = {
 
 export function useEventSync() {
   const client = useQueryClient();
-  const [live, setLive] = useState(false);
+  const [isLiveSync, setIsLiveSync] = useState(false);
   useEffect(() => {
     const pending = new Set<string>();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -140,9 +140,9 @@ export function useEventSync() {
         if (event.type.startsWith("settings."))
           enqueue("settings", "node", "agents");
       },
-      () => setLive(false),
+      () => setIsLiveSync(false),
       () => {
-        setLive(true);
+        setIsLiveSync(true);
         enqueue(
           "node",
           "tasks",
@@ -160,5 +160,5 @@ export function useEventSync() {
       clearTimeout(timer);
     };
   }, [client]);
-  return live;
+  return isLiveSync;
 }

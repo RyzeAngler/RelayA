@@ -3,8 +3,6 @@ package sqlite
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -47,25 +45,23 @@ func (s *Store) LocalIdentity(ctx context.Context) (identity.KeyPair, error) {
 		return identity.KeyPair{}, fmt.Errorf("load local identity: %w", err)
 	}
 	if len(privateBytes) == 0 && len(publicBytes) == 0 {
-		publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+		pair, err := identity.GenerateKeyPair()
 		if err != nil {
 			return identity.KeyPair{}, fmt.Errorf("generate local identity: %w", err)
 		}
-		if _, err := s.db.ExecContext(ctx, `UPDATE app_settings SET identity_private_key=?, identity_public_key=?, last_saved_at=? WHERE id=1`, []byte(privateKey), []byte(publicKey), formatTime(time.Now().UTC())); err != nil {
+		if _, err := s.db.ExecContext(ctx, `UPDATE app_settings SET identity_private_key=?, identity_public_key=?, last_saved_at=? WHERE id=1`, pair.PrivateKey, pair.PublicKey, formatTime(time.Now().UTC())); err != nil {
 			return identity.KeyPair{}, fmt.Errorf("persist local identity: %w", err)
 		}
-		return identity.KeyPair{PrivateKey: append([]byte(nil), privateKey...), PublicKey: append([]byte(nil), publicKey...)}, nil
+		return pair, nil
 	}
-	if len(privateBytes) != ed25519.PrivateKeySize || len(publicBytes) != ed25519.PublicKeySize {
-		return identity.KeyPair{}, errors.New("local identity key material has invalid length")
+	pair := identity.KeyPair{
+		PrivateKey: append([]byte(nil), privateBytes...),
+		PublicKey:  append([]byte(nil), publicBytes...),
 	}
-	privateKey := ed25519.PrivateKey(append([]byte(nil), privateBytes...))
-	publicKey := ed25519.PublicKey(append([]byte(nil), publicBytes...))
-	derived, ok := privateKey.Public().(ed25519.PublicKey)
-	if !ok || !bytes.Equal(derived, publicKey) {
-		return identity.KeyPair{}, errors.New("local identity public key does not match private key")
+	if err := identity.ValidateKeyPair(pair); err != nil {
+		return identity.KeyPair{}, err
 	}
-	return identity.KeyPair{PrivateKey: privateKey, PublicKey: publicKey}, nil
+	return pair, nil
 }
 
 func (s *Store) TrustedPeerIdentity(ctx context.Context, hubID string) ([]byte, bool, error) {
@@ -77,8 +73,8 @@ func (s *Store) TrustedPeerIdentity(ctx context.Context, hubID string) ([]byte, 
 	if err != nil {
 		return nil, false, fmt.Errorf("load trusted peer identity %s: %w", hubID, err)
 	}
-	if len(publicKey) != ed25519.PublicKeySize {
-		return nil, false, errors.New("trusted peer identity key has invalid length")
+	if err := identity.ValidatePublicKey(publicKey); err != nil {
+		return nil, false, err
 	}
 	return append([]byte(nil), publicKey...), true, nil
 }
@@ -87,8 +83,8 @@ func (s *Store) TrustPeerIdentity(ctx context.Context, hubID string, publicKey [
 	if hubID == "" {
 		return errors.New("peer Hub ID is required")
 	}
-	if len(publicKey) != ed25519.PublicKeySize {
-		return errors.New("peer identity public key has invalid length")
+	if err := identity.ValidatePublicKey(publicKey); err != nil {
+		return err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

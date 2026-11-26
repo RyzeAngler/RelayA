@@ -13,6 +13,7 @@ import (
 	"github.com/relaya/relaya/src/backend/domain/artifact"
 	"github.com/relaya/relaya/src/backend/domain/contextbundle"
 	"github.com/relaya/relaya/src/backend/domain/identity"
+	"github.com/relaya/relaya/src/backend/infrastructure/outbound/filestore"
 	"github.com/relaya/relaya/src/backend/infrastructure/outbound/sqlite"
 	"github.com/relaya/relaya/src/backend/platform/eventbus"
 )
@@ -41,7 +42,7 @@ func TestTaskCreateBindsContextArtifactToCreatedTask(t *testing.T) {
 	if err := os.WriteFile(filePath, []byte("bound input"), 0o600); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
-	artifacts, err := application.NewArtifactService(store, filepath.Join(root, "files"), originPerson, fixedClock{value: now})
+	artifacts, err := application.NewArtifactService(store, filestore.New(), filepath.Join(root, "files"), originPerson, fixedClock{value: now})
 	if err != nil {
 		t.Fatalf("NewArtifactService: %v", err)
 	}
@@ -50,7 +51,7 @@ func TestTaskCreateBindsContextArtifactToCreatedTask(t *testing.T) {
 		t.Fatalf("RegisterLocal: %v", err)
 	}
 
-	service, err := application.NewTaskService(store, store, fixedClock{value: now}, eventbus.New(), application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }))
+	service, err := application.NewTaskService(store, store, fixedClock{value: now}, eventbus.New(), application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }), filestore.New())
 	if err != nil {
 		t.Fatalf("NewTaskService: %v", err)
 	}
@@ -93,7 +94,7 @@ func TestDeleteLocalRemovesOnlyUnboundArtifactMetadata(t *testing.T) {
 	if err := os.WriteFile(path, []byte("keep source"), 0o600); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
-	artifacts, err := application.NewArtifactService(store, filepath.Join(root, "files"), personID, fixedClock{value: now})
+	artifacts, err := application.NewArtifactService(store, filestore.New(), filepath.Join(root, "files"), personID, fixedClock{value: now})
 	if err != nil {
 		t.Fatalf("NewArtifactService: %v", err)
 	}

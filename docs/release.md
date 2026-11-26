@@ -20,6 +20,7 @@ Windows 安装包在 Windows CI Runner 或 Windows 主机生成；macOS 包在 m
 发布前确认以下版本一致：
 
 - `desktop/package.json` 的 Electron 应用版本；
+- `src/frontend/package.json` 的前端包版本；
 - `src/backend/cmd/relay-hub/main.go` 的 Hub `buildVersion`；
 - `src/backend/cmd/relay-mcp/main.go` 的 MCP `buildVersion`；
 - `plugins/relaya-codex/plugin.json` 的插件版本；
@@ -108,7 +109,7 @@ Codex 插件发布前还需使用独立临时 `CODEX_HOME` 检查安装、启用
 
 ```bash
 npm --prefix desktop test
-node --test scripts/package-codex-plugin.test.mjs
+node --test tests/scripts/package-codex-plugin.test.mjs
 ```
 
 首版 schema 发生变化时，升级测试前必须使用全新的用户数据目录，或先备份并移走旧的 `data/` 目录。当前版本会明确拒绝旧 schema，不会自动迁移或删除旧任务数据。

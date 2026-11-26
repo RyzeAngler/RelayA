@@ -1,4 +1,4 @@
-import type { TaskStatus } from "../types/api";
+import type { FileAvailability, TaskStatus } from "../types/api";
 
 export const taskLabels: Record<TaskStatus, string> = {
   queued: "发送中",
@@ -11,25 +11,30 @@ export const taskLabels: Record<TaskStatus, string> = {
   failed: "失败",
   cancelled: "已取消",
 };
+
 export type Tone = "neutral" | "violet" | "green" | "amber" | "red";
-export function taskTone(status: TaskStatus): Tone {
+
+export function getTaskTone(status: TaskStatus): Tone {
   if (status === "completed") return "green";
   if (status === "failed") return "red";
   if (status === "pending_acceptance" || status === "queued") return "amber";
   if (["accepted", "starting", "running"].includes(status)) return "violet";
   return "neutral";
 }
-export function isTerminal(status: TaskStatus) {
+
+export function isTaskTerminal(status: TaskStatus): boolean {
   return ["completed", "rejected", "failed", "cancelled"].includes(status);
 }
-export function formatDate(iso?: string | null) {
+
+export function formatDate(iso?: string | null): string {
   if (!iso || !Number.isFinite(Date.parse(iso))) return "—";
   return new Intl.DateTimeFormat("zh-CN", {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(new Date(iso));
 }
-export function relativeTime(iso?: string | null) {
+
+export function formatRelativeTime(iso?: string | null): string {
   if (!iso || !Number.isFinite(Date.parse(iso))) return "—";
   const minutes = Math.max(
     0,
@@ -40,27 +45,31 @@ export function relativeTime(iso?: string | null) {
   if (minutes < 1440) return `${Math.floor(minutes / 60)} 小时前`;
   return formatDate(iso);
 }
-export function fileSize(bytes: number) {
+
+export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1048576) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / 1048576).toFixed(1)} MB`;
 }
-export function shortId(id: string) {
+
+export function formatShortId(id: string): string {
   return id.length > 18 ? `${id.slice(0, 9)}…${id.slice(-5)}` : id;
 }
-export function fileAvailability(value: string) {
-  return (
-    (
-      {
-        ready: "可下载",
-        transferring: "传输中",
-        missing: "文件缺失",
-        corrupted: "校验失败",
-      } as Record<string, string>
-    )[value] ?? value
-  );
+
+const fileAvailabilityLabels: Record<FileAvailability, string> = {
+  ready: "可下载",
+  receiving: "传输中",
+  failed: "传输失败",
+  missing: "文件缺失",
+};
+
+export function formatFileAvailability(
+  value: FileAvailability | string,
+): string {
+  return (fileAvailabilityLabels as Record<string, string>)[value] ?? value;
 }
-export async function copyText(value: string) {
+
+export async function copyText(value: string): Promise<void> {
   if (!navigator.clipboard) throw new Error("当前环境无法访问剪贴板");
   await navigator.clipboard.writeText(value);
 }

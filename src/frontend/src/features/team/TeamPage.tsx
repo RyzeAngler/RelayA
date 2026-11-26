@@ -19,7 +19,7 @@ import {
   Pagination,
   QueryError,
 } from "../../components/ui";
-import { formatDate, shortId } from "../../lib/format";
+import { formatDate, formatShortId } from "../../lib/format";
 import type { NetworkCenter } from "../../state/workspace";
 
 export function TeamPage({
@@ -87,7 +87,9 @@ export function TeamPage({
                 </Badge>
               </div>
               <h2>{member.display_name || "未命名成员"}</h2>
-              <p className="muted member-id">{shortId(member.person_id)}</p>
+              <p className="muted member-id">
+                {formatShortId(member.person_id)}
+              </p>
               <div className="member-device">
                 <Monitor size={17} />
                 <span>{member.current_device?.name || "暂无在线设备"}</span>
@@ -134,7 +136,7 @@ export function TeamPage({
       {members.data && (
         <Pagination
           page={page}
-          pages={members.data.pagination.total_pages}
+          totalPages={members.data.pagination.total_pages}
           onChange={setPage}
         />
       )}

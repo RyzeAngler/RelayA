@@ -14,6 +14,7 @@ import (
 	"github.com/relaya/relaya/src/backend/domain/identity"
 	"github.com/relaya/relaya/src/backend/domain/result"
 	"github.com/relaya/relaya/src/backend/domain/wire"
+	"github.com/relaya/relaya/src/backend/infrastructure/outbound/filestore"
 	"github.com/relaya/relaya/src/backend/platform/eventbus"
 )
 
@@ -32,7 +33,7 @@ func TestWireDeliverySendsTaskResultAfterResultArtifactCompletion(t *testing.T) 
 	if err := os.WriteFile(resultPath, []byte("result"), 0o600); err != nil {
 		t.Fatalf("write result: %v", err)
 	}
-	artifacts, err := application.NewArtifactService(store, resultDirectory, localPerson, collectorClock{now: now})
+	artifacts, err := application.NewArtifactService(store, filestore.New(), resultDirectory, localPerson, collectorClock{now: now})
 	if err != nil {
 		t.Fatalf("NewArtifactService: %v", err)
 	}
@@ -51,7 +52,7 @@ func TestWireDeliverySendsTaskResultAfterResultArtifactCompletion(t *testing.T) 
 	if err := store.Repositories().Wire.Insert(ctx, message); err != nil {
 		t.Fatalf("insert task result: %v", err)
 	}
-	tasks, err := application.NewTaskService(store, store, collectorClock{now: now}, eventbus.New(), application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }))
+	tasks, err := application.NewTaskService(store, store, collectorClock{now: now}, eventbus.New(), application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }), filestore.New())
 	if err != nil {
 		t.Fatalf("NewTaskService: %v", err)
 	}

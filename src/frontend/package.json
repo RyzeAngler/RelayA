@@ -1,7 +1,7 @@
 {
   "name": "relaya-desktop-frontend",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
   "scripts": {
@@ -10,7 +10,7 @@
     "test": "vitest run",
     "test:ui": "npm run build && node scripts/run-electron.mjs verify-ui",
     "demo": "npm run build && node scripts/run-electron.mjs demo",
-    "format:check": "prettier --check src scripts *.ts *.json"
+    "format:check": "prettier --check src scripts *.ts *.json ../../tests/frontend"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

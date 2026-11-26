@@ -2,15 +2,11 @@ package application
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
-	"io"
-	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/google/uuid"
+	"github.com/relaya/relaya/src/backend/domain/artifact"
 	"github.com/relaya/relaya/src/backend/domain/identity"
 	"github.com/relaya/relaya/src/backend/pkg/localapi"
 )
@@ -40,61 +36,28 @@ func (s *MCPService) ResultFetch(ctx context.Context, input MCPResultFetchInput)
 	if !declared {
 		return MCPResultFile{}, ErrNotFound
 	}
-	source, err := s.repo.OpenArtifact(ctx, identity.ArtifactID(input.ArtifactID), personID)
+	meta, err := s.repo.GetVisibleArtifact(ctx, identity.ArtifactID(input.ArtifactID), personID)
 	if err != nil {
 		return MCPResultFile{}, err
 	}
-	defer source.Content.Close()
+	if meta.Status != artifact.StatusReady {
+		return MCPResultFile{}, ErrArtifactNotReady
+	}
+	content, err := s.files.OpenVerified(meta.Path, meta.SizeBytes, meta.SHA256)
+	if err != nil {
+		return MCPResultFile{}, err
+	}
+	defer content.Close()
 	settings, err := s.repo.GetSettings(ctx)
 	if err != nil {
 		return MCPResultFile{}, err
 	}
 	cache := filepath.Join(settings.Storage.FileDirectory, "mcp-results")
-	if !filepath.IsAbs(cache) {
-		return MCPResultFile{}, fmt.Errorf("Hub result cache requires an absolute file directory")
-	}
-	if err := os.MkdirAll(cache, 0o700); err != nil {
-		return MCPResultFile{}, err
-	}
-	info, err := os.Lstat(cache)
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return MCPResultFile{}, ErrArtifactIntegrity
-	}
-	root, err := os.OpenRoot(cache)
+	exportPath, size, err := s.files.ExportVerified(cache, content, meta.SizeBytes, meta.SHA256)
 	if err != nil {
 		return MCPResultFile{}, err
 	}
-	defer root.Close()
-	// The export name never includes model or remote filenames.
-	name := uuid.NewString()
-	file, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return MCPResultFile{}, err
-	}
-	keep := false
-	defer func() {
-		if !keep {
-			_ = root.Remove(name)
-		}
-	}()
-	digest := sha256.New()
-	size, copyErr := io.Copy(io.MultiWriter(file, digest), source.Content)
-	syncErr := file.Sync()
-	closeErr := file.Close()
-	if copyErr != nil {
-		return MCPResultFile{}, copyErr
-	}
-	if syncErr != nil {
-		return MCPResultFile{}, syncErr
-	}
-	if closeErr != nil {
-		return MCPResultFile{}, closeErr
-	}
-	if size != source.SizeBytes || hex.EncodeToString(digest.Sum(nil)) != source.SHA256 {
-		return MCPResultFile{}, ErrArtifactIntegrity
-	}
-	keep = true
-	return MCPResultFile{Path: filepath.Join(cache, name), Name: source.Name, MIMEType: source.MIMEType, SizeBytes: size, SHA256: source.SHA256}, nil
+	return MCPResultFile{Path: exportPath, Name: meta.Name, MIMEType: meta.MIMEType, SizeBytes: size, SHA256: meta.SHA256}, nil
 }
 
 // ResultAck is a separate call so generating a response cannot acknowledge lost output.
@@ -110,10 +73,10 @@ func (s *MCPService) ResultAck(ctx context.Context, input MCPResultAckInput) (MC
 		return MCPResultAck{}, err
 	}
 	caller := localapi.CallerFromContext(ctx)
-	if caller.ClientKind != "codex" || caller.ThreadID == "" {
+	if caller.ClientKind == "" || caller.ThreadID == "" {
 		return MCPResultAck{}, ErrForbidden
 	}
-	if err := s.tasks.tx.Repositories().Returns.Acknowledge(ctx, identity.TaskID(input.TaskID), input.TerminalRevision, caller.ThreadID, input.NotificationID); err != nil {
+	if err := s.returns.Acknowledge(ctx, identity.TaskID(input.TaskID), input.TerminalRevision, caller.ClientKind, caller.ThreadID, input.NotificationID); err != nil {
 		return MCPResultAck{}, err
 	}
 	return MCPResultAck{TaskID: input.TaskID, TerminalRevision: input.TerminalRevision, NotificationID: input.NotificationID, State: "retrieved"}, nil

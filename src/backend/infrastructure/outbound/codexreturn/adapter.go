@@ -33,16 +33,26 @@ type Receipt struct {
 	Reason       string
 }
 
-type textInput struct {
+// TextInput is one text element submitted to a Codex thread queue.
+type TextInput struct {
 	Type         string `json:"type"`
 	Text         string `json:"text"`
 	TextElements []any  `json:"text_elements"`
 }
 
-type queuedSubmission struct {
+// QueuedSubmission represents one entry in a Codex thread queue.
+type QueuedSubmission struct {
 	ID                  string      `json:"id"`
 	ClientUserMessageID string      `json:"clientUserMessageId"`
-	Input               []textInput `json:"input"`
+	Input               []TextInput `json:"input"`
+}
+
+// DefaultNotificationText renders the standard fixed notification queued to Codex.
+func DefaultNotificationText(request Request) string {
+	return fmt.Sprintf(
+		"RelayA 任务 %s 已结束，结果版本 %d。\n请通过 RelayA 读取该任务结果，并依据原任务要求继续处理。\n通知标识：%s",
+		request.TaskID, request.Revision, request.NotificationID,
+	)
 }
 
 // Check probes the registered server without loading, resuming or starting the
@@ -90,7 +100,7 @@ func (a *Adapter) Enqueue(ctx context.Context, request Request) (Receipt, error)
 	defer client.close()
 	// A persisted matching entry can reconcile a prior acknowledgement without
 	// writing again. Absence is safe only for this initial-attempt API contract.
-	receipt, err := lookupQueue(ctx, client, request)
+	receipt, err := a.lookupQueue(ctx, client, request)
 	if err != nil {
 		return beforeSendFailure(err)
 	}
@@ -98,11 +108,11 @@ func (a *Adapter) Enqueue(ctx context.Context, request Request) (Receipt, error)
 		return receipt, nil
 	}
 	var response struct {
-		Submission queuedSubmission `json:"queuedSubmission"`
+		Submission QueuedSubmission `json:"queuedSubmission"`
 	}
 	err = client.call(ctx, "thread/queue/add", map[string]any{
 		"threadId": request.ThreadID, "clientUserMessageId": request.NotificationID,
-		"input": notificationInput(request),
+		"input": a.notificationInput(request),
 	}, &response)
 	if err != nil {
 		if permanentlyBlocked(err) {
@@ -111,7 +121,7 @@ func (a *Adapter) Enqueue(ctx context.Context, request Request) (Receipt, error)
 		// Transport errors and internal server errors can follow a durable enqueue.
 		return Receipt{State: StateDeliveryUnknown, Reason: "queue_acknowledgement_lost"}, err
 	}
-	if !matchesNotification(response.Submission, request) {
+	if !a.matchesNotification(response.Submission, request) {
 		return Receipt{State: StateDeliveryUnknown, Reason: "queue_acknowledgement_mismatch"}, nil
 	}
 	return Receipt{State: StateQueued, SubmissionID: response.Submission.ID}, nil
@@ -133,7 +143,7 @@ func (a *Adapter) Lookup(ctx context.Context, request Request) (Receipt, error) 
 		return Receipt{State: StateDeliveryUnknown, Reason: failureReason(err)}, errForTransient(err)
 	}
 	defer client.close()
-	receipt, err := lookupQueue(ctx, client, request)
+	receipt, err := a.lookupQueue(ctx, client, request)
 	if err != nil {
 		return Receipt{State: StateDeliveryUnknown, Reason: failureReason(err)}, errForTransient(err)
 	}
@@ -143,7 +153,7 @@ func (a *Adapter) Lookup(ctx context.Context, request Request) (Receipt, error) 
 	return receipt, nil
 }
 
-func lookupQueue(ctx context.Context, client *rpcClient, request Request) (Receipt, error) {
+func (a *Adapter) lookupQueue(ctx context.Context, client *rpcClient, request Request) (Receipt, error) {
 	cursor := ""
 	seen := make(map[string]bool)
 	for range 100 {
@@ -153,7 +163,7 @@ func lookupQueue(ctx context.Context, client *rpcClient, request Request) (Recei
 		}
 		for _, item := range items {
 			if item.ClientUserMessageID == request.NotificationID {
-				if !matchesNotification(item, request) {
+				if !a.matchesNotification(item, request) {
 					return Receipt{State: StateBlocked, Reason: "notification_identity_conflict"}, nil
 				}
 				return Receipt{State: StateQueued, SubmissionID: item.ID}, nil
@@ -171,9 +181,9 @@ func lookupQueue(ctx context.Context, client *rpcClient, request Request) (Recei
 	return Receipt{}, errors.New("Codex queue pagination limit exceeded")
 }
 
-func queuePage(ctx context.Context, client *rpcClient, threadID, cursor string) ([]queuedSubmission, string, error) {
+func queuePage(ctx context.Context, client *rpcClient, threadID, cursor string) ([]QueuedSubmission, string, error) {
 	var response struct {
-		Data       []queuedSubmission `json:"data"`
+		Data       []QueuedSubmission `json:"data"`
 		NextCursor string             `json:"nextCursor"`
 	}
 	params := map[string]any{"threadId": threadID, "limit": 100}
@@ -189,16 +199,19 @@ func queuePage(ctx context.Context, client *rpcClient, threadID, cursor string) 
 	return response.Data, response.NextCursor, nil
 }
 
-func notificationInput(request Request) []textInput {
-	return []textInput{{Type: "text", Text: fmt.Sprintf(
-		"RelayA 任务 %s 已结束，结果版本 %d。\n请通过 RelayA 读取该任务结果，并依据原任务要求继续处理。\n通知标识：%s",
-		request.TaskID, request.Revision, request.NotificationID), TextElements: []any{}}}
+func (a *Adapter) notificationInput(request Request) []TextInput {
+	formatter := DefaultNotificationText
+	if a != nil && a.formatNotification != nil {
+		formatter = a.formatNotification
+	}
+	return []TextInput{{Type: "text", Text: formatter(request), TextElements: []any{}}}
 }
 
-func matchesNotification(item queuedSubmission, request Request) bool {
+func (a *Adapter) matchesNotification(item QueuedSubmission, request Request) bool {
+	expected := a.notificationInput(request)
 	return item.ID != "" && item.ClientUserMessageID == request.NotificationID &&
 		len(item.Input) == 1 && item.Input[0].Type == "text" &&
-		item.Input[0].Text == notificationInput(request)[0].Text && len(item.Input[0].TextElements) == 0
+		item.Input[0].Text == expected[0].Text && len(item.Input[0].TextElements) == 0
 }
 
 func validateRequest(request Request) error {

@@ -69,12 +69,14 @@ export interface TaskSummary {
   revision: number;
 }
 
+export type FileAvailability = "ready" | "receiving" | "failed" | "missing";
+
 export interface TaskInputFile {
   file_id: string;
   name: string;
   mime_type: string;
   size_bytes: number;
-  availability: "transferring" | "ready" | "missing" | "corrupted";
+  availability: FileAvailability;
 }
 
 export interface TaskPayload {
@@ -136,7 +138,7 @@ export interface TaskOutcome {
     name: string;
     mime_type: string;
     size_bytes: number;
-    availability: string;
+    availability: FileAvailability;
   }>;
   failure?: { code: string; message: string };
   started_at?: string;
@@ -236,6 +238,7 @@ export interface ConnectionPeer {
   connection_state:
     | "discovered"
     | "connecting"
+    | "handshaking"
     | "authenticated"
     | "disconnected"
     | "authentication_failed";
@@ -290,6 +293,7 @@ export interface AgentDetectionData {
 
 export interface SettingsPatch {
   profile?: { display_name?: string };
+  relaya?: { name?: string };
   default_agent_id?: string;
   storage?: Partial<SettingsData["storage"]>;
   notifications?: Partial<SettingsData["notifications"]>;

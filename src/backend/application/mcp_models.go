@@ -15,8 +15,8 @@ type MCPMembersInput struct {
 
 // MCPAgentsInput limits discovery to Agent endpoints on the local Hub.
 type MCPAgentsInput struct {
-	AgentType         string `json:"agent_type,omitempty"`
-	IncludeCapability bool   `json:"include_capabilities,omitempty"`
+	AgentType           string `json:"agent_type,omitempty"`
+	IncludeCapabilities bool   `json:"include_capabilities,omitempty"`
 }
 
 // MCPAgentsResult keeps the structured MCP output an object, as required by

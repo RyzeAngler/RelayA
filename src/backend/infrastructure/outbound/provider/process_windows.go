@@ -11,13 +11,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-type processTree interface {
-	Attach(*exec.Cmd) error
-	Terminate() error
-	Kill() error
-	Close() error
-}
-
 type windowsProcessTree struct {
 	job windows.Handle
 }

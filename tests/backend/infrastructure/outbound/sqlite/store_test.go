@@ -21,6 +21,7 @@ import (
 	"github.com/relaya/relaya/src/backend/domain/result"
 	"github.com/relaya/relaya/src/backend/domain/task"
 	"github.com/relaya/relaya/src/backend/domain/wire"
+	"github.com/relaya/relaya/src/backend/infrastructure/outbound/filestore"
 	"github.com/relaya/relaya/src/backend/infrastructure/outbound/sqlite"
 	"github.com/relaya/relaya/src/backend/platform/eventbus"
 )
@@ -52,7 +53,7 @@ func TestTaskServicePersistsCreateAndAcceptAtomically(t *testing.T) {
 	events := eventbus.New()
 	stream, unsubscribe := events.Subscribe(4)
 	t.Cleanup(unsubscribe)
-	service, err := application.NewTaskService(store, store, fixedClock{value: now}, events, application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }))
+	service, err := application.NewTaskService(store, store, fixedClock{value: now}, events, application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }), filestore.New())
 	if err != nil {
 		t.Fatalf("NewTaskService: %v", err)
 	}
@@ -167,7 +168,7 @@ func TestTaskServiceAllowsOnlyOneActiveTaskPerAgent(t *testing.T) {
 		t.Fatalf("UpsertAgent: %v", err)
 	}
 
-	service, err := application.NewTaskService(store, store, fixedClock{value: now}, eventbus.New(), application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }))
+	service, err := application.NewTaskService(store, store, fixedClock{value: now}, eventbus.New(), application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }), filestore.New())
 	if err != nil {
 		t.Fatalf("NewTaskService: %v", err)
 	}
@@ -249,7 +250,7 @@ func TestTaskServiceStartPublishesContinuousTaskStartRevision(t *testing.T) {
 		t.Fatalf("UpsertAgent: %v", err)
 	}
 
-	service, err := application.NewTaskService(store, store, fixedClock{value: now}, eventbus.New(), application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }))
+	service, err := application.NewTaskService(store, store, fixedClock{value: now}, eventbus.New(), application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }), filestore.New())
 	if err != nil {
 		t.Fatalf("NewTaskService: %v", err)
 	}
@@ -537,7 +538,7 @@ func TestExecutionCoordinatorPersistsAndCompletesProviderSession(t *testing.T) {
 		t.Fatalf("UpsertAgent: %v", err)
 	}
 
-	tasks, err := application.NewTaskService(store, store, fixedClock{value: now}, eventbus.New(), application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }))
+	tasks, err := application.NewTaskService(store, store, fixedClock{value: now}, eventbus.New(), application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }), filestore.New())
 	if err != nil {
 		t.Fatalf("NewTaskService: %v", err)
 	}
@@ -570,11 +571,11 @@ func TestExecutionCoordinatorPersistsAndCompletesProviderSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewExecutionSupervisor: %v", err)
 	}
-	collector, err := application.NewResultCollector(application.ResultCollectorConfig{FileDirectory: t.TempDir(), OwnerPersonID: targetPerson, Clock: fixedClock{value: now}})
+	collector, err := application.NewResultCollector(application.ResultCollectorConfig{FileDirectory: t.TempDir(), OwnerPersonID: targetPerson, Files: filestore.New(), Clock: fixedClock{value: now}})
 	if err != nil {
 		t.Fatalf("NewResultCollector: %v", err)
 	}
-	coordinator, err := application.NewExecutionCoordinator(tasks, store, supervisor, collector)
+	coordinator, err := application.NewExecutionCoordinator(tasks, store, supervisor, collector, filestore.New())
 	if err != nil {
 		t.Fatalf("NewExecutionCoordinator: %v", err)
 	}
@@ -657,7 +658,7 @@ func TestExecutionCoordinatorResumesPersistedProviderSession(t *testing.T) {
 	if err := store.UpsertAgent(ctx, agent.Endpoint{ID: agentID, DeviceID: targetDevice, Provider: agent.ProviderClaudeCode, DisplayName: "Claude", Command: "claude", Version: "test", Status: "online", Shared: true, Capabilities: agent.Capabilities{Start: true, Resume: true}, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatalf("UpsertAgent: %v", err)
 	}
-	tasks, err := application.NewTaskService(store, store, fixedClock{value: now}, eventbus.New(), application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }))
+	tasks, err := application.NewTaskService(store, store, fixedClock{value: now}, eventbus.New(), application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }), filestore.New())
 	if err != nil {
 		t.Fatalf("NewTaskService: %v", err)
 	}
@@ -696,11 +697,11 @@ func TestExecutionCoordinatorResumesPersistedProviderSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewExecutionSupervisor: %v", err)
 	}
-	collector, err := application.NewResultCollector(application.ResultCollectorConfig{FileDirectory: t.TempDir(), OwnerPersonID: targetPerson, Clock: fixedClock{value: now}})
+	collector, err := application.NewResultCollector(application.ResultCollectorConfig{FileDirectory: t.TempDir(), OwnerPersonID: targetPerson, Files: filestore.New(), Clock: fixedClock{value: now}})
 	if err != nil {
 		t.Fatalf("NewResultCollector: %v", err)
 	}
-	coordinator, err := application.NewExecutionCoordinator(tasks, store, supervisor, collector)
+	coordinator, err := application.NewExecutionCoordinator(tasks, store, supervisor, collector, filestore.New())
 	if err != nil {
 		t.Fatalf("NewExecutionCoordinator: %v", err)
 	}

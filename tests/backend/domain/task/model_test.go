@@ -11,22 +11,20 @@ import (
 
 func TestTaskTransitionMaintainsRevisionAndTimestamps(t *testing.T) {
 	now := time.Date(2026, time.August, 24, 12, 0, 0, 0, time.UTC)
-	value := task.New(
-		identity.NewTaskID(),
-		"trace_test",
-		identity.NewPersonID(),
-		identity.NewDeviceID(),
-		identity.NewPersonID(),
-		identity.NewDeviceID(),
-		nil,
-		nil,
-		"Review changes",
-		"Review the implementation",
-		"A concise report",
-		task.ExecutionSpec{Profile: "default", TimeoutSeconds: 60},
-		identity.NewBundleID(),
-		now,
-	)
+	value := task.New(task.NewParams{
+		ID:             identity.NewTaskID(),
+		TraceID:        "trace_test",
+		OriginPersonID: identity.NewPersonID(),
+		OriginDeviceID: identity.NewDeviceID(),
+		TargetPersonID: identity.NewPersonID(),
+		TargetDeviceID: identity.NewDeviceID(),
+		Title:          "Review changes",
+		Description:    "Review the implementation",
+		ExpectedOutput: "A concise report",
+		Execution:      task.ExecutionSpec{Profile: "default", TimeoutSeconds: 60},
+		ContextID:      identity.NewBundleID(),
+		Now:            now,
+	})
 
 	if value.Status != task.StatusQueued || value.Revision != 1 {
 		t.Fatalf("new task = (%s, revision %d), want queued/revision 1", value.Status, value.Revision)

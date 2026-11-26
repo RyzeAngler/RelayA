@@ -13,6 +13,7 @@ import (
 	"github.com/relaya/relaya/src/backend/domain/artifact"
 	"github.com/relaya/relaya/src/backend/domain/identity"
 	"github.com/relaya/relaya/src/backend/domain/result"
+	"github.com/relaya/relaya/src/backend/infrastructure/outbound/filestore"
 )
 
 type collectorClock struct{ now time.Time }
@@ -25,6 +26,7 @@ func TestResultCollectorCollectsManifestFiles(t *testing.T) {
 	collector, err := application.NewResultCollector(application.ResultCollectorConfig{
 		FileDirectory: t.TempDir(),
 		OwnerPersonID: identity.NewPersonID(),
+		Files:         filestore.New(),
 		Clock:         collectorClock{now: now},
 	})
 	if err != nil {
@@ -107,7 +109,7 @@ func TestResultCollectorRejectsUnsafeAndInvalidManifests(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			collector, err := application.NewResultCollector(application.ResultCollectorConfig{FileDirectory: t.TempDir(), OwnerPersonID: identity.NewPersonID()})
+			collector, err := application.NewResultCollector(application.ResultCollectorConfig{FileDirectory: t.TempDir(), OwnerPersonID: identity.NewPersonID(), Files: filestore.New()})
 			if err != nil {
 				t.Fatalf("NewResultCollector: %v", err)
 			}
@@ -132,6 +134,7 @@ func TestResultCollectorRejectsSymlinkAndOversizedFiles(t *testing.T) {
 	collector, err := application.NewResultCollector(application.ResultCollectorConfig{
 		FileDirectory: t.TempDir(),
 		OwnerPersonID: identity.NewPersonID(),
+		Files:         filestore.New(),
 		MaxFileBytes:  4,
 		MaxTotalBytes: 4,
 	})
@@ -171,7 +174,7 @@ func TestResultCollectorRejectsSymlinkAndOversizedFiles(t *testing.T) {
 }
 
 func TestResultCollectorRejectsUndeclaredFiles(t *testing.T) {
-	collector, err := application.NewResultCollector(application.ResultCollectorConfig{FileDirectory: t.TempDir(), OwnerPersonID: identity.NewPersonID()})
+	collector, err := application.NewResultCollector(application.ResultCollectorConfig{FileDirectory: t.TempDir(), OwnerPersonID: identity.NewPersonID(), Files: filestore.New()})
 	if err != nil {
 		t.Fatalf("NewResultCollector: %v", err)
 	}

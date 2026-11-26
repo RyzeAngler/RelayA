@@ -253,7 +253,7 @@ function createDemoData() {
               name: "requirements.md",
               mime_type: "text/markdown",
               size_bytes: 2600 + index * 135,
-              availability: index === 8 ? "transferring" : "ready",
+              availability: index === 8 ? "receiving" : "ready",
             },
           ],
         },

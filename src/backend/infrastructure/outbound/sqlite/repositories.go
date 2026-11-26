@@ -148,8 +148,8 @@ func (r taskRepository) Insert(ctx context.Context, value *task.Task) error {
         created_at, received_at, updated_at, accepted_at, started_at, completed_at, cancel_requested_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		string(value.ID), value.TraceID, string(value.OriginPersonID), string(value.OriginDeviceID), optionalID(value.OriginAgentID), optionalID(value.OriginSessionID),
-		string(value.TargetPersonID), string(value.TargetDeviceID), optionalProvider(value.PreferredProvider), optionalID(value.PreferredAgentID), optionalID(value.AssignedAgentID),
-		optionalMode(value.AssignmentMode), optionalID(value.CurrentAttemptID), value.Title, value.Description, value.ExpectedOutput, string(execution),
+		string(value.TargetPersonID), string(value.TargetDeviceID), optionalID(value.PreferredProvider), optionalID(value.PreferredAgentID), optionalID(value.AssignedAgentID),
+		optionalID(value.AssignmentMode), optionalID(value.CurrentAttemptID), value.Title, value.Description, value.ExpectedOutput, string(execution),
 		string(value.ContextBundleID), optionalID(value.ResultBundleID), string(value.Status), value.Revision, value.FailureCode, value.FailureMessage,
 		formatTime(value.CreatedAt), optionalTime(value.ReceivedAt), formatTime(value.UpdatedAt), optionalTime(value.AcceptedAt), optionalTime(value.StartedAt), optionalTime(value.CompletedAt), optionalTime(value.CancelRequestedAt),
 	)
@@ -190,30 +190,28 @@ func (r taskRepository) Get(ctx context.Context, id identity.TaskID) (*task.Task
 	value.TargetPersonID = identity.PersonID(value.TargetPersonID)
 	value.TargetDeviceID = identity.DeviceID(value.TargetDeviceID)
 	if originAgent.Valid {
-		value.OriginAgentID = idPtr[identity.AgentID](originAgent.String)
+		value.OriginAgentID = new(identity.AgentID(originAgent.String))
 	}
 	if originSession.Valid {
-		value.OriginSessionID = idPtr[identity.SessionID](originSession.String)
+		value.OriginSessionID = new(identity.SessionID(originSession.String))
 	}
 	if preferredProvider.Valid {
-		p := agentProvider(preferredProvider.String)
-		value.PreferredProvider = &p
+		value.PreferredProvider = new(agent.Provider(preferredProvider.String))
 	}
 	if preferredAgent.Valid {
-		value.PreferredAgentID = idPtr[identity.AgentID](preferredAgent.String)
+		value.PreferredAgentID = new(identity.AgentID(preferredAgent.String))
 	}
 	if assignedAgent.Valid {
-		value.AssignedAgentID = idPtr[identity.AgentID](assignedAgent.String)
+		value.AssignedAgentID = new(identity.AgentID(assignedAgent.String))
 	}
 	if assignmentMode.Valid {
-		m := task.AssignmentMode(assignmentMode.String)
-		value.AssignmentMode = &m
+		value.AssignmentMode = new(task.AssignmentMode(assignmentMode.String))
 	}
 	if currentAttempt.Valid {
-		value.CurrentAttemptID = idPtr[identity.AttemptID](currentAttempt.String)
+		value.CurrentAttemptID = new(identity.AttemptID(currentAttempt.String))
 	}
 	if resultBundle.Valid {
-		value.ResultBundleID = idPtr[identity.BundleID](resultBundle.String)
+		value.ResultBundleID = new(identity.BundleID(resultBundle.String))
 	}
 	value.CreatedAt = parseTime(created)
 	value.ReceivedAt = parseNullableTime(received)
@@ -237,14 +235,11 @@ func (r taskRepository) Update(ctx context.Context, value *task.Task) error {
         assigned_agent_id = ?, assignment_mode = ?, current_attempt_id = ?, result_bundle_id = ?,
         status = ?, revision = ?, failure_code = ?, failure_message = ?, updated_at = ?,
 		received_at = ?, accepted_at = ?, started_at = ?, completed_at = ?, cancel_requested_at = ?, execution_json = ? WHERE id = ?`,
-		optionalID(value.AssignedAgentID), optionalMode(value.AssignmentMode), optionalID(value.CurrentAttemptID), optionalID(value.ResultBundleID),
+		optionalID(value.AssignedAgentID), optionalID(value.AssignmentMode), optionalID(value.CurrentAttemptID), optionalID(value.ResultBundleID),
 		string(value.Status), value.Revision, value.FailureCode, value.FailureMessage, formatTime(value.UpdatedAt),
 		optionalTime(value.ReceivedAt), optionalTime(value.AcceptedAt), optionalTime(value.StartedAt), optionalTime(value.CompletedAt), optionalTime(value.CancelRequestedAt), string(execution), string(value.ID),
 	)
-	if err != nil {
-		return err
-	}
-	return (returnRepository{db: r.db}).enqueueTerminal(ctx, value)
+	return err
 }
 
 type attemptRepository struct{ db executor }
@@ -278,10 +273,10 @@ func (r attemptRepository) Get(ctx context.Context, id identity.AttemptID) (*tas
 	value.Mode = task.AssignmentMode(value.Mode)
 	value.LocalWorkingDir = localWorkingDir
 	if agentID.Valid {
-		value.AgentID = idPtr[identity.AgentID](agentID.String)
+		value.AgentID = new(identity.AgentID(agentID.String))
 	}
 	if sessionID.Valid {
-		value.SessionID = idPtr[identity.SessionID](sessionID.String)
+		value.SessionID = new(identity.SessionID(sessionID.String))
 	}
 	value.CreatedAt = parseTime(created)
 	value.StartedAt = parseNullableTime(started)
@@ -339,7 +334,7 @@ func (r contextRepository) Get(ctx context.Context, id identity.BundleID) (conte
 			return contextbundle.Bundle{}, err
 		}
 		if artifactID.Valid {
-			item.ArtifactID = idPtr[identity.ArtifactID](artifactID.String)
+			item.ArtifactID = new(identity.ArtifactID(artifactID.String))
 		}
 		if metadata.Valid {
 			item.MetadataJSON = json.RawMessage(metadata.String)
@@ -391,7 +386,7 @@ func (r resultRepository) Get(ctx context.Context, id identity.BundleID) (result
 			return result.Bundle{}, err
 		}
 		if artifactID.Valid {
-			item.ArtifactID = idPtr[identity.ArtifactID](artifactID.String)
+			item.ArtifactID = new(identity.ArtifactID(artifactID.String))
 		}
 		value.Items = append(value.Items, item)
 	}
@@ -422,7 +417,7 @@ func (r artifactRepository) Get(ctx context.Context, id identity.ArtifactID) (*a
 	value.ID = identity.ArtifactID(value.ID)
 	value.OwnerPersonID = identity.PersonID(value.OwnerPersonID)
 	if taskID.Valid {
-		value.TaskID = idPtr[identity.TaskID](taskID.String)
+		value.TaskID = new(identity.TaskID(taskID.String))
 	}
 	value.Status = artifact.Status(value.Status)
 	value.CreatedAt = parseTime(created)
@@ -604,20 +599,6 @@ func optionalID[T ~string](value *T) any {
 	return string(*value)
 }
 
-func optionalProvider(value *agent.Provider) any {
-	if value == nil {
-		return nil
-	}
-	return string(*value)
-}
-
-func optionalMode(value *task.AssignmentMode) any {
-	if value == nil {
-		return nil
-	}
-	return string(*value)
-}
-
 func formatTime(value time.Time) string { return value.UTC().Format(time.RFC3339Nano) }
 
 func optionalTime(value *time.Time) any {
@@ -639,10 +620,3 @@ func parseNullableTime(value sql.NullString) *time.Time {
 	parsed := parseTime(value.String)
 	return &parsed
 }
-
-func idPtr[T ~string](value string) *T {
-	converted := T(value)
-	return &converted
-}
-
-func agentProvider(value string) agent.Provider { return agent.Provider(value) }

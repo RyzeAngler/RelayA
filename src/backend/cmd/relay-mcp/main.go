@@ -15,7 +15,7 @@ import (
 	"github.com/relaya/relaya/src/backend/platform/runtimepath"
 )
 
-const buildVersion = "0.1.0"
+var buildVersion = "0.2.0"
 
 func main() {
 	ipcDefault, err := defaultIPCPath()

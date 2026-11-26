@@ -1,6 +1,6 @@
 import type { TaskSummary } from "../../types/api";
 import type { Scope, TaskFilter } from "../../state/workspace";
-import { isTerminal } from "../../lib/format";
+import { isTaskTerminal } from "../../lib/format";
 
 export const filters: { id: TaskFilter; label: string }[] = [
   { id: "all", label: "全部" },
@@ -18,7 +18,7 @@ export function matchesFilter(task: TaskSummary, filter: TaskFilter) {
     case "active":
       return task.status === "starting" || task.status === "running";
     case "closed":
-      return isTerminal(task.status);
+      return isTaskTerminal(task.status);
     default:
       return true;
   }

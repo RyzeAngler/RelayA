@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build unix
 
 package localrpc_test
 
@@ -14,6 +14,7 @@ import (
 
 	"github.com/relaya/relaya/src/backend/infrastructure/inbound/localrpc"
 	"github.com/relaya/relaya/src/backend/pkg/localapi"
+	pkglocalrpc "github.com/relaya/relaya/src/backend/pkg/localrpc"
 )
 
 type testHandler struct{}
@@ -121,7 +122,7 @@ func TestServerAndClientExchangeJSONRPCOverUnixSocket(t *testing.T) {
 		t.Fatalf("NewRequest: %v", err)
 	}
 	var result map[string]string
-	if err := (localrpc.Client{Endpoint: endpoint}).Call(context.Background(), request, &result); err != nil {
+	if err := (pkglocalrpc.Client{Endpoint: endpoint}).Call(context.Background(), request, &result); err != nil {
 		t.Fatalf("Call: %v", err)
 	}
 	if result["display_name"] != "Alice" {

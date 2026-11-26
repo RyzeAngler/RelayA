@@ -12,6 +12,7 @@ import (
 	"github.com/relaya/relaya/src/backend/domain/identity"
 	"github.com/relaya/relaya/src/backend/domain/result"
 	"github.com/relaya/relaya/src/backend/domain/wire"
+	"github.com/relaya/relaya/src/backend/infrastructure/outbound/filestore"
 )
 
 func TestResultArtifactDeliveryBlocksTaskResultUntilFileCompleteAck(t *testing.T) {
@@ -24,7 +25,7 @@ func TestResultArtifactDeliveryBlocksTaskResultUntilFileCompleteAck(t *testing.T
 	if err := os.WriteFile(path, []byte("completed result"), 0o600); err != nil {
 		t.Fatalf("write result file: %v", err)
 	}
-	artifacts, err := application.NewArtifactService(store, sourceDir, sourcePerson, collectorClock{now: now})
+	artifacts, err := application.NewArtifactService(store, filestore.New(), sourceDir, sourcePerson, collectorClock{now: now})
 	if err != nil {
 		t.Fatalf("NewArtifactService: %v", err)
 	}

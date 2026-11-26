@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build unix
 
 package provider
 
@@ -8,13 +8,6 @@ import (
 	"os/exec"
 	"syscall"
 )
-
-type processTree interface {
-	Attach(*exec.Cmd) error
-	Terminate() error
-	Kill() error
-	Close() error
-}
 
 type unixProcessTree struct {
 	pid int

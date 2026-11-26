@@ -50,6 +50,13 @@ const (
 )
 
 const (
+	// DirectionOutbound identifies a message queued for delivery to a remote Hub.
+	DirectionOutbound = "outbound"
+	// DirectionInbound identifies a message received from a remote Hub.
+	DirectionInbound = "inbound"
+)
+
+const (
 	// AckProcessed means the peer applied the message durably.
 	AckProcessed = "processed"
 	// AckDuplicate means the peer already applied this message ID.
@@ -85,7 +92,7 @@ func NewOutbound(peerHubID identity.HubID, messageType, aggregateID string, revi
 		ID:                string(identity.NewMessageID()),
 		PeerHubID:         peerHubID,
 		StreamKey:         StreamKey(peerHubID, aggregateID),
-		Direction:         "outbound",
+		Direction:         DirectionOutbound,
 		Type:              messageType,
 		AggregateID:       aggregateID,
 		AggregateRevision: revision,

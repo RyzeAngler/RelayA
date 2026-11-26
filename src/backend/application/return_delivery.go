@@ -5,10 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/relaya/relaya/src/backend/domain/identity"
+	"github.com/relaya/relaya/src/backend/domain/task"
 )
+
+// ClientKindCodex is the default MCP client kind when none is provided.
+const ClientKindCodex = "codex"
 
 // ClientBinding belongs only to the originating Hub and never enters task wire payloads.
 type ClientBinding struct {
@@ -59,31 +65,79 @@ type TaskCreationRecord struct {
 	TaskID           identity.TaskID
 }
 
-// ReturnRepository participates in the task transaction for bindings and outbox.
-type ReturnRepository interface {
+// TaskCreationRepository tracks MCP business-key task creation idempotency.
+type TaskCreationRepository interface {
 	FindCreation(context.Context, string, string) (TaskCreationRecord, bool, error)
 	SaveCreation(context.Context, TaskCreationRecord) error
+}
+
+// ReturnDeliveryRepository tracks client bindings and terminal return outbox items.
+type ReturnDeliveryRepository interface {
 	Bind(context.Context, ClientBinding) error
 	Binding(context.Context, identity.TaskID) (ClientBinding, bool, error)
+	EnqueueTerminal(context.Context, *task.Task) error
 	ListDue(context.Context, time.Time) ([]ReturnNotification, error)
 	Claim(context.Context, string, string, time.Time) (bool, error)
 	Update(context.Context, ReturnNotification) error
-	Acknowledge(context.Context, identity.TaskID, uint64, string, string) error
+	Acknowledge(context.Context, identity.TaskID, uint64, string, string, string) error
 	Status(context.Context, identity.TaskID) (*ReturnNotification, error)
+}
+
+// ReturnRepository participates in the task transaction for creation idempotency,
+// bindings, and terminal return outbox records.
+type ReturnRepository interface {
+	TaskCreationRepository
+	ReturnDeliveryRepository
 }
 
 // ReturnDeliveryService is the Hub-owned durable dispatcher.
 type ReturnDeliveryService struct {
-	tx      TransactionManager
-	adapter ReturnAdapter
-	clock   Clock
+	tx       TransactionManager
+	mu       sync.RWMutex
+	adapters map[string]ReturnAdapter
+	clock    Clock
+	logger   *slog.Logger
 }
 
-func NewReturnDeliveryService(tx TransactionManager, adapter ReturnAdapter, clock Clock) *ReturnDeliveryService {
+func NewReturnDeliveryService(tx TransactionManager, adapter ReturnAdapter, clock Clock, logger *slog.Logger) (*ReturnDeliveryService, error) {
+	if tx == nil || adapter == nil {
+		return nil, errors.New("return delivery service transaction manager and adapter are required")
+	}
 	if clock == nil {
 		clock = SystemClock{}
 	}
-	return &ReturnDeliveryService{tx: tx, adapter: adapter, clock: clock}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &ReturnDeliveryService{
+		tx:       tx,
+		adapters: map[string]ReturnAdapter{ClientKindCodex: adapter},
+		clock:    clock,
+		logger:   logger,
+	}, nil
+}
+
+// RegisterAdapter registers a client-specific ReturnAdapter keyed by client kind.
+func (s *ReturnDeliveryService) RegisterAdapter(clientKind string, adapter ReturnAdapter) {
+	kind := strings.TrimSpace(clientKind)
+	if kind == "" || adapter == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.adapters == nil {
+		s.adapters = make(map[string]ReturnAdapter)
+	}
+	s.adapters[kind] = adapter
+}
+
+func (s *ReturnDeliveryService) adapterFor(clientKind string) ReturnAdapter {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.adapters == nil {
+		return nil
+	}
+	return s.adapters[strings.TrimSpace(clientKind)]
 }
 
 func (s *ReturnDeliveryService) Run(ctx context.Context) error {
@@ -91,7 +145,7 @@ func (s *ReturnDeliveryService) Run(ctx context.Context) error {
 	defer ticker.Stop()
 	for {
 		if err := s.Dispatch(ctx); err != nil && ctx.Err() == nil {
-			slog.Warn("result return dispatch delayed", "error", err)
+			s.logger.Warn("result return dispatch delayed", "error", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -114,9 +168,17 @@ func (s *ReturnDeliveryService) Dispatch(ctx context.Context) error {
 	return deliveryErr
 }
 
-func (s *ReturnDeliveryService) deliver(ctx context.Context, repo ReturnRepository, item ReturnNotification) error {
+func (s *ReturnDeliveryService) deliver(ctx context.Context, repo ReturnDeliveryRepository, item ReturnNotification) error {
 	item.NextAttempt = s.clock.Now().Add(30 * time.Second)
-	capability, err := s.adapter.Check(ctx, item.Binding.ThreadID)
+	adapter := s.adapterFor(item.Binding.ClientKind)
+	if adapter == nil {
+		if item.State != "delivery_unknown" {
+			item.State = "blocked"
+		}
+		item.Reason = fmt.Sprintf("no return adapter registered for client kind %q", item.Binding.ClientKind)
+		return repo.Update(ctx, item)
+	}
+	capability, err := adapter.Check(ctx, item.Binding.ThreadID)
 	if err != nil || !capability.Available || item.Binding.ProfileRef != capability.ProfileRef {
 		if item.State != "delivery_unknown" {
 			item.State = "blocked"
@@ -126,7 +188,7 @@ func (s *ReturnDeliveryService) deliver(ctx context.Context, repo ReturnReposito
 			item.Reason = err.Error()
 		}
 		if capability.Available && item.Binding.ProfileRef != capability.ProfileRef {
-			item.Reason = "local Codex profile changed; original host binding requires verification"
+			item.Reason = "local client profile changed; original host binding requires verification"
 		}
 		return repo.Update(ctx, item)
 	}
@@ -134,7 +196,7 @@ func (s *ReturnDeliveryService) deliver(ctx context.Context, repo ReturnReposito
 	var receipt ReturnReceipt
 	reconciling := item.State == "delivery_unknown"
 	if item.State == "delivery_unknown" {
-		receipt, err = s.adapter.Lookup(ctx, request)
+		receipt, err = adapter.Lookup(ctx, request)
 	} else {
 		claimed, claimErr := repo.Claim(ctx, item.ID, item.State, item.NextAttempt)
 		if claimErr != nil || !claimed {
@@ -144,7 +206,7 @@ func (s *ReturnDeliveryService) deliver(ctx context.Context, repo ReturnReposito
 		item.State = "delivery_unknown"
 		item.ExpectedState = "delivery_unknown"
 		item.Attempts++
-		receipt, err = s.adapter.Enqueue(ctx, request)
+		receipt, err = adapter.Enqueue(ctx, request)
 	}
 	if err != nil && receipt.Reason == "" {
 		receipt.Reason = err.Error()

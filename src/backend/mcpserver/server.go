@@ -6,11 +6,11 @@ package mcpserver
 import (
 	"context"
 	"fmt"
-	"github.com/relaya/relaya/src/backend/pkg/localapi"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/relaya/relaya/src/backend/application"
+	"github.com/relaya/relaya/src/backend/pkg/localapi"
 )
 
 // HubClient is the only dependency the MCP protocol layer needs. The concrete

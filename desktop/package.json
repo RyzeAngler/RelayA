@@ -1,6 +1,6 @@
 {
   "name": "relaya-desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "RelayA desktop application",
   "author": "RelayA",
   "license": "PolyForm-Noncommercial-1.0.0",
@@ -8,7 +8,7 @@
   "main": "main.cjs",
   "scripts": {
     "dev": "electron .",
-    "test": "node --test provider-environment.test.cjs codex-plugin.test.cjs",
+    "test": "node --test ../tests/desktop/*.test.cjs",
     "package": "node ../scripts/package-desktop.mjs",
     "dist": "electron-builder"
   },
@@ -25,6 +25,8 @@
     },
     "files": [
       "main.cjs",
+      "hub-process.cjs",
+      "window-manager.cjs",
       "preload.cjs",
       "provider-environment.cjs",
       "codex-plugin.cjs"

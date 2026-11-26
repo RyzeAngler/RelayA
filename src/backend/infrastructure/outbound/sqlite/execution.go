@@ -3,14 +3,11 @@ package sqlite
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/relaya/relaya/src/backend/application"
 	"github.com/relaya/relaya/src/backend/domain/agent"
-	"github.com/relaya/relaya/src/backend/domain/contextbundle"
 	"github.com/relaya/relaya/src/backend/domain/identity"
 	"github.com/relaya/relaya/src/backend/domain/task"
 )
@@ -41,28 +38,20 @@ func (s *Store) LoadExecution(ctx context.Context, request application.DispatchR
 	if err != nil {
 		return application.ExecutionJob{}, err
 	}
-	workingDir := strings.TrimSpace(attempt.LocalWorkingDir)
-	if workingDir == "" {
-		return application.ExecutionJob{}, fmt.Errorf("agent %s has no local working directory: %w", request.AgentID, application.ErrLocalStateLost)
-	}
-	workingDir, err = filepath.Abs(workingDir)
-	if err != nil {
-		return application.ExecutionJob{}, fmt.Errorf("normalize execution working directory: %w", err)
-	}
-	info, err := os.Stat(workingDir)
-	if err != nil || !info.IsDir() {
-		return application.ExecutionJob{}, fmt.Errorf("execution working directory is unavailable: %s: %w", workingDir, application.ErrLocalStateLost)
+	artifactPaths := make(map[identity.ArtifactID]string)
+	for _, item := range bundle.Items {
+		if item.ArtifactID == nil {
+			continue
+		}
+		artifactValue, artifactErr := s.Repositories().Artifacts.Get(ctx, *item.ArtifactID)
+		if artifactErr != nil {
+			return application.ExecutionJob{}, fmt.Errorf("load artifact %s for execution: %w", *item.ArtifactID, artifactErr)
+		}
+		artifactPaths[*item.ArtifactID] = artifactValue.Path
 	}
 	timeout := time.Duration(taskValue.Execution.TimeoutSeconds) * time.Second
 	if timeout <= 0 {
 		timeout = 30 * time.Minute
-	}
-	prompt, err := buildExecutionPrompt(ctx, taskValue.Title, taskValue.Description, taskValue.ExpectedOutput, bundle, s.Repositories().Artifacts)
-	if err != nil {
-		return application.ExecutionJob{}, err
-	}
-	if prompt == "" {
-		return application.ExecutionJob{}, fmt.Errorf("task %s has no executable prompt", taskValue.ID)
 	}
 	var sessionValue *agent.Session
 	if attempt.SessionID != nil {
@@ -71,38 +60,21 @@ func (s *Store) LoadExecution(ctx context.Context, request application.DispatchR
 			return application.ExecutionJob{}, err
 		}
 	}
-	return application.ExecutionJob{TaskID: request.TaskID, AttemptID: request.AttemptID, AgentID: request.AgentID, Provider: agent.Provider(provider), Command: command, WorkingDir: workingDir, Prompt: prompt, Timeout: timeout, Session: sessionValue}, nil
-}
-
-func buildExecutionPrompt(ctx context.Context, title, description, expected string, bundle contextbundle.Bundle, artifacts application.ArtifactRepository) (string, error) {
-	sections := make([]string, 0, 8)
-	appendSection := func(label, value string) {
-		value = strings.TrimSpace(value)
-		if value != "" {
-			sections = append(sections, label+"\n"+value)
-		}
-	}
-	appendSection("Task title:", title)
-	appendSection("Task description:", description)
-	appendSection("Expected output:", expected)
-	appendSection("Context summary:", bundle.Summary)
-	for _, item := range bundle.Items {
-		value := strings.TrimSpace(item.Text)
-		if item.ArtifactID != nil {
-			artifactValue, err := artifacts.Get(ctx, *item.ArtifactID)
-			if err != nil {
-				return "", fmt.Errorf("load artifact %s for execution: %w", *item.ArtifactID, err)
-			}
-			value = strings.TrimSpace(value + "\nLocal artifact path: " + artifactValue.Path)
-		}
-		if value == "" && item.URI != "" {
-			value = item.URI
-		}
-		if value != "" {
-			sections = append(sections, fmt.Sprintf("Context %d - %s (%s):\n%s", item.Ordinal, item.Title, item.Kind, value))
-		}
-	}
-	return strings.Join(sections, "\n\n"), nil
+	return application.ExecutionJob{
+		TaskID:         request.TaskID,
+		AttemptID:      request.AttemptID,
+		AgentID:        request.AgentID,
+		Provider:       agent.Provider(provider),
+		Command:        command,
+		WorkingDir:     strings.TrimSpace(attempt.LocalWorkingDir),
+		Title:          taskValue.Title,
+		Description:    taskValue.Description,
+		ExpectedOutput: taskValue.ExpectedOutput,
+		Context:        bundle,
+		ArtifactPaths:  artifactPaths,
+		Timeout:        timeout,
+		Session:        sessionValue,
+	}, nil
 }
 
 func (s *Store) ListPendingExecutions(ctx context.Context) ([]application.DispatchRequest, error) {
@@ -196,11 +168,5 @@ func (s *Store) ReleaseExecution(ctx context.Context, attemptID identity.Attempt
 	}
 	return nil
 }
-
-var _ interface {
-	ClaimExecution(context.Context, application.DispatchRequest, string, time.Time, time.Duration) (bool, error)
-	RenewExecution(context.Context, identity.AttemptID, string, time.Time) error
-	ReleaseExecution(context.Context, identity.AttemptID, string) error
-} = (*Store)(nil)
 
 var _ application.ExecutionRepository = (*Store)(nil)

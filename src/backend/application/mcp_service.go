@@ -7,15 +7,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/google/uuid"
-	"github.com/relaya/relaya/src/backend/pkg/localapi"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/relaya/relaya/src/backend/domain/agent"
 	"github.com/relaya/relaya/src/backend/domain/contextbundle"
 	"github.com/relaya/relaya/src/backend/domain/identity"
 	"github.com/relaya/relaya/src/backend/domain/task"
+	"github.com/relaya/relaya/src/backend/pkg/localapi"
 )
 
 const (
@@ -28,26 +29,58 @@ const (
 // boundary in the application layer means MCP and Desktop share use cases,
 // while the protocol process remains stateless and transport-focused.
 type MCPService struct {
-	repo          DesktopRepository
-	tasks         *TaskService
-	artifacts     ArtifactRegistrar
-	clock         Clock
-	returnAdapter ReturnAdapter
+	repo           MCPReadRepository
+	tasks          MCPTaskCommands
+	artifacts      ArtifactRegistrar
+	files          ArtifactFileStore
+	returns        ReturnRepository
+	clock          Clock
+	mu             sync.RWMutex
+	returnAdapters map[string]ReturnAdapter
 }
 
 // NewMCPService constructs the narrow Agent collaboration facade.
-func NewMCPService(repo DesktopRepository, tasks *TaskService, artifacts ArtifactRegistrar, clock Clock) (*MCPService, error) {
-	if repo == nil || tasks == nil || artifacts == nil {
+func NewMCPService(repo MCPReadRepository, tasks MCPTaskCommands, artifacts ArtifactRegistrar, files ArtifactFileStore, returns ReturnRepository, clock Clock) (*MCPService, error) {
+	if repo == nil || tasks == nil || artifacts == nil || files == nil || returns == nil {
 		return nil, fmt.Errorf("MCP service dependencies are required")
 	}
 	if clock == nil {
 		clock = SystemClock{}
 	}
-	return &MCPService{repo: repo, tasks: tasks, artifacts: artifacts, clock: clock}, nil
+	return &MCPService{repo: repo, tasks: tasks, artifacts: artifacts, files: files, returns: returns, clock: clock}, nil
 }
 
-// SetReturnAdapter configures the local host adapter before serving requests.
-func (s *MCPService) SetReturnAdapter(adapter ReturnAdapter) { s.returnAdapter = adapter }
+// SetReturnAdapter configures the default Codex host adapter before serving requests.
+func (s *MCPService) SetReturnAdapter(adapter ReturnAdapter) {
+	s.RegisterReturnAdapter(ClientKindCodex, adapter)
+}
+
+// RegisterReturnAdapter registers a client-specific ReturnAdapter keyed by client kind.
+func (s *MCPService) RegisterReturnAdapter(clientKind string, adapter ReturnAdapter) {
+	kind := strings.TrimSpace(clientKind)
+	if kind == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if adapter == nil {
+		delete(s.returnAdapters, kind)
+		return
+	}
+	if s.returnAdapters == nil {
+		s.returnAdapters = make(map[string]ReturnAdapter)
+	}
+	s.returnAdapters[kind] = adapter
+}
+
+func (s *MCPService) returnAdapterFor(clientKind string) ReturnAdapter {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.returnAdapters == nil {
+		return nil
+	}
+	return s.returnAdapters[strings.TrimSpace(clientKind)]
+}
 
 // Profile returns the local Hub identity visible to an MCP client.
 func (s *MCPService) Profile(ctx context.Context) (LocalNodeView, error) {
@@ -78,10 +111,12 @@ func (s *MCPService) Agents(ctx context.Context, input MCPAgentsInput) (MCPAgent
 	if err != nil {
 		return MCPAgentsResult{}, err
 	}
-	if input.AgentType != "" && input.AgentType != "codex" && input.AgentType != "claude" {
-		return MCPAgentsResult{}, fmt.Errorf("unsupported agent type: %w", ErrInvalidArgument)
+	if input.AgentType != "" {
+		if _, ok := agent.ParseExternalType(input.AgentType); !ok {
+			return MCPAgentsResult{}, fmt.Errorf("unsupported agent type: %w", ErrInvalidArgument)
+		}
 	}
-	items, err := s.repo.ListLocalAgents(ctx, deviceID, input.AgentType, input.IncludeCapability)
+	items, err := s.repo.ListLocalAgents(ctx, deviceID, input.AgentType, input.IncludeCapabilities)
 	if err != nil {
 		return MCPAgentsResult{}, err
 	}
@@ -103,7 +138,7 @@ func (s *MCPService) Delegate(ctx context.Context, input MCPDelegateInput) (MCPT
 	if err != nil {
 		return MCPTaskCreated{}, err
 	}
-	provider, err := parseMCPProvider(input.PreferredProvider)
+	provider, err := ParseMCPProvider(input.PreferredProvider)
 	if err != nil {
 		return MCPTaskCreated{}, err
 	}
@@ -113,14 +148,23 @@ func (s *MCPService) Delegate(ctx context.Context, input MCPDelegateInput) (MCPT
 		preferredAgentID = &converted
 	}
 
-	binding := &ClientBinding{ID: uuid.NewString(), ClientKind: "codex", Mode: "query_only", Reason: "Codex call metadata threadId is missing"}
 	caller := localapi.CallerFromContext(ctx)
-	binding.ThreadID = caller.ThreadID
-	binding.CallID = caller.CallID
+	clientKind := strings.TrimSpace(caller.ClientKind)
+	if clientKind == "" {
+		clientKind = ClientKindCodex
+	}
+	binding := &ClientBinding{
+		ID:         uuid.NewString(),
+		ClientKind: clientKind,
+		ThreadID:   caller.ThreadID,
+		CallID:     caller.CallID,
+		Mode:       "query_only",
+		Reason:     "client call metadata threadId is missing",
+	}
 	if caller.ThreadID != "" {
-		binding.Reason = "original Codex host is not configured or verified"
-		if s.returnAdapter != nil {
-			capability, checkErr := s.returnAdapter.Check(ctx, caller.ThreadID)
+		binding.Reason = "original client host is not configured or verified"
+		if adapter := s.returnAdapterFor(clientKind); adapter != nil {
+			capability, checkErr := adapter.Check(ctx, caller.ThreadID)
 			binding.ProfileRef = capability.ProfileRef
 			binding.Reason = capability.Reason
 			if checkErr != nil {
@@ -141,7 +185,7 @@ func (s *MCPService) Delegate(ctx context.Context, input MCPDelegateInput) (MCPT
 		}
 		hash := sha256.Sum256(encoded)
 		creation = &TaskCreationRecord{Scope: string(personID) + "/" + string(deviceID) + "/" + caller.ThreadID, Key: key, Hash: hex.EncodeToString(hash[:])}
-		existing, found, err := s.tasks.tx.Repositories().Returns.FindCreation(ctx, creation.Scope, creation.Key)
+		existing, found, err := s.returns.FindCreation(ctx, creation.Scope, creation.Key)
 		if err != nil {
 			return MCPTaskCreated{}, err
 		}
@@ -181,21 +225,15 @@ func (s *MCPService) Delegate(ctx context.Context, input MCPDelegateInput) (MCPT
 	}
 	// A concurrent retry may have committed first. Remove only this call's unbound files.
 	for _, id := range registeredArtifactIDs {
-		value, loadErr := s.tasks.tx.Repositories().Artifacts.Get(ctx, id)
-		if loadErr != nil {
-			return MCPTaskCreated{}, loadErr
-		}
-		if value.TaskID == nil {
-			if err := s.artifacts.DeleteLocal(ctx, id); err != nil {
-				return MCPTaskCreated{}, err
-			}
+		if err := s.artifacts.DeleteLocalIfUnbound(ctx, id); err != nil {
+			return MCPTaskCreated{}, err
 		}
 	}
 	return s.createdResponse(ctx, created)
 }
 
 func (s *MCPService) createdResponse(ctx context.Context, created *task.Task) (MCPTaskCreated, error) {
-	binding, found, err := s.tasks.tx.Repositories().Returns.Binding(ctx, created.ID)
+	binding, found, err := s.returns.Binding(ctx, created.ID)
 	if err != nil {
 		return MCPTaskCreated{}, err
 	}
@@ -304,13 +342,11 @@ func (s *MCPService) Task(ctx context.Context, input MCPTaskInput) (TaskDetailVi
 	if err != nil {
 		return TaskDetailView{}, err
 	}
-	repo := s.tasks.tx.Repositories().Returns
-
-	detail.ReturnDelivery, err = repo.Status(ctx, identity.TaskID(taskID))
+	detail.ReturnDelivery, err = s.returns.Status(ctx, identity.TaskID(taskID))
 	if detail.ReturnDelivery != nil {
 		caller := localapi.CallerFromContext(ctx)
 		binding := detail.ReturnDelivery.Binding
-		detail.ReturnDelivery.CanAcknowledge = caller.ClientKind == "codex" && caller.ThreadID != "" && binding.ClientKind == "codex" && binding.ThreadID == caller.ThreadID
+		detail.ReturnDelivery.CanAcknowledge = caller.ClientKind != "" && caller.ThreadID != "" && binding.ClientKind == caller.ClientKind && binding.ThreadID == caller.ThreadID
 	}
 	return detail, err
 }
@@ -381,18 +417,14 @@ func (s *MCPService) Cancel(ctx context.Context, input MCPTaskInput) (TaskDetail
 	return s.repo.GetTaskDetail(ctx, current.ID, personID, false)
 }
 
-func parseMCPProvider(value string) (*agent.Provider, error) {
+// ParseMCPProvider maps an external MCP provider name to a domain provider.
+func ParseMCPProvider(value string) (*agent.Provider, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return nil, nil
 	}
-	var provider agent.Provider
-	switch value {
-	case string(agent.ProviderCodex):
-		provider = agent.ProviderCodex
-	case "claude":
-		provider = agent.ProviderClaudeCode
-	default:
+	provider, ok := agent.ParseExternalType(value)
+	if !ok {
 		return nil, fmt.Errorf("unsupported preferred_provider: %w", ErrInvalidArgument)
 	}
 	return &provider, nil

@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/ecdh"
 	"crypto/ed25519"
+	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -14,16 +15,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"time"
-
-	"crypto/hkdf"
 
 	"github.com/relaya/relaya/src/backend/domain/identity"
 )
 
+// ErrPeerIdentityChanged indicates a previously trusted Hub presented a different Ed25519 public key.
 var ErrPeerIdentityChanged = errors.New("peer identity changed")
 
-const maxHandshakeFrameSize = 64 * 1024
+const (
+	maxHandshakeFrameSize = 64 * 1024
+	x25519PublicKeySize   = 32
+)
 
 type helloFields struct {
 	Version            string `json:"version"`
@@ -39,9 +43,15 @@ type helloFields struct {
 	SentAt             string `json:"sent_at"`
 }
 
-const x25519PublicKeySize = 32
+type handshakeResult struct {
+	peerHello      Frame
+	peerHost       string
+	peerPort       int
+	peerAppVersion string
+	secure         *SecureCodec
+}
 
-func (v frame) signedHelloBytes() ([]byte, error) {
+func (v Frame) signedHelloBytes() ([]byte, error) {
 	return json.Marshal(helloFields{
 		Version: v.Version, Type: v.Type, HubID: v.HubID, Host: v.Host, Port: v.Port,
 		AppVersion: v.AppVersion, Nonce: v.Nonce, Challenge: v.Challenge,
@@ -50,8 +60,19 @@ func (v frame) signedHelloBytes() ([]byte, error) {
 	})
 }
 
+// ValidateNetworkSecret verifies that key is a 256-bit hex-encoded secret.
+func ValidateNetworkSecret(key string) error {
+	if len(key) != 64 {
+		return fmt.Errorf("%w: connection key must be a 256-bit secret encoded as 64 hexadecimal characters", ErrInvalidKey)
+	}
+	if _, err := hex.DecodeString(key); err != nil {
+		return fmt.Errorf("%w: connection key must contain only hexadecimal characters", ErrInvalidKey)
+	}
+	return nil
+}
+
 func networkSecretBytes(value string) ([]byte, error) {
-	if err := validateNetworkSecret(value); err != nil {
+	if err := ValidateNetworkSecret(value); err != nil {
 		return nil, err
 	}
 	decoded, err := hex.DecodeString(value)
@@ -61,7 +82,8 @@ func networkSecretBytes(value string) ([]byte, error) {
 	return decoded, nil
 }
 
-func membershipProof(secret string, value frame) (string, error) {
+// MembershipProof computes the HMAC-SHA256 network membership proof for a hello frame.
+func MembershipProof(secret string, value Frame) (string, error) {
 	key, err := networkSecretBytes(secret)
 	if err != nil {
 		return "", err
@@ -77,7 +99,8 @@ func membershipProof(secret string, value frame) (string, error) {
 	return hex.EncodeToString(mac.Sum(nil)), nil
 }
 
-func identitySignature(privateKey []byte, value frame) (string, error) {
+// IdentitySignature signs a hello frame transcript using the Hub's Ed25519 private key.
+func IdentitySignature(privateKey []byte, value Frame) (string, error) {
 	if len(privateKey) != ed25519.PrivateKeySize {
 		return "", errors.New("local identity private key has invalid length")
 	}
@@ -90,29 +113,22 @@ func identitySignature(privateKey []byte, value frame) (string, error) {
 }
 
 func validateIdentity(value identity.KeyPair) error {
-	if len(value.PrivateKey) != ed25519.PrivateKeySize || len(value.PublicKey) != ed25519.PublicKeySize {
-		return errors.New("installation identity key material has invalid length")
-	}
-	privateKey := ed25519.PrivateKey(value.PrivateKey)
-	publicKey, ok := privateKey.Public().(ed25519.PublicKey)
-	if !ok || !bytes.Equal(publicKey, value.PublicKey) {
-		return errors.New("installation identity public key does not match private key")
-	}
-	return nil
+	return identity.ValidateKeyPair(value)
 }
 
-func validateHello(value frame, protocolVersion string) error {
+func validateHello(value Frame, protocolVersion string) error {
 	if value.Magic != "RelayA" || value.Version != protocolVersion || value.Type != "hello" || value.HubID == "" || value.Host == "" || value.Port < 1 || value.Port > 65535 || value.Nonce == "" || value.IdentityPublicKey == "" || value.EphemeralPublicKey == "" || value.MembershipProof == "" || value.Signature == "" {
 		return errors.New("hello frame fields are invalid")
 	}
-	if _, err := time.Parse(time.RFC3339Nano, value.SentAt); err != nil {
+	sentAt, err := time.Parse(time.RFC3339Nano, value.SentAt)
+	if err != nil {
 		return fmt.Errorf("hello timestamp is invalid: %w", err)
 	}
-	if sentAt, err := time.Parse(time.RFC3339Nano, value.SentAt); err != nil || time.Since(sentAt) > handshakeWindow || time.Until(sentAt) > handshakeWindow {
+	if time.Since(sentAt) > HandshakeWindow || time.Until(sentAt) > HandshakeWindow {
 		return errors.New("hello frame is outside the handshake time window")
 	}
 	publicKey, err := hex.DecodeString(value.IdentityPublicKey)
-	if err != nil || len(publicKey) != ed25519.PublicKeySize {
+	if err != nil || identity.ValidatePublicKey(publicKey) != nil {
 		return errors.New("hello identity public key is invalid")
 	}
 	ephemeralKey, err := hex.DecodeString(value.EphemeralPublicKey)
@@ -122,7 +138,8 @@ func validateHello(value frame, protocolVersion string) error {
 	return nil
 }
 
-func authenticateHello(secret string, value frame, protocolVersion string) ([]byte, error) {
+// AuthenticateHello validates hello freshness, HMAC membership proof, and Ed25519 signature.
+func AuthenticateHello(secret string, value Frame, protocolVersion string) ([]byte, error) {
 	if err := validateHello(value, protocolVersion); err != nil {
 		return nil, err
 	}
@@ -130,7 +147,7 @@ func authenticateHello(secret string, value frame, protocolVersion string) ([]by
 	if err != nil {
 		return nil, fmt.Errorf("decode peer identity public key: %w", err)
 	}
-	expectedProof, err := membershipProof(secret, value)
+	expectedProof, err := MembershipProof(secret, value)
 	if err != nil {
 		return nil, err
 	}
@@ -148,65 +165,203 @@ func authenticateHello(secret string, value frame, protocolVersion string) ([]by
 	return publicKey, nil
 }
 
-func readHandshakeFrame(reader *bufio.Reader) (frame, error) {
+func readHandshakeFrame(reader *bufio.Reader) (Frame, error) {
 	line := make([]byte, 0, 4096)
 	for {
 		part, err := reader.ReadSlice('\n')
 		if len(line)+len(part) > maxHandshakeFrameSize {
-			return frame{}, errors.New("hello frame exceeds the maximum size")
+			return Frame{}, errors.New("hello frame exceeds the maximum size")
 		}
 		line = append(line, part...)
 		if err == bufio.ErrBufferFull {
 			continue
 		}
 		if err != nil {
-			return frame{}, err
+			return Frame{}, err
 		}
-		var value frame
+		var value Frame
 		if err := json.Unmarshal(bytes.TrimSpace(line), &value); err != nil {
-			return frame{}, fmt.Errorf("decode hello frame: %w", err)
+			return Frame{}, fmt.Errorf("decode hello frame: %w", err)
 		}
 		return value, nil
 	}
 }
 
-func (m *Manager) newHello(challenge string, ephemeral *ecdh.PrivateKey, secret string) (frame, *ecdh.PrivateKey, error) {
+func (m *Manager) performHandshake(ctx context.Context, conn net.Conn, reader *bufio.Reader, encoder *json.Encoder, outbound bool, remote *Beacon, key string, localIdentity identity.KeyPair) (*handshakeResult, error) {
+	localHello, localEphemeral, err := m.newHello("", nil, key)
+	if err != nil {
+		return nil, err
+	}
+	if outbound {
+		if err := encoder.Encode(localHello); err != nil {
+			return nil, err
+		}
+	}
+	incoming, err := readHandshakeFrame(reader)
+	if err != nil || incoming.HubID == m.config.HubID {
+		return nil, errors.New("invalid peer hello")
+	}
+	if remote != nil && remote.HubID != incoming.HubID {
+		return nil, errors.New("peer hello hub mismatch")
+	}
+	if _, err := m.authenticateAndTrust(ctx, key, incoming); err != nil {
+		return nil, err
+	}
+	peerHello := incoming
+	var confirmation Frame
+	if outbound {
+		if peerHello.Challenge != localHello.Nonce {
+			return nil, errors.New("peer challenge mismatch")
+		}
+		confirmation, err = m.buildConfirmation(localHello, peerHello.Nonce, key, localIdentity.PrivateKey)
+		if err != nil {
+			return nil, err
+		}
+		if err := encoder.Encode(confirmation); err != nil {
+			return nil, err
+		}
+		if confirmation.HubID != localHello.HubID || confirmation.Challenge != peerHello.Nonce || !sameHelloIdentity(confirmation, localHello) || confirmation.Nonce == "" {
+			return nil, errors.New("invalid outbound confirmation")
+		}
+	} else {
+		if peerHello.Challenge != "" {
+			return nil, errors.New("unexpected challenge on initial peer hello")
+		}
+		localHello.Challenge = peerHello.Nonce
+		localHello.MembershipProof, err = MembershipProof(key, localHello)
+		if err != nil {
+			return nil, err
+		}
+		localHello.Signature, err = IdentitySignature(localIdentity.PrivateKey, localHello)
+		if err != nil {
+			return nil, err
+		}
+		if err := encoder.Encode(localHello); err != nil {
+			return nil, err
+		}
+		confirmation, err = readHandshakeFrame(reader)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := m.authenticateAndTrust(ctx, key, confirmation); err != nil {
+			return nil, err
+		}
+		if confirmation.HubID != peerHello.HubID || confirmation.Challenge != localHello.Nonce || !sameHelloIdentity(confirmation, peerHello) || confirmation.Nonce == "" {
+			return nil, errors.New("invalid peer confirmation")
+		}
+	}
+
+	peerHost, peerPort, peerAppVersion := peerHello.Host, peerHello.Port, peerHello.AppVersion
+	if remote != nil {
+		if peerHost == "" {
+			peerHost = remote.Host
+		}
+		if peerPort == 0 {
+			peerPort = remote.Port
+		}
+		if peerAppVersion == "" {
+			peerAppVersion = remote.AppVersion
+		}
+	}
+	initiator, responder := peerHello, localHello
+	if outbound {
+		initiator, responder = localHello, peerHello
+	}
+	peerEphemeral, err := parseEphemeralPublicKey(peerHello)
+	if err != nil {
+		return nil, err
+	}
+	shared, err := localEphemeral.ECDH(peerEphemeral)
+	if err != nil {
+		return nil, err
+	}
+	sessionKey, err := DeriveSessionKey(key, shared, initiator, responder, confirmation)
+	if err != nil {
+		return nil, err
+	}
+	secure, err := NewSecureCodec(sessionKey, m.config.HubID, peerHello.HubID, m.config.ProtocolVersion, conn)
+	if err != nil {
+		return nil, err
+	}
+	return &handshakeResult{
+		peerHello:      peerHello,
+		peerHost:       peerHost,
+		peerPort:       peerPort,
+		peerAppVersion: peerAppVersion,
+		secure:         secure,
+	}, nil
+}
+
+func (m *Manager) buildConfirmation(localHello Frame, peerNonce, key string, privateKey []byte) (Frame, error) {
+	confirmation := localHello
+	nonceBytes := make([]byte, 16)
+	if _, err := rand.Read(nonceBytes); err != nil {
+		return Frame{}, err
+	}
+	confirmation.Nonce = hex.EncodeToString(nonceBytes)
+	confirmation.Challenge = peerNonce
+	var err error
+	confirmation.MembershipProof, err = MembershipProof(key, confirmation)
+	if err != nil {
+		return Frame{}, err
+	}
+	confirmation.Signature, err = IdentitySignature(privateKey, confirmation)
+	if err != nil {
+		return Frame{}, err
+	}
+	return confirmation, nil
+}
+
+func (m *Manager) newHello(challenge string, ephemeral *ecdh.PrivateKey, secret string) (Frame, *ecdh.PrivateKey, error) {
 	if ephemeral == nil {
 		var err error
 		ephemeral, err = ecdh.X25519().GenerateKey(rand.Reader)
 		if err != nil {
-			return frame{}, nil, fmt.Errorf("generate ephemeral key: %w", err)
+			return Frame{}, nil, fmt.Errorf("generate ephemeral key: %w", err)
 		}
 	}
 	nonceBytes := make([]byte, 16)
 	if _, err := rand.Read(nonceBytes); err != nil {
-		return frame{}, nil, fmt.Errorf("generate handshake nonce: %w", err)
+		return Frame{}, nil, fmt.Errorf("generate handshake nonce: %w", err)
 	}
 	m.mu.RLock()
 	local := m.localIdentity
 	m.mu.RUnlock()
 	host, err := m.advertisedHost()
 	if err != nil {
-		return frame{}, nil, fmt.Errorf("resolve LAN advertised host: %w", err)
+		return Frame{}, nil, fmt.Errorf("resolve LAN advertised host: %w", err)
 	}
 	port, err := m.peerPort()
 	if err != nil {
-		return frame{}, nil, err
+		return Frame{}, nil, err
 	}
-	value := frame{Magic: "RelayA", Version: m.config.ProtocolVersion, Type: "hello", HubID: m.config.HubID, Host: host, Port: port, AppVersion: m.config.AppVersion, Nonce: hex.EncodeToString(nonceBytes), Challenge: challenge, IdentityPublicKey: hex.EncodeToString(local.PublicKey), EphemeralPublicKey: hex.EncodeToString(ephemeral.PublicKey().Bytes()), SentAt: time.Now().UTC().Format(time.RFC3339Nano)}
-	value.MembershipProof, err = membershipProof(secret, value)
-	if err != nil {
-		return frame{}, nil, err
+	value := Frame{
+		Magic:              "RelayA",
+		Version:            m.config.ProtocolVersion,
+		Type:               "hello",
+		HubID:              m.config.HubID,
+		Host:               host,
+		Port:               port,
+		AppVersion:         m.config.AppVersion,
+		Nonce:              hex.EncodeToString(nonceBytes),
+		Challenge:          challenge,
+		IdentityPublicKey:  hex.EncodeToString(local.PublicKey),
+		EphemeralPublicKey: hex.EncodeToString(ephemeral.PublicKey().Bytes()),
+		SentAt:             time.Now().UTC().Format(time.RFC3339Nano),
 	}
-	value.Signature, err = identitySignature(local.PrivateKey, value)
+	value.MembershipProof, err = MembershipProof(secret, value)
 	if err != nil {
-		return frame{}, nil, err
+		return Frame{}, nil, err
+	}
+	value.Signature, err = IdentitySignature(local.PrivateKey, value)
+	if err != nil {
+		return Frame{}, nil, err
 	}
 	return value, ephemeral, nil
 }
 
-func (m *Manager) authenticateAndTrust(ctx context.Context, secret string, value frame) ([]byte, error) {
-	publicKey, err := authenticateHello(secret, value, m.config.ProtocolVersion)
+func (m *Manager) authenticateAndTrust(ctx context.Context, secret string, value Frame) ([]byte, error) {
+	publicKey, err := AuthenticateHello(secret, value, m.config.ProtocolVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -223,13 +378,15 @@ func (m *Manager) authenticateAndTrust(ctx context.Context, secret string, value
 	return publicKey, nil
 }
 
-func deriveSessionKey(secret string, shared []byte, initiator, responder, confirmation frame) ([]byte, error) {
+// DeriveSessionKey derives a 256-bit symmetric session key bound to the full
+// three-frame handshake transcript and the shared network secret.
+func DeriveSessionKey(secret string, shared []byte, initiator, responder, confirmation Frame) ([]byte, error) {
 	secretBytes, err := networkSecretBytes(secret)
 	if err != nil {
 		return nil, err
 	}
 	transcript := bytes.NewBufferString("relaya-session-v2\x00")
-	for _, value := range []frame{initiator, responder, confirmation} {
+	for _, value := range []Frame{initiator, responder, confirmation} {
 		fields, err := value.signedHelloBytes()
 		if err != nil {
 			return nil, fmt.Errorf("encode session transcript: %w", err)
@@ -250,7 +407,7 @@ func deriveSessionKey(secret string, shared []byte, initiator, responder, confir
 	return key, nil
 }
 
-func parseEphemeralPublicKey(value frame) (*ecdh.PublicKey, error) {
+func parseEphemeralPublicKey(value Frame) (*ecdh.PublicKey, error) {
 	encoded, err := hex.DecodeString(value.EphemeralPublicKey)
 	if err != nil {
 		return nil, fmt.Errorf("decode peer ephemeral public key: %w", err)
@@ -258,11 +415,6 @@ func parseEphemeralPublicKey(value frame) (*ecdh.PublicKey, error) {
 	return ecdh.X25519().NewPublicKey(encoded)
 }
 
-func sameHelloIdentity(left, right frame) bool {
+func sameHelloIdentity(left, right Frame) bool {
 	return left.HubID == right.HubID && left.IdentityPublicKey == right.IdentityPublicKey && left.EphemeralPublicKey == right.EphemeralPublicKey
-}
-
-func validHello(key string, value frame, protocolVersion string) bool {
-	_, err := authenticateHello(key, value, protocolVersion)
-	return err == nil
 }

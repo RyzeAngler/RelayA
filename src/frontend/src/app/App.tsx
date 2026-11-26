@@ -12,6 +12,7 @@ import { Tooltip } from "@base-ui/react/tooltip";
 import { useQuery } from "@tanstack/react-query";
 import { Network, Settings, Sparkles } from "lucide-react";
 import { Toaster } from "sonner";
+import { useShallow } from "zustand/react/shallow";
 import { queries, useEventSync } from "../api/queries";
 import {
   Avatar,
@@ -43,7 +44,11 @@ const SettingsPage = lazy(() =>
     default: module.SettingsPage,
   })),
 );
-const NetworkDialog = lazy(() => import("../features/network/NetworkDialog"));
+const NetworkDialog = lazy(() =>
+  import("../features/network/NetworkDialog").then((module) => ({
+    default: module.NetworkDialog,
+  })),
+);
 const navigation: { page: Page; label: string }[] = [
   { page: "tasks", label: "任务" },
   { page: "team", label: "组织" },
@@ -53,9 +58,17 @@ type Destination = { page: Page; taskId?: string };
 
 export function App() {
   const { page, navigate, settingsDirty, openTask, setSettingsDirty } =
-    useWorkspace();
+    useWorkspace(
+      useShallow((state) => ({
+        page: state.page,
+        navigate: state.navigate,
+        settingsDirty: state.settingsDirty,
+        openTask: state.openTask,
+        setSettingsDirty: state.setSettingsDirty,
+      })),
+    );
   const node = useQuery(queries.node());
-  const live = useEventSync();
+  const isLiveSync = useEventSync();
   const [network, setNetwork] = useState<NetworkCenter | null>(null);
   const [networkLoaded, setNetworkLoaded] = useState(false);
   const [pendingNavigation, setPendingNavigation] =
@@ -131,7 +144,11 @@ export function App() {
             <span
               className="service-status"
               title={
-                node.isError ? "本机连接异常" : live ? "实时同步" : "轮询同步"
+                node.isError
+                  ? "本机连接异常"
+                  : isLiveSync
+                    ? "实时同步"
+                    : "轮询同步"
               }
             >
               <Badge

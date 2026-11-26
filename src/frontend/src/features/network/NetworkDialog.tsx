@@ -2,109 +2,29 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Background,
-  BaseEdge,
-  getBezierPath,
   Controls,
-  Handle,
   MarkerType,
-  Position,
   ReactFlow,
   useNodesState,
-  type EdgeProps,
-  type NodeProps,
   type ReactFlowInstance,
 } from "@xyflow/react";
-import {
-  ArrowLeft,
-  ArrowUpRight,
-  FileCode2,
-  Focus,
-  List,
-  Search,
-} from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Focus, List } from "lucide-react";
 import { queries } from "../../api/queries";
 import {
-  Avatar,
   Button,
   IconButton,
   Loading,
   Modal,
   QueryError,
-  TaskBadge,
 } from "../../components/ui";
+import { isTaskTerminal } from "../../lib/format";
 import { type NetworkCenter } from "../../state/workspace";
 import { buildNetwork, centerKey, type NetworkNode } from "./model";
+import { networkEdgeTypes, networkNodeTypes } from "./NetworkGraphElements";
+import { NetworkListView } from "./NetworkListView";
 import "@xyflow/react/dist/style.css";
 
-function RelationshipNode({ data }: NodeProps<NetworkNode>) {
-  return (
-    <div
-      className={`relationship-node ${data.central ? "central" : ""} ${data.kind}`}
-    >
-      {[Position.Left, Position.Right, Position.Top, Position.Bottom].flatMap(
-        (position) =>
-          (["source", "target"] as const).map((type) => (
-            <Handle
-              key={`${type}-${position}`}
-              id={`${type}-${position}`}
-              type={type}
-              position={position}
-              isConnectable={false}
-            />
-          )),
-      )}
-      {data.kind === "person" ? (
-        <Avatar name={data.title} src={data.person?.avatar_url} size="small" />
-      ) : (
-        <span className="network-task-icon">
-          <FileCode2 size={23} strokeWidth={1.6} />
-        </span>
-      )}
-      <div>
-        <strong>{data.title}</strong>
-        {data.task ? (
-          <TaskBadge status={data.task.status} />
-        ) : (
-          <small>{data.central ? "当前中心" : "成员"}</small>
-        )}
-      </div>
-    </div>
-  );
-}
-const nodeTypes = { relationship: RelationshipNode };
-
-function RelationshipEdge(props: EdgeProps) {
-  const [path, labelX, labelY] = getBezierPath(props);
-  return (
-    <>
-      <BaseEdge
-        id={props.id}
-        path={path}
-        markerEnd={props.markerEnd}
-        style={props.style}
-        label={props.label}
-        labelX={labelX}
-        labelY={labelY}
-        labelStyle={props.labelStyle}
-        labelShowBg={props.labelShowBg}
-        labelBgStyle={props.labelBgStyle}
-        labelBgPadding={props.labelBgPadding}
-        labelBgBorderRadius={props.labelBgBorderRadius}
-      />
-      <circle className="relationship-flow-dot" r="3" aria-hidden="true">
-        <animateMotion
-          dur="3s"
-          repeatCount="indefinite"
-          calcMode="linear"
-          path={path}
-        />
-      </circle>
-    </>
-  );
-}
-const edgeTypes = { relationship: RelationshipEdge };
-
-export default function NetworkDialog({
+export function NetworkDialog({
   center,
   onClose,
   onOpenTask,
@@ -119,7 +39,7 @@ export default function NetworkDialog({
   const [depth, setDepth] = useState(center?.kind === "task" ? 1 : 2);
   const [hovered, setHovered] = useState<string | null>(null);
   const [selection, setSelection] = useState<string | null>(null);
-  const [list, setList] = useState(false);
+  const [isListView, setIsListView] = useState(false);
   const [search, setSearch] = useState("");
   const [scope, setScope] = useState("all");
   const instance = useRef<ReactFlowInstance<NetworkNode> | null>(null);
@@ -134,42 +54,40 @@ export default function NetworkDialog({
         current.id !== local.data?.person.person_id,
     ),
   });
-  const openTask = onOpenTask;
+
   function resetView(next: NetworkCenter) {
     setCurrent(next);
     setDepth(next.kind === "task" ? 1 : 2);
-    setList(false);
+    setIsListView(false);
     setScope("all");
     setLimit(12);
     setSelection(null);
     setHovered(null);
     setSearch("");
   }
+
   useEffect(() => {
     if (center) {
       resetView(center);
       setHistory([]);
     }
   }, [center]);
+
   const identity =
     current?.kind === "person"
       ? current.id === local.data?.person.person_id
         ? local.data.person
         : member.data
       : undefined;
+
   const graph = useMemo(
     () =>
       current
         ? buildNetwork(
             (tasks.data ?? []).filter((task) => {
               if (current.kind === "task" || scope === "all") return true;
-              const ended = [
-                "completed",
-                "failed",
-                "cancelled",
-                "rejected",
-              ].includes(task.status);
-              return scope === "closed" ? ended : !ended;
+              const isEnded = isTaskTerminal(task.status);
+              return scope === "closed" ? isEnded : !isEnded;
             }),
             current,
             limit,
@@ -179,10 +97,12 @@ export default function NetworkDialog({
         : { nodes: [], edges: [], total: 0, shown: 0 },
     [tasks.data, current, limit, depth, identity, scope],
   );
+
   useEffect(() => {
     if (!graph.nodes.some((node) => node.id === selection)) setSelection(null);
     if (!graph.nodes.some((node) => node.id === hovered)) setHovered(null);
   }, [graph.nodes, selection, hovered]);
+
   const activeNode = [hovered, selection].find((id) =>
     graph.nodes.some((node) => node.id === id),
   );
@@ -202,16 +122,17 @@ export default function NetworkDialog({
         : "dimmed-edge"
       : "",
   }));
+
   const [nodes, setNodes, onNodesChange] = useNodesState<NetworkNode>([]);
   useEffect(() => {
     if (!current) return;
     const key = centerKey(current);
-    const changed = lastCenter.current !== key;
+    const hasChanged = lastCenter.current !== key;
     setNodes((old) =>
       graph.nodes.map((node) => ({
         ...node,
         selected: node.id === selection,
-        position: changed
+        position: hasChanged
           ? node.position
           : (old.find((item) => item.id === node.id)?.position ??
             node.position),
@@ -219,6 +140,7 @@ export default function NetworkDialog({
     );
     lastCenter.current = key;
   }, [graph.nodes, current, selection, setNodes]);
+
   const currentKey = current ? centerKey(current) : "";
   const visibleNodeIds = graph.nodes
     .map((node) => node.id)
@@ -232,6 +154,7 @@ export default function NetworkDialog({
     );
     return () => clearTimeout(timer);
   }, [currentKey, visibleNodeIds]);
+
   const focused =
     graph.nodes.find((node) => node.id === selection) ??
     graph.nodes.find((node) => node.data.central);
@@ -240,7 +163,7 @@ export default function NetworkDialog({
       .toLocaleLowerCase()
       .includes(search.trim().toLocaleLowerCase()),
   );
-  const describe = (node: NetworkNode) =>
+  const describeNode = (node: NetworkNode) =>
     node.data.task
       ? `${node.data.task.sender.display_name} 发起 · ${node.data.task.recipient.display_name} 执行`
       : `${graph.edges.filter((edge) => edge.source === node.id || edge.target === node.id).length} 条关联`;
@@ -249,6 +172,7 @@ export default function NetworkDialog({
     if (current) setHistory((items) => [...items, current]);
     resetView(next);
   };
+
   return (
     <Modal
       open={Boolean(center)}
@@ -319,9 +243,9 @@ export default function NetworkDialog({
             </select>
           </label>
           <IconButton
-            label={list ? "显示关系图" : "显示关联清单"}
-            aria-pressed={list}
-            onClick={() => setList(!list)}
+            label={isListView ? "显示关系图" : "显示关联清单"}
+            aria-pressed={isListView}
+            onClick={() => setIsListView(!isListView)}
           >
             <List />
           </IconButton>
@@ -346,43 +270,22 @@ export default function NetworkDialog({
       )}
       {tasks.isPending ? (
         <Loading />
-      ) : list ? (
-        <>
-          <label className="search-field network-search">
-            <Search size={17} />
-            <input
-              aria-label="查找网络节点"
-              placeholder="查找人物或任务"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          </label>
-          <div className="network-list">
-            {matches.map((node) => (
-              <button
-                type="button"
-                key={node.id}
-                className={`network-list-row ${selection === node.id ? "selected" : ""}`}
-                onClick={() => setSelection(node.id)}
-              >
-                <span>{node.data.kind === "person" ? "成员" : "任务"}</span>
-                <span className="network-list-label">
-                  <strong>{node.data.title}</strong>
-                  <small>{describe(node)}</small>
-                </span>
-                {node.data.task && <TaskBadge status={node.data.task.status} />}
-              </button>
-            ))}
-            {!matches.length && <p className="empty-inline">没有匹配的节点</p>}
-          </div>
-        </>
+      ) : isListView ? (
+        <NetworkListView
+          nodes={matches}
+          search={search}
+          selection={selection}
+          describeNode={describeNode}
+          onSearchChange={setSearch}
+          onSelect={setSelection}
+        />
       ) : (
         <div className="network-canvas">
           <ReactFlow<NetworkNode>
             nodes={nodes}
             edges={edges}
-            nodeTypes={nodeTypes}
-            edgeTypes={edgeTypes}
+            nodeTypes={networkNodeTypes}
+            edgeTypes={networkEdgeTypes}
             onNodesChange={onNodesChange}
             onInit={(value) => {
               instance.current = value;
@@ -441,7 +344,7 @@ export default function NetworkDialog({
             <strong>{focused.data.title}</strong>
           )}
           <span className="muted">
-            {focused && `${describe(focused)} · `}
+            {focused && `${describeNode(focused)} · `}
             {graph.shown} / {graph.total} 个任务
           </span>
         </div>
@@ -479,7 +382,7 @@ export default function NetworkDialog({
             <Button
               variant="primary"
               onClick={() => {
-                openTask(focused.data.task!.task_id);
+                onOpenTask(focused.data.task!.task_id);
                 onClose();
               }}
             >

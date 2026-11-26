@@ -1,0 +1,78 @@
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - depguard
+    - errorlint
+    - revive
+    - staticcheck
+  settings:
+    depguard:
+      rules:
+        domain-isolation:
+          files:
+            - "**/src/backend/domain/**"
+          deny:
+            - pkg: github.com/relaya/relaya/src/backend/application
+              desc: domain must not depend on application
+            - pkg: github.com/relaya/relaya/src/backend/infrastructure
+              desc: domain must not depend on infrastructure
+            - pkg: github.com/relaya/relaya/src/backend/platform
+              desc: domain must not depend on platform
+            - pkg: github.com/relaya/relaya/src/backend/mcpserver
+              desc: domain must not depend on mcpserver
+        platform-isolation:
+          files:
+            - "**/src/backend/platform/**"
+          deny:
+            - pkg: github.com/relaya/relaya/src/backend/application
+              desc: platform must not depend on application
+            - pkg: github.com/relaya/relaya/src/backend/infrastructure
+              desc: platform must not depend on infrastructure
+            - pkg: github.com/relaya/relaya/src/backend/mcpserver
+              desc: platform must not depend on mcpserver
+        application-purity:
+          files:
+            - "**/src/backend/application/**"
+            - "!**/src/backend/application/**/*_test.go"
+          deny:
+            - pkg: os
+              desc: application must access filesystem via injected port interfaces
+            - pkg: syscall
+              desc: application must not import syscall directly
+            - pkg: github.com/relaya/relaya/src/backend/infrastructure
+              desc: application must not depend on infrastructure adapters
+            - pkg: github.com/relaya/relaya/src/backend/platform
+              desc: application must depend on ports instead of concrete platform packages
+        mcpserver-isolation:
+          files:
+            - "**/src/backend/mcpserver/**"
+          deny:
+            - pkg: github.com/relaya/relaya/src/backend/infrastructure
+              desc: mcpserver must talk to Hub via pkg/localrpc, not infrastructure
+    revive:
+      rules:
+        - name: blank-imports
+        - name: context-as-argument
+        - name: dot-imports
+        - name: error-return
+        - name: error-strings
+        - name: exported
+          disabled: true
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: range
+        - name: receiver-naming
+        - name: time-naming
+        - name: unexported-return
+          disabled: true
+        - name: var-declaration
+        - name: var-naming
+          disabled: true
+
+formatters:
+  enable:
+    - gofmt
+    - goimports

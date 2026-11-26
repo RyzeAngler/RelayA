@@ -40,9 +40,37 @@ const (
 	MessageTaskFailed MessageType = "task.failed"
 	// MessageTaskSnapshot reconciles a task after a revision gap.
 	MessageTaskSnapshot MessageType = "task.snapshot"
+	// MessageFileOffer introduces an artifact file transfer.
+	MessageFileOffer MessageType = "file.offer"
+	// MessageFileChunk carries one offset-aligned artifact chunk.
+	MessageFileChunk MessageType = "file.chunk"
+	// MessageFileComplete finishes and verifies an artifact file transfer.
+	MessageFileComplete MessageType = "file.complete"
 	// MessageAck acknowledges durable processing.
 	MessageAck MessageType = "ack"
 )
+
+// IsFileMessage reports whether the message belongs to the artifact file protocol.
+func (t MessageType) IsFileMessage() bool {
+	switch t {
+	case MessageFileOffer, MessageFileChunk, MessageFileComplete:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsTaskMessage reports whether the message belongs to the task collaboration protocol.
+func (t MessageType) IsTaskMessage() bool {
+	switch t {
+	case MessageTaskCreate, MessageTaskAccept, MessageTaskReject, MessageTaskStart,
+		MessageTaskResult, MessageTaskCancelRequest, MessageTaskCancelled,
+		MessageTaskFailed, MessageTaskSnapshot:
+		return true
+	default:
+		return false
+	}
+}
 
 // NewEnvelope creates a versioned Hub protocol envelope.
 func NewEnvelope(from, to identity.HubID, messageType MessageType, aggregateID, traceID string, revision uint64, payload any, now time.Time) (wire.Envelope, error) {

@@ -13,8 +13,9 @@ RELAYA_EXTRA_ARGS ?=
 RELAYA_MAC_ARCHES ?= arm64,x64
 RELAYA_WINDOWS_ARCH ?= x64
 NPM ?= npm
+NODE ?= node
 
-.PHONY: deps backend mcp test build frontend-deps desktop-deps package-mac package-windows package codex-plugin
+.PHONY: deps backend mcp test test-go test-frontend test-desktop test-scripts fmt-check lint build frontend-deps desktop-deps package-mac package-windows package codex-plugin
 
 deps:
 	GOPROXY="$(GOPROXY)" $(GO) mod download
@@ -34,8 +35,37 @@ backend:
 mcp:
 	GOPROXY="$(GOPROXY)" $(GO) run ./src/backend/cmd/relay-mcp -ipc "$(RELAYA_IPC)"
 
-test:
-	GOPROXY="$(GOPROXY)" $(GO) test ./...
+test-go:
+	GOPROXY="$(GOPROXY)" $(GO) test -race ./... -count=1
+
+test-frontend:
+	$(NPM) --prefix src/frontend test
+
+test-desktop:
+	$(NPM) --prefix desktop test
+
+test-scripts:
+	$(NODE) --test tests/scripts/*.test.mjs
+
+test: test-go test-frontend test-desktop test-scripts
+
+fmt-check:
+	@unformatted=$$(gofmt -l src tests); \
+	if [ -n "$$unformatted" ]; then \
+		echo "Unformatted Go files:"; \
+		echo "$$unformatted"; \
+		exit 1; \
+	fi
+	$(NPM) --prefix src/frontend run format:check
+
+lint: fmt-check
+	GOPROXY="$(GOPROXY)" $(GO) vet ./...
+	@if command -v golangci-lint >/dev/null 2>&1; then \
+		golangci-lint run ./...; \
+	else \
+		echo "golangci-lint not installed; ran go vet instead"; \
+	fi
+	./src/frontend/node_modules/.bin/tsc -p src/frontend/tsconfig.test.json --noEmit
 
 build:
 	mkdir -p ./bin
@@ -57,4 +87,4 @@ package-windows: frontend-deps desktop-deps
 package: package-mac
 
 codex-plugin:
-	node scripts/package-codex-plugin.mjs
+	$(NODE) scripts/package-codex-plugin.mjs

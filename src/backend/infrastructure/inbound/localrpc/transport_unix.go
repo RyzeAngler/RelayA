@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build unix
 
 package localrpc
 
@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/relaya/relaya/src/backend/pkg/localapi"
+	pkglocalrpc "github.com/relaya/relaya/src/backend/pkg/localrpc"
 )
 
 type unixEndpointListener struct {
@@ -90,11 +91,6 @@ func cleanupEndpoint(listener net.Listener, endpoint string) {
 	_ = os.Remove(endpoint)
 }
 
-func dialEndpoint(ctx context.Context, endpoint string) (net.Conn, error) {
-	var dialer net.Dialer
-	return dialer.DialContext(ctx, "unix", endpoint)
-}
-
 func verifyEndpointOwner(info os.FileInfo) error {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
@@ -109,7 +105,7 @@ func verifyEndpointOwner(info os.FileInfo) error {
 func probeEndpoint(endpoint string) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
-	connection, err := dialEndpoint(ctx, endpoint)
+	connection, err := pkglocalrpc.DialEndpoint(ctx, endpoint)
 	if err != nil {
 		if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT) {
 			return false, nil

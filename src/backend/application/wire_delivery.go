@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand"
-	"strings"
 	"time"
 
 	"github.com/relaya/relaya/src/backend/domain/identity"
@@ -25,7 +24,7 @@ const (
 // another transport can be tested or introduced without changing task logic.
 type WireDeliveryService struct {
 	tx            TransactionManager
-	tasks         *TaskService
+	tasks         WireTaskApplier
 	transport     WireTransport
 	files         ArtifactTransfer
 	localHubID    identity.HubID
@@ -36,7 +35,7 @@ type WireDeliveryService struct {
 }
 
 // NewWireDeliveryService constructs the Hub-to-Hub delivery worker.
-func NewWireDeliveryService(tx TransactionManager, tasks *TaskService, transport WireTransport, files ArtifactTransfer, localHubID identity.HubID, localPersonID identity.PersonID, localDeviceID identity.DeviceID, clock Clock, logger *slog.Logger) (*WireDeliveryService, error) {
+func NewWireDeliveryService(tx TransactionManager, tasks WireTaskApplier, transport WireTransport, files ArtifactTransfer, localHubID identity.HubID, localPersonID identity.PersonID, localDeviceID identity.DeviceID, clock Clock, logger *slog.Logger) (*WireDeliveryService, error) {
 	if tx == nil || tasks == nil || transport == nil || files == nil {
 		return nil, fmt.Errorf("wire delivery service dependencies are required")
 	}
@@ -83,12 +82,13 @@ func (s *WireDeliveryService) dispatchDue(ctx context.Context) error {
 		return err
 	}
 	for _, message := range messages {
-		if message.Type == "task.create" || message.Type == "task.result" || message.Type == "task.snapshot" {
+		messageType := hubprotocol.MessageType(message.Type)
+		if messageType == hubprotocol.MessageTaskCreate || messageType == hubprotocol.MessageTaskResult || messageType == hubprotocol.MessageTaskSnapshot {
 			if err := s.files.EnqueueForTask(ctx, message.PeerHubID, identity.TaskID(message.AggregateID), message.Payload); err != nil {
 				return fmt.Errorf("enqueue artifacts for task %s: %w", message.AggregateID, err)
 			}
 		}
-		if message.Type == "task.result" || message.Type == "task.snapshot" {
+		if messageType == hubprotocol.MessageTaskResult || messageType == hubprotocol.MessageTaskSnapshot {
 			ready, readinessErr := s.files.ResultDeliveryReady(ctx, message.PeerHubID, message.Payload)
 			if readinessErr != nil {
 				return fmt.Errorf("check result artifacts for task %s: %w", message.AggregateID, readinessErr)
@@ -131,14 +131,16 @@ func (s *WireDeliveryService) handleInbound(ctx context.Context, envelope wire.E
 	if envelope.Version != hubprotocol.Version || envelope.ID == "" || envelope.Type == "" {
 		return fmt.Errorf("invalid Hub envelope version or identity")
 	}
-	if envelope.Type == "ack" {
+	messageType := hubprotocol.MessageType(envelope.Type)
+	if messageType == hubprotocol.MessageAck {
 		return s.handleAcknowledgement(ctx, envelope)
 	}
 	var acknowledgement wire.Ack
 	var err error
-	if strings.HasPrefix(envelope.Type, "file.") {
+	switch {
+	case messageType.IsFileMessage():
 		acknowledgement, err = s.files.ApplyInbound(ctx, envelope)
-	} else {
+	default:
 		acknowledgement, err = s.tasks.ApplyInboundTask(ctx, envelope, s.localPersonID, s.localDeviceID)
 	}
 	if err != nil {
@@ -159,7 +161,8 @@ func (s *WireDeliveryService) handleAcknowledgement(ctx context.Context, envelop
 	if err != nil {
 		return err
 	}
-	if message.Direction != "outbound" || message.PeerHubID != envelope.FromHubID || message.Type == "ack" {
+	messageType := hubprotocol.MessageType(message.Type)
+	if message.Direction != wire.DirectionOutbound || message.PeerHubID != envelope.FromHubID || messageType == hubprotocol.MessageAck {
 		return fmt.Errorf("acknowledgement %s does not belong to peer %s", acknowledgement.MessageID, envelope.FromHubID)
 	}
 	now := s.clock.Now()
@@ -169,7 +172,7 @@ func (s *WireDeliveryService) handleAcknowledgement(ctx context.Context, envelop
 			return err
 		}
 	case wire.AckRetryLater, wire.AckRevisionGap:
-		if acknowledgement.Status == wire.AckRevisionGap && strings.HasPrefix(message.Type, "task.") && message.Type != "task.snapshot" {
+		if acknowledgement.Status == wire.AckRevisionGap && messageType.IsTaskMessage() && messageType != hubprotocol.MessageTaskSnapshot {
 			if err := s.recoverTaskStream(ctx, message); err != nil {
 				return err
 			}
@@ -186,7 +189,7 @@ func (s *WireDeliveryService) handleAcknowledgement(ctx context.Context, envelop
 	default:
 		return fmt.Errorf("unsupported acknowledgement status %q", acknowledgement.Status)
 	}
-	if (acknowledgement.Status == wire.AckProcessed || acknowledgement.Status == wire.AckDuplicate) && message.Type == "task.create" {
+	if (acknowledgement.Status == wire.AckProcessed || acknowledgement.Status == wire.AckDuplicate) && messageType == hubprotocol.MessageTaskCreate {
 		if err := s.tasks.MarkDelivered(ctx, identity.TaskID(message.AggregateID), acknowledgement.AggregateRevision, string(envelope.FromHubID)); err != nil {
 			return fmt.Errorf("mark task %s delivered: %w", message.AggregateID, err)
 		}
@@ -212,7 +215,7 @@ func (s *WireDeliveryService) recoverTaskStream(ctx context.Context, rejected wi
 		}
 		keepMessageID := ""
 		for _, candidate := range messages {
-			if candidate.Direction != "outbound" || candidate.PeerHubID != rejected.PeerHubID || candidate.Type != "task.snapshot" || candidate.AggregateRevision != payload.Task.Revision {
+			if candidate.Direction != wire.DirectionOutbound || candidate.PeerHubID != rejected.PeerHubID || candidate.Type != string(hubprotocol.MessageTaskSnapshot) || candidate.AggregateRevision != payload.Task.Revision {
 				continue
 			}
 			switch candidate.Status {
@@ -224,7 +227,7 @@ func (s *WireDeliveryService) recoverTaskStream(ctx context.Context, rejected wi
 			}
 		}
 		if keepMessageID == "" {
-			snapshot := wire.NewOutbound(rejected.PeerHubID, "task.snapshot", rejected.AggregateID, payload.Task.Revision, encoded, s.clock.Now())
+			snapshot := wire.NewOutbound(rejected.PeerHubID, string(hubprotocol.MessageTaskSnapshot), rejected.AggregateID, payload.Task.Revision, encoded, s.clock.Now())
 			if err := repos.Wire.Insert(ctx, snapshot); err != nil {
 				return fmt.Errorf("insert task %s snapshot: %w", taskID, err)
 			}
@@ -242,7 +245,7 @@ func (s *WireDeliveryService) sendAcknowledgement(ctx context.Context, original 
 	if err != nil {
 		return err
 	}
-	envelope := wire.Envelope{Version: hubprotocol.Version, ID: string(identity.NewMessageID()), Type: "ack", FromHubID: s.localHubID, ToHubID: original.FromHubID, AggregateID: original.AggregateID, AggregateRevision: acknowledgement.AggregateRevision, SentAt: s.clock.Now().UTC(), Payload: payload}
+	envelope := wire.Envelope{Version: hubprotocol.Version, ID: string(identity.NewMessageID()), Type: string(hubprotocol.MessageAck), FromHubID: s.localHubID, ToHubID: original.FromHubID, AggregateID: original.AggregateID, AggregateRevision: acknowledgement.AggregateRevision, SentAt: s.clock.Now().UTC(), Payload: payload}
 	sendCtx, cancel := context.WithTimeout(ctx, wireSendTimeout)
 	defer cancel()
 	return s.transport.Send(sendCtx, original.FromHubID, envelope)

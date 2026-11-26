@@ -39,7 +39,7 @@ func (r returnRepository) Binding(ctx context.Context, id identity.TaskID) (appl
 	return value, err == nil, err
 }
 
-func (r returnRepository) enqueueTerminal(ctx context.Context, value *task.Task) error {
+func (r returnRepository) EnqueueTerminal(ctx context.Context, value *task.Task) error {
 	switch value.Status {
 	case task.StatusCompleted, task.StatusRejected, task.StatusFailed, task.StatusCancelled:
 	default:
@@ -93,11 +93,11 @@ func (r returnRepository) Update(ctx context.Context, value application.ReturnNo
 	_, err := r.db.ExecContext(ctx, `UPDATE return_outbox SET state=?,submission_id=?,reason=?,attempts=?,next_attempt_at=? WHERE id=? AND state=? AND state<>'retrieved'`, value.State, value.SubmissionID, value.Reason, value.Attempts, formatTime(value.NextAttempt), value.ID, value.ExpectedState)
 	return err
 }
-func (r returnRepository) Acknowledge(ctx context.Context, id identity.TaskID, revision uint64, thread, notificationID string) error {
-	if thread == "" {
+func (r returnRepository) Acknowledge(ctx context.Context, id identity.TaskID, revision uint64, clientKind, thread, notificationID string) error {
+	if clientKind == "" || thread == "" {
 		return application.ErrForbidden
 	}
-	result, err := r.db.ExecContext(ctx, `UPDATE return_outbox SET state='retrieved',reason='' WHERE task_id=? AND terminal_revision=? AND id=? AND binding_id IN(SELECT id FROM client_bindings WHERE task_id=? AND thread_id=? AND client_kind='codex')`, string(id), revision, notificationID, string(id), thread)
+	result, err := r.db.ExecContext(ctx, `UPDATE return_outbox SET state='retrieved',reason='' WHERE task_id=? AND terminal_revision=? AND id=? AND binding_id IN(SELECT id FROM client_bindings WHERE task_id=? AND client_kind=? AND thread_id=?)`, string(id), revision, notificationID, string(id), clientKind, thread)
 	if err != nil {
 		return err
 	}

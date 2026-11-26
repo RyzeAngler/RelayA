@@ -3,7 +3,6 @@
 package localrpc
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -25,7 +24,3 @@ func listenEndpoint(endpoint string) (net.Listener, error) {
 }
 
 func cleanupEndpoint(net.Listener, string) {}
-
-func dialEndpoint(ctx context.Context, endpoint string) (net.Conn, error) {
-	return winio.DialPipeContext(ctx, endpoint)
-}

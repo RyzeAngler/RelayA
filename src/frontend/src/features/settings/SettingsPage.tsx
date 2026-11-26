@@ -20,12 +20,12 @@ import {
   QueryError,
   Section,
 } from "../../components/ui";
-import { formatDate, shortId } from "../../lib/format";
+import { formatDate, formatShortId } from "../../lib/format";
 import { useWorkspace, type Page } from "../../state/workspace";
 import type { SettingsData } from "../../types/api";
 import { ConnectionSettings } from "./ConnectionSettings";
 
-function editable(settings: SettingsData) {
+function toEditableSettings(settings: SettingsData) {
   return {
     name: settings.profile.display_name,
     agentId: settings.default_agent_id ?? "",
@@ -70,22 +70,23 @@ function SettingsEditor({ settings }: { settings: SettingsData }) {
   const client = useQueryClient();
   const agents = useQuery(queries.agents());
   const [base, setBase] = useState(settings);
-  const [draft, setDraft] = useState(() => editable(settings));
-  const [connectionDirty, setConnectionDirty] = useState(false);
-  const [discard, setDiscard] = useState(false);
+  const [draft, setDraft] = useState(() => toEditableSettings(settings));
+  const [isConnectionDirty, setIsConnectionDirty] = useState(false);
+  const [isDiscardDialogOpen, setIsDiscardDialogOpen] = useState(false);
   const avatarInput = useRef<HTMLInputElement>(null);
   const setDirty = useWorkspace((state) => state.setSettingsDirty);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(editable(base));
+  const isDirty =
+    JSON.stringify(draft) !== JSON.stringify(toEditableSettings(base));
   useEffect(() => {
-    if (!dirty && settings.revision !== base.revision) {
+    if (!isDirty && settings.revision !== base.revision) {
       setBase(settings);
-      setDraft(editable(settings));
+      setDraft(toEditableSettings(settings));
     }
-  }, [settings, base.revision, dirty]);
+  }, [settings, base.revision, isDirty]);
   useEffect(() => {
-    setDirty(dirty || connectionDirty);
+    setDirty(isDirty || isConnectionDirty);
     return () => setDirty(false);
-  }, [dirty, connectionDirty, setDirty]);
+  }, [isDirty, isConnectionDirty, setDirty]);
   const update = <K extends keyof typeof draft>(
     key: K,
     value: (typeof draft)[K],
@@ -109,7 +110,7 @@ function SettingsEditor({ settings }: { settings: SettingsData }) {
       ),
     onSuccess: (result) => {
       setBase(result.settings);
-      setDraft(editable(result.settings));
+      setDraft(toEditableSettings(result.settings));
       client.setQueryData(queries.settings().queryKey, result.settings);
       void client.invalidateQueries({ queryKey: ["node"] });
       void client.invalidateQueries({ queryKey: ["agents"] });
@@ -125,8 +126,8 @@ function SettingsEditor({ settings }: { settings: SettingsData }) {
     onSuccess: (value) => {
       client.setQueryData(queries.settings().queryKey, value);
       setBase(value);
-      setDraft(editable(value));
-      setDiscard(false);
+      setDraft(toEditableSettings(value));
+      setIsDiscardDialogOpen(false);
       save.reset();
     },
   });
@@ -150,7 +151,7 @@ function SettingsEditor({ settings }: { settings: SettingsData }) {
       className="settings-stack"
       onSubmit={(event) => {
         event.preventDefault();
-        if (dirty && !save.isPending) save.mutate();
+        if (isDirty && !save.isPending) save.mutate();
       }}
     >
       <section className="surface profile-settings">
@@ -191,11 +192,11 @@ function SettingsEditor({ settings }: { settings: SettingsData }) {
         </label>
         <div className="profile-id">
           <span className="muted">成员 ID</span>
-          <code>{shortId(settings.profile.person_id)}</code>
+          <code>{formatShortId(settings.profile.person_id)}</code>
           <CopyButton value={settings.profile.person_id} />
         </div>
       </section>
-      <ConnectionSettings onDirtyChange={setConnectionDirty} />
+      <ConnectionSettings onDirtyChange={setIsConnectionDirty} />
       <div className="settings-columns">
         <Section
           title="执行与存储"
@@ -271,26 +272,28 @@ function SettingsEditor({ settings }: { settings: SettingsData }) {
       </div>
       <footer className="settings-footer">
         <span className="muted saved-at">
-          {dirty
+          {isDirty
             ? "有未保存的更改"
             : `上次保存 ${formatDate(settings.last_saved_at)}`}
         </span>
         <div className="button-row">
           <Button
-            disabled={!dirty || save.isPending}
-            onClick={() => setDiscard(true)}
+            disabled={!isDirty || save.isPending}
+            onClick={() => setIsDiscardDialogOpen(true)}
           >
             取消
           </Button>
           {save.isError && (
-            <Button onClick={() => setDiscard(true)}>载入最新设置</Button>
+            <Button onClick={() => setIsDiscardDialogOpen(true)}>
+              载入最新设置
+            </Button>
           )}
           <Button
             type="submit"
             variant="primary"
             busy={save.isPending}
             disabled={
-              !dirty ||
+              !isDirty ||
               !draft.name.trim() ||
               !draft.dataDirectory.trim() ||
               !draft.fileDirectory.trim()
@@ -322,11 +325,11 @@ function SettingsEditor({ settings }: { settings: SettingsData }) {
         </dl>
       </details>
       <Confirm
-        open={discard}
+        open={isDiscardDialogOpen}
         title="放弃未保存的设置？"
         description="将重新载入服务器上已保存的设置。"
         confirmLabel="放弃更改"
-        onClose={() => setDiscard(false)}
+        onClose={() => setIsDiscardDialogOpen(false)}
         busy={reload.isPending}
         onConfirm={() => reload.mutate()}
       />

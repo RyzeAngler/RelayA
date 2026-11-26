@@ -2,6 +2,7 @@ import { useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, Search, SlidersHorizontal, X } from "lucide-react";
 import { Menu } from "@base-ui/react/menu";
+import { useShallow } from "zustand/react/shallow";
 import { queries } from "../../api/queries";
 import {
   EmptyState,
@@ -35,7 +36,18 @@ export function TasksPage({
     expandedTask,
     revealTask,
     setTaskView,
-  } = useWorkspace();
+  } = useWorkspace(
+    useShallow((state) => ({
+      scope: state.scope,
+      filter: state.filter,
+      sort: state.sort,
+      search: state.search,
+      taskPage: state.taskPage,
+      expandedTask: state.expandedTask,
+      revealTask: state.revealTask,
+      setTaskView: state.setTaskView,
+    })),
+  );
   const scoped = useMemo(
     () =>
       selectTasks(
@@ -53,8 +65,8 @@ export function TasksPage({
     [tasks.data, node.data, scope, search, sort],
   );
   const visible = scoped.filter((task) => matchesFilter(task, filter));
-  const pages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
-  const page = Math.min(taskPage, pages);
+  const totalPages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  const page = Math.min(taskPage, totalPages);
   useEffect(() => {
     if (!revealTask || !tasks.data) return;
     const index = visible.findIndex((task) => task.task_id === revealTask);
@@ -207,7 +219,7 @@ export function TasksPage({
       )}
       <Pagination
         page={page}
-        pages={pages}
+        totalPages={totalPages}
         onChange={(next) => {
           setTaskView({ taskPage: next, expandedTask: null });
           window.scrollTo({ top: 0 });

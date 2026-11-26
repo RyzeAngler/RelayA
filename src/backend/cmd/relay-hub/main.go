@@ -21,7 +21,11 @@ import (
 
 	"github.com/relaya/relaya/src/backend/application"
 	"github.com/relaya/relaya/src/backend/infrastructure/inbound/localrpc"
+	"github.com/relaya/relaya/src/backend/infrastructure/inbound/mcprpc"
 	"github.com/relaya/relaya/src/backend/infrastructure/inbound/restapi"
+	"github.com/relaya/relaya/src/backend/infrastructure/outbound/codexreturn"
+	"github.com/relaya/relaya/src/backend/infrastructure/outbound/filestore"
+	"github.com/relaya/relaya/src/backend/infrastructure/outbound/lanadapter"
 	"github.com/relaya/relaya/src/backend/infrastructure/outbound/provider"
 	"github.com/relaya/relaya/src/backend/infrastructure/outbound/sqlite"
 	"github.com/relaya/relaya/src/backend/pkg/hubprotocol"
@@ -31,7 +35,7 @@ import (
 	"github.com/relaya/relaya/src/backend/platform/runtimepath"
 )
 
-const buildVersion = "0.1.0"
+var buildVersion = "0.2.0"
 
 type config struct {
 	dbPath            string
@@ -49,6 +53,15 @@ type config struct {
 	discoveryGroup    string
 	discoveryPort     int
 	codexReturnConfig string
+}
+
+type hubRuntime struct {
+	localServer    *localrpc.Server
+	restServer     *restapi.Server
+	queue          *application.ExecutionQueue
+	wireDelivery   *application.WireDeliveryService
+	returnDelivery *application.ReturnDeliveryService
+	lanManager     *lan.Manager
 }
 
 func main() {
@@ -75,7 +88,13 @@ func main() {
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	value := config{codexReturnConfig: *codexReturnConfig, dbPath: *dbPath, ipcPath: *ipcPath, httpAddress: *httpAddress, apiToken: *apiToken, allowedOrigin: *allowedOrigin, dataDir: *dataDir, fileDir: *fileDir, staticDir: *staticDir, displayName: *displayName, relayaName: *relayaName, peerAddress: *peerAddress, advertiseHost: *advertiseHost, discoveryGroup: *discoveryGroup, discoveryPort: *discoveryPort}
+	value := config{
+		codexReturnConfig: *codexReturnConfig, dbPath: *dbPath, ipcPath: *ipcPath,
+		httpAddress: *httpAddress, apiToken: *apiToken, allowedOrigin: *allowedOrigin,
+		dataDir: *dataDir, fileDir: *fileDir, staticDir: *staticDir,
+		displayName: *displayName, relayaName: *relayaName, peerAddress: *peerAddress,
+		advertiseHost: *advertiseHost, discoveryGroup: *discoveryGroup, discoveryPort: *discoveryPort,
+	}
 	if err := runConfigured(value, logger); err != nil && !errors.Is(err, context.Canceled) {
 		logger.Error("relay-hub stopped", "error", err)
 		os.Exit(1)
@@ -86,6 +105,29 @@ func runConfigured(cfg config, logger *slog.Logger) error {
 	if err := validateConfig(cfg); err != nil {
 		return err
 	}
+	if err := prepareDirectories(&cfg); err != nil {
+		return err
+	}
+	store, err := bootstrapStore(cfg)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	rt, err := wireServices(ctx, cancel, cfg, store, logger)
+	if err != nil {
+		return err
+	}
+	logger.Info("relay-hub started", "db", cfg.dbPath, "ipc", cfg.ipcPath, "http", cfg.httpAddress)
+	return runLifecycle(ctx, cancel, rt)
+}
+
+func prepareDirectories(cfg *config) error {
 	if cfg.dataDir == "" {
 		cfg.dataDir = filepath.Dir(cfg.dbPath)
 	}
@@ -107,134 +149,175 @@ func runConfigured(cfg config, logger *slog.Logger) error {
 	if err := os.MkdirAll(cfg.fileDir, 0o700); err != nil {
 		return fmt.Errorf("create file directory: %w", err)
 	}
+	return nil
+}
 
+func bootstrapStore(cfg config) (*sqlite.Store, error) {
 	store, err := sqlite.Open(cfg.dbPath)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer store.Close()
 	if err := store.Migrate(context.Background()); err != nil {
-		return err
+		_ = store.Close()
+		return nil, err
 	}
 	hostname, err := os.Hostname()
 	if err != nil {
-		return fmt.Errorf("resolve local hostname: %w", err)
+		_ = store.Close()
+		return nil, fmt.Errorf("resolve local hostname: %w", err)
 	}
-	if cfg.displayName == "" {
+	displayName := cfg.displayName
+	if displayName == "" {
 		current, lookupErr := user.Current()
 		if lookupErr != nil {
-			return fmt.Errorf("resolve local user: %w", lookupErr)
+			_ = store.Close()
+			return nil, fmt.Errorf("resolve local user: %w", lookupErr)
 		}
-		cfg.displayName = current.Name
-		if cfg.displayName == "" {
-			cfg.displayName = current.Username
+		displayName = current.Name
+		if displayName == "" {
+			displayName = current.Username
 		}
-		if cfg.displayName == "" {
-			return errors.New("local user has no display name")
+		if displayName == "" {
+			_ = store.Close()
+			return nil, errors.New("local user has no display name")
 		}
 	}
 	host, portText, err := net.SplitHostPort(cfg.httpAddress)
 	if err != nil {
-		return fmt.Errorf("parse REST address: %w", err)
+		_ = store.Close()
+		return nil, fmt.Errorf("parse REST address: %w", err)
 	}
 	port, err := strconv.Atoi(portText)
 	if err != nil {
-		return fmt.Errorf("parse REST port: %w", err)
+		_ = store.Close()
+		return nil, fmt.Errorf("parse REST port: %w", err)
 	}
 	if err := store.EnsureLocalNode(context.Background(), sqlite.BootstrapConfig{
-		DisplayName: cfg.displayName, Timezone: time.Local.String(), DeviceName: hostname,
+		DisplayName: displayName, Timezone: time.Local.String(), DeviceName: hostname,
 		Hostname: hostname, OS: runtime.GOOS, Arch: runtime.GOARCH, RelayAName: cfg.relayaName,
 		ListenAddress: host, Port: port, AppVersion: buildVersion, ProtocolVersion: hubprotocol.Version,
 		DataDirectory: cfg.dataDir, FileDirectory: cfg.fileDir,
 	}, time.Now().UTC()); err != nil {
-		return err
+		_ = store.Close()
+		return nil, err
 	}
+	return store, nil
+}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
+func wireServices(ctx context.Context, cancel context.CancelFunc, cfg config, store *sqlite.Store, logger *slog.Logger) (*hubRuntime, error) {
+	files := filestore.New()
 	events := eventbus.New()
+	clock := application.SystemClock{}
+
 	runner := provider.NewCommandRunner()
 	supervisor, err := application.NewExecutionSupervisor(runner)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	taskService, err := application.NewTaskService(store, store, application.SystemClock{}, events, supervisor)
+	taskService, err := application.NewTaskService(store, store, clock, events, supervisor, files)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	localNode, localNodeErr := store.GetLocalNode(ctx)
-	if localNodeErr != nil {
-		return localNodeErr
+	localNode, err := store.GetLocalNode(ctx)
+	if err != nil {
+		return nil, err
 	}
 	localPersonID, localDeviceID, localHubID, err := store.GetLocalProfile(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	artifactService, err := application.NewArtifactService(store, cfg.fileDir, localPersonID, application.SystemClock{})
+	artifactService, err := application.NewArtifactService(store, files, cfg.fileDir, localPersonID, clock)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	resultCollector, err := application.NewResultCollector(application.ResultCollectorConfig{FileDirectory: cfg.fileDir, OwnerPersonID: localPersonID, Clock: application.SystemClock{}})
-	if err != nil {
-		return err
-	}
-	coordinator, err := application.NewExecutionCoordinator(taskService, store, supervisor, resultCollector)
-	if err != nil {
-		return err
-	}
-	queue := application.NewExecutionQueue(coordinator, store, 64)
-	lanManager, err := lan.New(lan.Config{
-		KeyStore: store, HubID: localNode.RelayA.HubID,
-		AppVersion: buildVersion, ProtocolVersion: hubprotocol.Version, PeerAddress: cfg.peerAddress,
-		AdvertiseHost: cfg.advertiseHost, DiscoveryGroup: cfg.discoveryGroup, DiscoveryPort: cfg.discoveryPort, Events: events, Peers: store, Snapshot: store,
+	resultCollector, err := application.NewResultCollector(application.ResultCollectorConfig{
+		FileDirectory: cfg.fileDir, OwnerPersonID: localPersonID, Files: files, Clock: clock,
 	})
 	if err != nil {
-		return err
+		return nil, err
+	}
+	coordinator, err := application.NewExecutionCoordinator(taskService, store, supervisor, resultCollector, files)
+	if err != nil {
+		return nil, err
+	}
+	queue, err := application.NewExecutionQueue(coordinator, store, 64, clock, logger)
+	if err != nil {
+		return nil, err
+	}
+	lanManager, err := lan.New(lan.Config{
+		KeyStore:        store,
+		HubID:           localNode.RelayA.HubID,
+		AppVersion:      buildVersion,
+		ProtocolVersion: hubprotocol.Version,
+		PeerAddress:     cfg.peerAddress,
+		AdvertiseHost:   cfg.advertiseHost,
+		DiscoveryGroup:  cfg.discoveryGroup,
+		DiscoveryPort:   cfg.discoveryPort,
+		Events:          events,
+		Peers:           lanadapter.NewPeerStore(store),
+		Snapshot:        store,
+	})
+	if err != nil {
+		return nil, err
 	}
 	if err := lanManager.Start(ctx); err != nil {
-		return fmt.Errorf("start LAN manager: %w", err)
+		return nil, fmt.Errorf("start LAN manager: %w", err)
 	}
 	logger.Info("LAN discovery started", "peer", cfg.peerAddress, "group", cfg.discoveryGroup, "port", cfg.discoveryPort)
-	desktopService, err := application.NewDesktopService(store, taskService, provider.CommandDetector{Adapter: runner}, queue, lanManager, application.SystemClock{}, events)
+
+	desktopService, err := application.NewDesktopService(
+		store, taskService, provider.CommandDetector{Adapter: runner}, queue,
+		lanadapter.NewConnectionManager(lanManager), files, files, clock, events,
+	)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := desktopService.DetectAgents(ctx, nil); err != nil {
-		return fmt.Errorf("detect local Agents: %w", err)
+		return nil, fmt.Errorf("detect local Agents: %w", err)
 	}
 
 	router := localrpc.NewRouter()
 	if err := router.Register("system.health", func(context.Context, localapi.Request) (any, *localapi.Error) {
 		return map[string]string{"status": "ok", "protocol_version": localapi.Version}, nil
 	}); err != nil {
-		return err
+		return nil, err
 	}
 	if err := router.Register("system.shutdown", func(context.Context, localapi.Request) (any, *localapi.Error) {
 		cancel()
 		return map[string]string{"status": "shutting_down"}, nil
 	}); err != nil {
-		return err
+		return nil, err
 	}
-	mcpService, err := application.NewMCPService(store, taskService, artifactService, application.SystemClock{})
+
+	mcpService, err := application.NewMCPService(store, taskService, artifactService, files, store.Repositories().Returns, clock)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	returnAdapter := configuredCodexReturnAdapter(cfg.codexReturnConfig, logger)
+	returnAdapter := codexreturn.NewConfiguredReturnAdapter(cfg.codexReturnConfig, logger)
 	mcpService.SetReturnAdapter(returnAdapter)
-	returnDelivery := application.NewReturnDeliveryService(store, returnAdapter, application.SystemClock{})
-	if err := registerMCPMethods(router, mcpService); err != nil {
-		return err
-	}
-	wireDelivery, err := application.NewWireDeliveryService(store, taskService, lanManager, artifactService, localHubID, localPersonID, localDeviceID, application.SystemClock{}, logger)
+	returnDelivery, err := application.NewReturnDeliveryService(store, returnAdapter, clock, logger)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	localServer := &localrpc.Server{Endpoint: cfg.ipcPath, Handler: router}
-	restServer := restapi.New(restapi.Config{Address: cfg.httpAddress, Token: cfg.apiToken, StaticDir: cfg.staticDir, AppVersion: buildVersion, ProtocolVersion: localapi.Version, AllowedOrigin: cfg.allowedOrigin, Logger: logger}, desktopService, store, events)
-	logger.Info("relay-hub started", "db", cfg.dbPath, "ipc", cfg.ipcPath, "http", cfg.httpAddress)
+	if err := mcprpc.Register(router, mcpService); err != nil {
+		return nil, err
+	}
+	wireDelivery, err := application.NewWireDeliveryService(store, taskService, lanManager, artifactService, localHubID, localPersonID, localDeviceID, clock, logger)
+	if err != nil {
+		return nil, err
+	}
+
+	return &hubRuntime{
+		localServer:    &localrpc.Server{Endpoint: cfg.ipcPath, Handler: router},
+		restServer:     restapi.New(restapi.Config{Address: cfg.httpAddress, Token: cfg.apiToken, StaticDir: cfg.staticDir, AppVersion: buildVersion, ProtocolVersion: localapi.Version, AllowedOrigin: cfg.allowedOrigin, Logger: logger}, desktopService, store, events),
+		queue:          queue,
+		wireDelivery:   wireDelivery,
+		returnDelivery: returnDelivery,
+		lanManager:     lanManager,
+	}, nil
+}
+
+func runLifecycle(ctx context.Context, cancel context.CancelFunc, rt *hubRuntime) error {
 	errorsChannel := make(chan error, 6)
 	var services sync.WaitGroup
 	startService := func(run func() error) {
@@ -244,20 +327,20 @@ func runConfigured(cfg config, logger *slog.Logger) error {
 			errorsChannel <- run()
 		}()
 	}
-	startService(func() error { return localServer.Serve(ctx) })
-	startService(func() error { return restServer.Serve(ctx) })
-	startService(func() error { return queue.Run(ctx, 2) })
-	startService(func() error { return wireDelivery.Run(ctx) })
-	startService(func() error { return returnDelivery.Run(ctx) })
+	startService(func() error { return rt.localServer.Serve(ctx) })
+	startService(func() error { return rt.restServer.Serve(ctx) })
+	startService(func() error { return rt.queue.Run(ctx, 2) })
+	startService(func() error { return rt.wireDelivery.Run(ctx) })
+	startService(func() error { return rt.returnDelivery.Run(ctx) })
 	startService(func() error {
 		select {
-		case err := <-lanManager.Errors():
+		case err := <-rt.lanManager.Errors():
 			return fmt.Errorf("LAN manager failed: %w", err)
 		case <-ctx.Done():
 			return ctx.Err()
 		}
 	})
-	err = <-errorsChannel
+	err := <-errorsChannel
 	cancel()
 	services.Wait()
 	if errors.Is(err, context.Canceled) {

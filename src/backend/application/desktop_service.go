@@ -4,32 +4,34 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 
+	"github.com/relaya/relaya/src/backend/domain/agent"
+	"github.com/relaya/relaya/src/backend/domain/artifact"
 	"github.com/relaya/relaya/src/backend/domain/identity"
 	"github.com/relaya/relaya/src/backend/domain/task"
 )
 
 type DesktopService struct {
 	repo       DesktopRepository
-	tasks      *TaskService
+	tasks      DesktopTaskCommands
 	detector   AgentDetector
 	dispatcher AttemptDispatcher
+	connection ConnectionManager
+	files      ArtifactFileStore
+	dirs       DirectoryValidator
 	clock      Clock
 	events     ResourceEventPublisher
-	connection ConnectionManager
 }
 
-func NewDesktopService(repo DesktopRepository, tasks *TaskService, detector AgentDetector, dispatcher AttemptDispatcher, connection ConnectionManager, clock Clock, events ResourceEventPublisher) (*DesktopService, error) {
-	if repo == nil || tasks == nil || dispatcher == nil || connection == nil {
+func NewDesktopService(repo DesktopRepository, tasks DesktopTaskCommands, detector AgentDetector, dispatcher AttemptDispatcher, connection ConnectionManager, files ArtifactFileStore, dirs DirectoryValidator, clock Clock, events ResourceEventPublisher) (*DesktopService, error) {
+	if repo == nil || tasks == nil || dispatcher == nil || connection == nil || files == nil || dirs == nil {
 		return nil, errors.New("desktop service dependencies are required")
 	}
 	if clock == nil {
 		clock = SystemClock{}
 	}
-	return &DesktopService{repo: repo, tasks: tasks, detector: detector, dispatcher: dispatcher, connection: connection, clock: clock, events: events}, nil
+	return &DesktopService{repo: repo, tasks: tasks, detector: detector, dispatcher: dispatcher, connection: connection, files: files, dirs: dirs, clock: clock, events: events}, nil
 }
 
 func (s *DesktopService) LocalNode(ctx context.Context) (LocalNodeView, error) {
@@ -212,8 +214,10 @@ func (s *DesktopService) ExecuteTask(ctx context.Context, taskID identity.TaskID
 }
 
 func (s *DesktopService) LocalAgents(ctx context.Context, agentType string, includeCapabilities bool) ([]LocalAgentView, error) {
-	if agentType != "" && agentType != "codex" && agentType != "claude" {
-		return nil, fmt.Errorf("unsupported agent type: %w", ErrInvalidArgument)
+	if agentType != "" {
+		if _, ok := agent.ParseExternalType(agentType); !ok {
+			return nil, fmt.Errorf("unsupported agent type: %w", ErrInvalidArgument)
+		}
 	}
 	_, deviceID, _, err := s.repo.GetLocalProfile(ctx)
 	if err != nil {
@@ -235,7 +239,7 @@ func (s *DesktopService) DetectAgents(ctx context.Context, agentTypes []string) 
 		return DetectionView{}, ErrAgentDetectionUnavailable
 	}
 	for _, value := range agentTypes {
-		if value != "codex" && value != "claude" {
+		if _, ok := agent.ParseExternalType(value); !ok {
 			return DetectionView{}, fmt.Errorf("unsupported agent type %q: %w", value, ErrInvalidArgument)
 		}
 	}
@@ -264,8 +268,6 @@ func (s *DesktopService) DetectAgents(ctx context.Context, agentTypes []string) 
 	}, nil
 }
 
-var ErrAgentDetectionUnavailable = errors.New("agent detector is unavailable")
-
 func (s *DesktopService) Settings(ctx context.Context) (SettingsView, error) {
 	return s.repo.GetSettings(ctx)
 }
@@ -273,6 +275,15 @@ func (s *DesktopService) Settings(ctx context.Context) (SettingsView, error) {
 func (s *DesktopService) UpdateSettings(ctx context.Context, expectedRevision uint64, patch SettingsPatch) (SettingsUpdateResult, error) {
 	if expectedRevision == 0 {
 		return SettingsUpdateResult{}, ErrRevisionConflict
+	}
+	if patch.Storage != nil {
+		for _, path := range []*string{patch.Storage.DataDirectory, patch.Storage.FileDirectory} {
+			if path != nil {
+				if err := s.dirs.ValidateWritableDir(*path); err != nil {
+					return SettingsUpdateResult{}, ErrSettingsPathInvalid
+				}
+			}
+		}
 	}
 	result, err := s.repo.UpdateSettings(ctx, expectedRevision, patch, s.clock.Now())
 	if err != nil {
@@ -327,11 +338,27 @@ func (s *DesktopService) Artifact(ctx context.Context, artifactID string) (Artif
 	if err != nil {
 		return ArtifactDownload{}, err
 	}
-	return s.repo.OpenArtifact(ctx, identity.ArtifactID(artifactID), personID)
+	meta, err := s.repo.GetVisibleArtifact(ctx, identity.ArtifactID(artifactID), personID)
+	if err != nil {
+		return ArtifactDownload{}, err
+	}
+	if meta.Status != artifact.StatusReady {
+		return ArtifactDownload{}, ErrArtifactNotReady
+	}
+	content, err := s.files.OpenVerified(meta.Path, meta.SizeBytes, meta.SHA256)
+	if err != nil {
+		return ArtifactDownload{}, err
+	}
+	return ArtifactDownload{
+		ID:        meta.ID,
+		Name:      meta.Name,
+		MIMEType:  meta.MIMEType,
+		SizeBytes: meta.SizeBytes,
+		SHA256:    meta.SHA256,
+		UpdatedAt: meta.UpdatedAt,
+		Content:   content,
+	}, nil
 }
-
-var ErrAvatarInvalid = errors.New("avatar is invalid")
-var ErrConnectionUnavailable = errors.New("LAN connection manager is unavailable")
 
 func (s *DesktopService) publish(eventType, resourceType, resourceID string, revision uint64) {
 	if s.events == nil {
@@ -356,6 +383,20 @@ func normalizePage(page, pageSize *int) error {
 	return nil
 }
 
+// MediaURLPrefix is the REST path prefix for locally stored media objects.
+const MediaURLPrefix = "/api/v1/media/"
+
+// FormatMediaURL converts a stored media identifier or absolute URL into a Desktop-ready URL.
+func FormatMediaURL(value string) *string {
+	if value == "" {
+		return nil
+	}
+	if strings.HasPrefix(value, "http://") || strings.HasPrefix(value, "https://") || strings.HasPrefix(value, "/api/") {
+		return new(value)
+	}
+	return new(MediaURLPrefix + value)
+}
+
 func validStatusGroup(value string) bool {
 	switch value {
 	case "pending", "running", "completed", "rejected", "failed", "cancelled":
@@ -363,23 +404,4 @@ func validStatusGroup(value string) bool {
 	default:
 		return false
 	}
-}
-
-func validateLocalWorkingDirectory(value string) (string, error) {
-	value = strings.TrimSpace(value)
-	if value == "" || !filepath.IsAbs(value) {
-		return "", fmt.Errorf("local_working_directory must be an absolute path: %w", ErrInvalidArgument)
-	}
-	info, err := os.Stat(value)
-	if err != nil {
-		return "", fmt.Errorf("local_working_directory is unavailable: %w", ErrInvalidArgument)
-	}
-	if !info.IsDir() {
-		return "", fmt.Errorf("local_working_directory is not a directory: %w", ErrInvalidArgument)
-	}
-	abs, err := filepath.Abs(value)
-	if err != nil {
-		return "", fmt.Errorf("normalize local_working_directory: %w", ErrInvalidArgument)
-	}
-	return abs, nil
 }

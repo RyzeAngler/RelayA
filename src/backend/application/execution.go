@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/relaya/relaya/src/backend/domain/agent"
+	"github.com/relaya/relaya/src/backend/domain/contextbundle"
 	"github.com/relaya/relaya/src/backend/domain/identity"
 	"github.com/relaya/relaya/src/backend/domain/result"
 	"github.com/relaya/relaya/src/backend/domain/task"
@@ -26,6 +27,11 @@ type ExecutionJob struct {
 	// write result files only below this directory and must create the result
 	// manifest there before emitting their terminal event.
 	ResultDirectory string
+	Title           string
+	Description     string
+	ExpectedOutput  string
+	Context         contextbundle.Bundle
+	ArtifactPaths   map[identity.ArtifactID]string
 	Prompt          string
 	Timeout         time.Duration
 	Session         *agent.Session
@@ -139,21 +145,22 @@ func (s *ExecutionSupervisor) Cancel(ctx context.Context, session agent.Session)
 }
 
 type ExecutionCoordinator struct {
-	tasks      *TaskService
+	tasks      ExecutionTaskCommands
 	loader     ExecutionRepository
-	supervisor *ExecutionSupervisor
+	supervisor ExecutionSupervisorPort
 	results    ResultOutputCollector
+	dirs       DirectoryValidator
 }
 
 func (c *ExecutionCoordinator) failTask(ctx context.Context, request DispatchRequest, code, message, actorID string) error {
 	return c.tasks.Fail(context.WithoutCancel(ctx), FailTaskCommand{TaskID: request.TaskID, Code: code, Message: message, ActorID: actorID})
 }
 
-func NewExecutionCoordinator(tasks *TaskService, loader ExecutionRepository, supervisor *ExecutionSupervisor, results ResultOutputCollector) (*ExecutionCoordinator, error) {
-	if tasks == nil || loader == nil || supervisor == nil || results == nil {
+func NewExecutionCoordinator(tasks ExecutionTaskCommands, loader ExecutionRepository, supervisor ExecutionSupervisorPort, results ResultOutputCollector, dirs DirectoryValidator) (*ExecutionCoordinator, error) {
+	if tasks == nil || loader == nil || supervisor == nil || results == nil || dirs == nil {
 		return nil, errors.New("execution coordinator dependencies are required")
 	}
-	return &ExecutionCoordinator{tasks: tasks, loader: loader, supervisor: supervisor, results: results}, nil
+	return &ExecutionCoordinator{tasks: tasks, loader: loader, supervisor: supervisor, results: results, dirs: dirs}, nil
 }
 
 func (c *ExecutionCoordinator) Execute(ctx context.Context, request DispatchRequest) error {
@@ -171,6 +178,32 @@ func (c *ExecutionCoordinator) Execute(ctx context.Context, request DispatchRequ
 			return errors.Join(err, failErr)
 		}
 		return err
+	}
+	if strings.TrimSpace(job.WorkingDir) == "" {
+		lostErr := fmt.Errorf("agent %s has no local working directory: %w", request.AgentID, ErrLocalStateLost)
+		if failErr := c.failTask(ctx, request, task.RecoveryLocalStateLostCode, lostErr.Error(), string(request.AgentID)); failErr != nil {
+			return errors.Join(lostErr, failErr)
+		}
+		return lostErr
+	}
+	workingDir, dirErr := c.dirs.ValidateReadableDir(job.WorkingDir)
+	if dirErr != nil {
+		lostErr := fmt.Errorf("execution working directory is unavailable: %s: %w", job.WorkingDir, ErrLocalStateLost)
+		if failErr := c.failTask(ctx, request, task.RecoveryLocalStateLostCode, lostErr.Error(), string(request.AgentID)); failErr != nil {
+			return errors.Join(lostErr, failErr)
+		}
+		return lostErr
+	}
+	job.WorkingDir = workingDir
+	if strings.TrimSpace(job.Prompt) == "" {
+		job.Prompt = BuildExecutionPrompt(job.Title, job.Description, job.ExpectedOutput, job.Context, job.ArtifactPaths)
+	}
+	if strings.TrimSpace(job.Prompt) == "" {
+		promptErr := fmt.Errorf("task %s has no executable prompt", job.TaskID)
+		if failErr := c.failTask(ctx, request, "EXECUTION_LOAD_FAILED", promptErr.Error(), string(request.AgentID)); failErr != nil {
+			return errors.Join(promptErr, failErr)
+		}
+		return promptErr
 	}
 	resultDirectory, err := c.results.StagingDirectory(ctx, request.AttemptID)
 	if err != nil {
@@ -317,20 +350,30 @@ func (c *ExecutionCoordinator) Execute(ctx context.Context, request DispatchRequ
 // provider sessions. Startup re-enqueues accepted work and resumable
 // starting/running sessions.
 type ExecutionQueue struct {
-	coordinator *ExecutionCoordinator
+	coordinator ExecutionRunner
 	repository  ExecutionRepository
 	queue       chan DispatchRequest
+	clock       Clock
 	logger      *slog.Logger
 	ownerID     string
 	mu          sync.RWMutex
 	closed      bool
 }
 
-func NewExecutionQueue(coordinator *ExecutionCoordinator, repository ExecutionRepository, capacity int) *ExecutionQueue {
+func NewExecutionQueue(coordinator ExecutionRunner, repository ExecutionRepository, capacity int, clock Clock, logger *slog.Logger) (*ExecutionQueue, error) {
+	if coordinator == nil || repository == nil {
+		return nil, errors.New("execution coordinator and repository are required")
+	}
 	if capacity < 1 {
 		capacity = 64
 	}
-	return &ExecutionQueue{coordinator: coordinator, repository: repository, queue: make(chan DispatchRequest, capacity), logger: slog.Default(), ownerID: string(identity.NewHubID())}
+	if clock == nil {
+		clock = SystemClock{}
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &ExecutionQueue{coordinator: coordinator, repository: repository, queue: make(chan DispatchRequest, capacity), clock: clock, logger: logger, ownerID: string(identity.NewHubID())}, nil
 }
 
 func (q *ExecutionQueue) Enqueue(ctx context.Context, request DispatchRequest) error {
@@ -377,7 +420,7 @@ func (q *ExecutionQueue) Run(ctx context.Context, workers int) error {
 				case <-ctx.Done():
 					return
 				case request := <-q.queue:
-					claimed, claimErr := q.repository.ClaimExecution(ctx, request, q.ownerID, time.Now().UTC(), executionLeaseTTL)
+					claimed, claimErr := q.repository.ClaimExecution(ctx, request, q.ownerID, q.clock.Now().UTC(), executionLeaseTTL)
 					if claimErr != nil {
 						if ctx.Err() == nil {
 							q.logger.Error("execution lease claim failed", "task_id", request.TaskID, "attempt_id", request.AttemptID, "error", claimErr)

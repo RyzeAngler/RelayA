@@ -16,6 +16,7 @@ import (
 	"github.com/relaya/relaya/src/backend/domain/result"
 	"github.com/relaya/relaya/src/backend/domain/task"
 	"github.com/relaya/relaya/src/backend/domain/wire"
+	"github.com/relaya/relaya/src/backend/infrastructure/outbound/filestore"
 	"github.com/relaya/relaya/src/backend/infrastructure/outbound/sqlite"
 	"github.com/relaya/relaya/src/backend/platform/eventbus"
 )
@@ -29,7 +30,7 @@ func TestInboundSnapshotRebuildsMissingTask(t *testing.T) {
 	insertWireProfile(t, ctx, store, localPerson, localDevice, localHub, now)
 	insertWireProfile(t, ctx, store, originPerson, originDevice, originHub, now)
 
-	value := task.New(identity.NewTaskID(), string(identity.NewTraceID()), originPerson, originDevice, localPerson, localDevice, nil, nil, "Recover", "Recover task", "state", task.ExecutionSpec{}, identity.NewBundleID(), now)
+	value := task.New(task.NewParams{ID: identity.NewTaskID(), TraceID: identity.NewTraceID(), OriginPersonID: originPerson, OriginDeviceID: originDevice, TargetPersonID: localPerson, TargetDeviceID: localDevice, Title: "Recover", Description: "Recover task", ExpectedOutput: "state", ContextID: identity.NewBundleID(), Now: now})
 	bundle := contextbundle.NewBundle("snapshot context", nil, now)
 	value.ContextBundleID = bundle.ID
 	if err := value.Transition(task.StatusPendingAcceptance, now); err != nil {
@@ -86,7 +87,7 @@ func TestInboundSnapshotAdvancesLowerRevision(t *testing.T) {
 	insertWireProfile(t, ctx, store, localPerson, localDevice, localHub, now)
 	insertWireProfile(t, ctx, store, originPerson, originDevice, originHub, now)
 
-	value := task.New(identity.NewTaskID(), string(identity.NewTraceID()), originPerson, originDevice, localPerson, localDevice, nil, nil, "Advance", "Advance task", "state", task.ExecutionSpec{}, identity.NewBundleID(), now)
+	value := task.New(task.NewParams{ID: identity.NewTaskID(), TraceID: identity.NewTraceID(), OriginPersonID: originPerson, OriginDeviceID: originDevice, TargetPersonID: localPerson, TargetDeviceID: localDevice, Title: "Advance", Description: "Advance task", ExpectedOutput: "state", ContextID: identity.NewBundleID(), Now: now})
 	bundle := contextbundle.NewBundle("snapshot context", nil, now)
 	value.ContextBundleID = bundle.ID
 	createPayload, err := json.Marshal(wire.TaskStatePayload{Task: value, Context: &bundle})
@@ -147,7 +148,7 @@ func TestRevisionGapSupersedesQueueAndDeduplicatesSnapshot(t *testing.T) {
 	insertWireProfile(t, ctx, store, localPerson, localDevice, localHub, now)
 	insertWireProfile(t, ctx, store, peerPerson, peerDevice, peerHub, now)
 
-	value := task.New(identity.NewTaskID(), string(identity.NewTraceID()), localPerson, localDevice, peerPerson, peerDevice, nil, nil, "Gap", "Recover gap", "state", task.ExecutionSpec{}, identity.NewBundleID(), now)
+	value := task.New(task.NewParams{ID: identity.NewTaskID(), TraceID: identity.NewTraceID(), OriginPersonID: localPerson, OriginDeviceID: localDevice, TargetPersonID: peerPerson, TargetDeviceID: peerDevice, Title: "Gap", Description: "Recover gap", ExpectedOutput: "state", ContextID: identity.NewBundleID(), Now: now})
 	bundle := contextbundle.NewBundle("authoritative context", nil, now)
 	value.ContextBundleID = bundle.ID
 	if err := value.Transition(task.StatusPendingAcceptance, now); err != nil {
@@ -179,7 +180,7 @@ func TestRevisionGapSupersedesQueueAndDeduplicatesSnapshot(t *testing.T) {
 
 	transport := newGapTransport()
 	service := newSnapshotTaskService(t, store, now)
-	artifacts, err := application.NewArtifactService(store, t.TempDir(), localPerson, wireTestClock{now})
+	artifacts, err := application.NewArtifactService(store, filestore.New(), t.TempDir(), localPerson, wireTestClock{now})
 	if err != nil {
 		t.Fatalf("NewArtifactService: %v", err)
 	}
@@ -248,7 +249,7 @@ func TestRevisionGapSnapshotReadsAuthoritativeSessionAndResult(t *testing.T) {
 		t.Fatalf("upsert Agent: %v", err)
 	}
 
-	value := task.New(identity.NewTaskID(), string(identity.NewTraceID()), localPerson, localDevice, peerPerson, peerDevice, nil, nil, "Authoritative", "Read current state", "result", task.ExecutionSpec{}, identity.NewBundleID(), now)
+	value := task.New(task.NewParams{ID: identity.NewTaskID(), TraceID: identity.NewTraceID(), OriginPersonID: localPerson, OriginDeviceID: localDevice, TargetPersonID: peerPerson, TargetDeviceID: peerDevice, Title: "Authoritative", Description: "Read current state", ExpectedOutput: "result", ContextID: identity.NewBundleID(), Now: now})
 	bundle := contextbundle.NewBundle("current context", nil, now)
 	value.ContextBundleID = bundle.ID
 	if err := value.Transition(task.StatusPendingAcceptance, now); err != nil {
@@ -307,7 +308,7 @@ func TestRevisionGapSnapshotReadsAuthoritativeSessionAndResult(t *testing.T) {
 
 	transport := newGapTransport()
 	service := newSnapshotTaskService(t, store, now)
-	artifacts, err := application.NewArtifactService(store, t.TempDir(), localPerson, wireTestClock{now})
+	artifacts, err := application.NewArtifactService(store, filestore.New(), t.TempDir(), localPerson, wireTestClock{now})
 	if err != nil {
 		t.Fatalf("NewArtifactService: %v", err)
 	}
@@ -367,7 +368,7 @@ func TestInboundSnapshotRollsBackOnSessionPersistenceFailure(t *testing.T) {
 	insertWireProfile(t, ctx, store, localPerson, localDevice, localHub, now)
 	insertWireProfile(t, ctx, store, originPerson, originDevice, originHub, now)
 
-	value := task.New(identity.NewTaskID(), string(identity.NewTraceID()), originPerson, originDevice, localPerson, localDevice, nil, nil, "Rollback", "Rollback snapshot", "state", task.ExecutionSpec{}, identity.NewBundleID(), now)
+	value := task.New(task.NewParams{ID: identity.NewTaskID(), TraceID: identity.NewTraceID(), OriginPersonID: originPerson, OriginDeviceID: originDevice, TargetPersonID: localPerson, TargetDeviceID: localDevice, Title: "Rollback", Description: "Rollback snapshot", ExpectedOutput: "state", ContextID: identity.NewBundleID(), Now: now})
 	bundle := contextbundle.NewBundle("rollback context", nil, now)
 	value.ContextBundleID = bundle.ID
 	if err := value.Transition(task.StatusPendingAcceptance, now); err != nil {
@@ -424,7 +425,7 @@ func snapshotEnvelope(t *testing.T, value *task.Task, bundle contextbundle.Bundl
 
 func newSnapshotTaskService(t *testing.T, store *sqlite.Store, now time.Time) *application.TaskService {
 	t.Helper()
-	service, err := application.NewTaskService(store, store, wireTestClock{now}, eventbus.New(), application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }))
+	service, err := application.NewTaskService(store, store, wireTestClock{now}, eventbus.New(), application.ExecutionCancellerFunc(func(context.Context, agent.Session) error { return nil }), filestore.New())
 	if err != nil {
 		t.Fatalf("new task service: %v", err)
 	}

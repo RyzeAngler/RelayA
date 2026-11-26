@@ -16,12 +16,13 @@ type blockedError struct{ reason string }
 
 func (e *blockedError) Error() string { return e.reason }
 
-type rpcError struct {
+// RPCError represents a JSON-RPC error returned by Codex App Server.
+type RPCError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 }
 
-func (e *rpcError) Error() string { return fmt.Sprintf("Codex RPC error %d: %s", e.Code, e.Message) }
+func (e *RPCError) Error() string { return fmt.Sprintf("Codex RPC error %d: %s", e.Code, e.Message) }
 
 type rpcClient struct {
 	connection *websocket.Conn
@@ -118,7 +119,7 @@ func (c *rpcClient) call(ctx context.Context, method string, params, result any)
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
 			Result json.RawMessage `json:"result"`
-			Error  *rpcError       `json:"error"`
+			Error  *RPCError       `json:"error"`
 		}
 		if err := json.Unmarshal(payload, &message); err != nil {
 			return fmt.Errorf("decode Codex RPC envelope: %w", err)
@@ -126,7 +127,7 @@ func (c *rpcClient) call(ctx context.Context, method string, params, result any)
 		if message.Method != "" {
 			if len(message.ID) > 0 {
 				// This notification client never grants approvals or services tools.
-				if err := c.write(ctx, map[string]any{"id": message.ID, "error": rpcError{
+				if err := c.write(ctx, map[string]any{"id": message.ID, "error": RPCError{
 					Code: -32601, Message: "RelayA return client does not handle server requests",
 				}}); err != nil {
 					return err
@@ -150,12 +151,10 @@ func (c *rpcClient) call(ctx context.Context, method string, params, result any)
 }
 
 func failureReason(err error) string {
-	var blocked *blockedError
-	if errors.As(err, &blocked) {
+	if blocked, ok := errors.AsType[*blockedError](err); ok {
 		return blocked.reason
 	}
-	var remote *rpcError
-	if errors.As(err, &remote) {
+	if remote, ok := errors.AsType[*RPCError](err); ok {
 		if remote.Code == -32601 || strings.Contains(remote.Message, "experimental") ||
 			strings.Contains(remote.Message, "queue is unavailable") {
 			return "queue_capability_unavailable"
@@ -178,12 +177,11 @@ func failureReason(err error) string {
 }
 
 func permanentlyBlocked(err error) bool {
-	var blocked *blockedError
-	var remote *rpcError
-	if errors.As(err, &blocked) {
+	if _, ok := errors.AsType[*blockedError](err); ok {
 		return true
 	}
-	if !errors.As(err, &remote) {
+	remote, ok := errors.AsType[*RPCError](err)
+	if !ok {
 		return false
 	}
 	// An empty 0.154.0 store reports this missing-thread path as internal error.
