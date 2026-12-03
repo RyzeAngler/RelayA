@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/relaya/relaya/src/backend/infrastructure/outbound/codexreturn"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/outbound/codexreturn"
 )
 
 func TestQueueAcknowledgementProtocolFailuresRemainUnknown(t *testing.T) {

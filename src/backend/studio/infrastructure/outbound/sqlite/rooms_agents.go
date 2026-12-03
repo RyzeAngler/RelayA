@@ -1,0 +1,100 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
+)
+
+const roomAgentColumns = `id,room_id,agent_type,display_name,model_name,reasoning_effort,fast_mode,display_order,provider_session_id,native_storage_hint,
+COALESCE(active_checkpoint_id,''),last_synced_seq,last_cumulative_input_tokens,last_cumulative_output_tokens,
+turn_status,active_pid,context_limit_tokens,last_context_tokens,context_occupancy_status,last_error,updated_at`
+
+func (r *RoomsRepository) ListRoomAgents(ctx context.Context, roomID string) (_ []chatroom.RoomAgent, err error) {
+	rows, err := r.db.QueryContext(ctx, "SELECT "+roomAgentColumns+" FROM room_agents WHERE room_id=? ORDER BY display_order,id", roomID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	values := []chatroom.RoomAgent{}
+	for rows.Next() {
+		v, e := scanRoomAgent(rows)
+		if e != nil {
+			return nil, e
+		}
+		values = append(values, v)
+	}
+	return values, rows.Err()
+}
+
+func (r *RoomsRepository) GetRoomAgent(ctx context.Context, id string) (chatroom.RoomAgent, error) {
+	return scanRoomAgent(r.db.QueryRowContext(ctx, "SELECT "+roomAgentColumns+" FROM room_agents WHERE id=?", id))
+}
+
+type roomWriter interface {
+	ExecContext(context.Context, string, ...interface{}) (sql.Result, error)
+	QueryRowContext(context.Context, string, ...interface{}) *sql.Row
+}
+
+func (r *RoomsRepository) CreateRoomAgent(ctx context.Context, agent chatroom.RoomAgent) (chatroom.RoomAgent, error) {
+	return insertRoomAgent(ctx, r.db, agent)
+}
+
+func insertRoomAgent(ctx context.Context, writer roomWriter, agent chatroom.RoomAgent) (chatroom.RoomAgent, error) {
+	if agent.RoomID == "" || agent.AgentType == "" || strings.TrimSpace(agent.DisplayName) == "" {
+		return agent, fmt.Errorf("%w: room agent requires room, type and display name", chatroom.ErrInvalidArgument)
+	}
+	if agent.ID == "" {
+		agent.ID = uuid.NewString()
+	}
+	inserted, err := scanRoomAgent(writer.QueryRowContext(ctx, `INSERT INTO room_agents
+(id,room_id,agent_type,display_name,model_name,reasoning_effort,fast_mode,display_order,updated_at)
+VALUES (?,?,?,?,?,?,?,(SELECT COALESCE(MAX(display_order)+1,0) FROM room_agents WHERE room_id=?),?)
+RETURNING `+roomAgentColumns, agent.ID, agent.RoomID, agent.AgentType, agent.DisplayName, agent.ModelName,
+		agent.ReasoningEffort, agent.FastMode, agent.RoomID, chatTime(time.Now().UTC())))
+	return inserted, chatWriteError(err)
+}
+
+func (r *RoomsRepository) UpdateRoomAgent(ctx context.Context, v chatroom.RoomAgent) error {
+	if v.LastSyncedSeq < 0 {
+		return fmt.Errorf("%w: negative context cursor", chatroom.ErrInvalidArgument)
+	}
+	result, err := r.db.ExecContext(ctx, `UPDATE room_agents SET display_name=?,model_name=?,reasoning_effort=?,fast_mode=?,provider_session_id=?,native_storage_hint=?,
+active_checkpoint_id=?,last_synced_seq=?,last_cumulative_input_tokens=?,last_cumulative_output_tokens=?,turn_status=?,active_pid=?,
+context_limit_tokens=?,last_context_tokens=?,context_occupancy_status=?,last_error=?,updated_at=? WHERE id=? AND room_id=?`,
+		v.DisplayName, v.ModelName, v.ReasoningEffort, v.FastMode, v.ProviderSessionID, v.NativeStorageHint, nullableChatID(v.ActiveCheckpointID), v.LastSyncedSeq,
+		v.LastCumulativeInputTokens, v.LastCumulativeOutputTokens, v.TurnStatus, v.ActivePID, v.ContextLimitTokens, v.LastContextTokens,
+		v.ContextOccupancyStatus, v.LastError, chatTime(time.Now().UTC()), v.ID, v.RoomID)
+	return chatAffected(result, err)
+}
+
+func nullableChatID(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
+}
+
+func (r *RoomsRepository) DeleteRoomAgent(ctx context.Context, id string) error {
+	result, err := r.db.ExecContext(ctx, "DELETE FROM room_agents WHERE id=?", id)
+	return chatAffected(result, err)
+}
+
+func scanRoomAgent(row rowScanner) (chatroom.RoomAgent, error) {
+	var v chatroom.RoomAgent
+	var updated string
+	err := row.Scan(&v.ID, &v.RoomID, &v.AgentType, &v.DisplayName, &v.ModelName, &v.ReasoningEffort, &v.FastMode, &v.DisplayOrder, &v.ProviderSessionID, &v.NativeStorageHint, &v.ActiveCheckpointID,
+		&v.LastSyncedSeq, &v.LastCumulativeInputTokens, &v.LastCumulativeOutputTokens, &v.TurnStatus, &v.ActivePID, &v.ContextLimitTokens,
+		&v.LastContextTokens, &v.ContextOccupancyStatus, &v.LastError, &updated)
+	if err != nil {
+		return v, chatReadError(err)
+	}
+	v.UpdatedAt, err = time.Parse(time.RFC3339Nano, updated)
+	return v, err
+}

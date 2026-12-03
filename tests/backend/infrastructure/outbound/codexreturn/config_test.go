@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relaya/relaya/src/backend/infrastructure/outbound/codexreturn"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/outbound/codexreturn"
 )
 
 func TestNewFromConfigFileAndValidation(t *testing.T) {

@@ -5,15 +5,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/domain/agent"
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/infrastructure/outbound/sqlite"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/domain/agent"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/outbound/sqlite"
 )
 
 func TestUpsertDetectionPersistsAdapterCapabilities(t *testing.T) {
 	ctx := context.Background()
-	store, err := sqlite.Open("file:relaya-detection-capabilities-test?mode=memory&cache=shared")
+	store, err := sqlite.Open("file:suxuan-detection-capabilities-test?mode=memory&cache=shared")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/domain/task"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/task"
 )
 
 // ClientKindCodex is the default MCP client kind when none is provided.

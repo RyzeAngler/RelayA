@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/application"
 )
 
 func (s *Server) eventStream(w http.ResponseWriter, r *http.Request) {

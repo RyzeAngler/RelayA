@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/infrastructure/inbound/localrpc"
-	"github.com/relaya/relaya/src/backend/pkg/localapi"
-	pkglocalrpc "github.com/relaya/relaya/src/backend/pkg/localrpc"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/inbound/localrpc"
+	"github.com/suxuan/suxuan/src/backend/pkg/localapi"
+	pkglocalrpc "github.com/suxuan/suxuan/src/backend/pkg/localrpc"
 )
 
 type testHandler struct{}
@@ -30,7 +30,7 @@ func (testHandler) Handle(_ context.Context, request localapi.Request) (any, *lo
 }
 
 func TestSecondServerCannotUnlinkRunningUnixEndpoint(t *testing.T) {
-	endpoint := fmt.Sprintf("/tmp/relaya-localrpc-conflict-%d.sock", os.Getpid())
+	endpoint := fmt.Sprintf("/tmp/suxuan-localrpc-conflict-%d.sock", os.Getpid())
 	_ = os.Remove(endpoint)
 	t.Cleanup(func() { _ = os.Remove(endpoint) })
 	ctx, cancel := context.WithCancel(context.Background())
@@ -82,7 +82,7 @@ func waitForEndpoint(t *testing.T, endpoint string, serverErr <-chan error) {
 }
 
 func TestServerAndClientExchangeJSONRPCOverUnixSocket(t *testing.T) {
-	endpoint := fmt.Sprintf("/tmp/relaya-localrpc-%d.sock", os.Getpid())
+	endpoint := fmt.Sprintf("/tmp/suxuan-localrpc-%d.sock", os.Getpid())
 	_ = os.Remove(endpoint)
 	t.Cleanup(func() { _ = os.Remove(endpoint) })
 	ctx, cancel := context.WithCancel(context.Background())

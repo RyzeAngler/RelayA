@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/pkg/hubprotocol"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/pkg/hubprotocol"
 )
 
 func TestNewEnvelopeIncludesRoutingAndAggregateMetadata(t *testing.T) {

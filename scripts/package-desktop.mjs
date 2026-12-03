@@ -1,75 +1,84 @@
 import { mkdirSync, rmSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { resolve, join } from "node:path";
-import { platform as hostPlatform } from "node:process";
+import { fileURLToPath } from "node:url";
 import { packageCodexPlugin } from "./package-codex-plugin.mjs";
 
 const root = resolve(import.meta.dirname, "..");
-const frontendDir = join(root, "src", "frontend");
-const desktopDir = join(root, "desktop");
-const resourceRoot = join(desktopDir, "resources");
-const hubResourceDir = join(resourceRoot, "relay-hub");
-const mcpResourceDir = join(resourceRoot, "relay-mcp");
-
-function option(name, fallback) {
-  const index = process.argv.indexOf(name);
-  return index === -1 ? fallback : process.argv[index + 1];
-}
-
-function run(command, args, options = {}) {
-  const isWindowsCommandScript = hostPlatform === "win32" && command.toLowerCase().endsWith(".cmd");
-  execFileSync(command, args, { cwd: root, stdio: "inherit", shell: isWindowsCommandScript, ...options });
-}
-
-function npmCommand() {
-  return hostPlatform === "win32" ? "npm.cmd" : "npm";
-}
-
-function printHelp() {
-  console.log("Usage: npm run package -- --platform mac|windows --arch arm64,x64 [--format dmg|nsis|portable|dir]");
-}
-
-if (process.argv.includes("--help")) {
-  printHelp();
-  process.exit(0);
-}
-
-const requestedPlatform = option("--platform", hostPlatform === "win32" ? "windows" : "mac");
-const platform = requestedPlatform === "darwin" ? "mac" : requestedPlatform === "win32" ? "windows" : requestedPlatform;
-const defaultArch = platform === "mac" ? "arm64,x64" : "x64";
-const arches = (option("--arch", defaultArch) || "").split(",").map((value) => value.trim()).filter(Boolean);
-
 const targets = {
   mac: { goos: "darwin", builderFlag: "--mac", extension: "", allowed: ["arm64", "x64"], formats: ["dmg", "dir"] },
   windows: { goos: "windows", builderFlag: "--win", extension: ".exe", allowed: ["x64", "arm64"], formats: ["nsis", "portable", "dir"] },
 };
-const target = targets[platform];
-const format = option("--format", platform === "mac" ? "dmg" : "nsis");
-if (!target || !target.formats.includes(format) || arches.some((arch) => !target.allowed.includes(arch))) {
-  printHelp();
-  process.exit(1);
+
+export function packageOptions(argv, host = process.platform) {
+  function option(name, fallback) {
+    const index = argv.findIndex((value) => value === name || value.startsWith(`${name}=`));
+    if (index === -1) return fallback;
+    const value = argv[index] === name ? argv[index + 1] : argv[index].slice(name.length + 1);
+    if (!value?.trim() || value.startsWith("--")) throw new Error(`${name} requires a non-empty value`);
+    return value;
+  }
+  const requested = option("--platform", host === "win32" ? "windows" : "mac");
+  const platform = requested === "darwin" ? "mac" : requested === "win32" ? "windows" : requested;
+  const arches = option("--arch", platform === "mac" ? "arm64,x64" : "x64").split(",").map((value) => value.trim());
+  const target = targets[platform];
+  const format = option("--format", platform === "mac" ? "dmg" : "nsis");
+  if (!target || !target.formats.includes(format) || !arches.length || arches.some((arch) => !target.allowed.includes(arch))) {
+    throw new Error("Unsupported package platform, architecture or format");
+  }
+  return { platform, arches, target, format };
 }
 
-const npm = npmCommand();
-run(npm, ["--prefix", frontendDir, "run", "build"], {
-  env: { ...process.env, RELAYA_DESKTOP_BUILD: "1" },
-});
+function quoteCommandArgument(value) {
+  // Windows paths cannot contain quotes; reject expansion syntax instead of
+  // allowing cmd.exe to substitute environment variables into a build command.
+  if (/[\0\r\n"%]/.test(value)) throw new Error("Unsupported character in Windows command argument");
+  return `"${value.replace(/(\\+)$/, "$1$1")}"`;
+}
 
-for (const arch of arches) {
-  rmSync(hubResourceDir, { recursive: true, force: true });
-  rmSync(mcpResourceDir, { recursive: true, force: true });
-  mkdirSync(hubResourceDir, { recursive: true });
-  mkdirSync(mcpResourceDir, { recursive: true });
-  const env = { ...process.env, GOOS: target.goos, GOARCH: arch === "x64" ? "amd64" : arch, CGO_ENABLED: "0" };
-  const hubOutput = join(hubResourceDir, `relay-hub${target.extension}`);
-  const mcpOutput = join(mcpResourceDir, `relay-mcp${target.extension}`);
-  run("go", ["build", "-trimpath", "-ldflags=-s -w", "-o", hubOutput, "./src/backend/cmd/relay-hub"], { env });
-  run("go", ["build", "-trimpath", "-ldflags=-s -w", "-o", mcpOutput, "./src/backend/cmd/relay-mcp"], { env });
-  if (!existsSync(hubOutput)) throw new Error(`Go 构建没有生成 ${hubOutput}`);
-  if (!existsSync(mcpOutput)) throw new Error(`Go 构建没有生成 ${mcpOutput}`);
+export function commandInvocation(command, args, host = process.platform, environment = process.env) {
+  if (host !== "win32" || !/\.(cmd|bat)$/i.test(command)) return { command, args, options: { shell: false } };
+  const line = [command, ...args].map(quoteCommandArgument).join(" ");
+  return { command: environment.ComSpec || environment.COMSPEC || "cmd.exe",
+    args: ["/d", "/s", "/v:off", "/c", `"${line}"`],
+    options: { shell: false, windowsVerbatimArguments: true } };
+}
 
-  packageCodexPlugin({ platform, arch, outputDir: join(resourceRoot, "codex-plugin"), bridgePath: mcpOutput });
+export function packageDesktop({ argv = process.argv.slice(2), environment = process.env, host = process.platform,
+  rootDirectory = root, execute = execFileSync, packagePlugin = packageCodexPlugin } = {}) {
+  const { platform, arches, target, format } = packageOptions(argv, host);
+  const frontendDir = join(rootDirectory, "src", "frontend");
+  const desktopDir = join(rootDirectory, "desktop");
+  const resources = join(desktopDir, "resources");
+  function run(command, args, options = {}) {
+    const invocation = commandInvocation(command, args, host, options.env || environment);
+    execute(invocation.command, invocation.args, { cwd: rootDirectory, stdio: "inherit", ...options, ...invocation.options });
+  }
+  run(host === "win32" ? "npm.cmd" : "npm", ["--prefix", frontendDir, "run", "build"], {
+    env: { ...environment, SUXUAN_DESKTOP_BUILD: "1" },
+  });
+  mkdirSync(join(resources, "adapters"), { recursive: true });
+  for (const arch of arches) {
+    const env = { ...environment, GOOS: target.goos, GOARCH: arch === "x64" ? "amd64" : arch, CGO_ENABLED: "0" };
+    const outputs = {};
+    for (const binary of ["suxuan-hub", "suxuan-mcp", "suxuan-studio", "suxuan-studio-mcp"]) {
+      const directory = join(resources, binary === "suxuan-studio-mcp" ? "suxuan-studio" : binary);
+      if (binary !== "suxuan-studio-mcp") {
+        rmSync(directory, { recursive: true, force: true });
+        mkdirSync(directory, { recursive: true });
+      }
+      const output = join(directory, `${binary}${target.extension}`);
+      run(environment.GO?.trim() || "go", ["build", "-trimpath", "-ldflags=-s -w", "-o", output, `./src/backend/cmd/${binary}`], { env });
+      if (!existsSync(output)) throw new Error(`Go build did not produce ${output}`);
+      outputs[binary] = output;
+    }
+    packagePlugin({ platform, arch, outputDir: join(resources, "codex-plugin"), bridgePath: outputs["suxuan-mcp"] });
+    const builder = join(desktopDir, "node_modules", ".bin", host === "win32" ? "electron-builder.cmd" : "electron-builder");
+    run(builder, [target.builderFlag, format, `--${arch}`], { cwd: desktopDir });
+  }
+}
 
-  const builder = join(desktopDir, "node_modules", ".bin", hostPlatform === "win32" ? "electron-builder.cmd" : "electron-builder");
-  run(builder, [target.builderFlag, format, `--${arch}`], { cwd: desktopDir });
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.argv.includes("--help")) console.log("Usage: npm run package -- --platform mac|windows --arch arm64,x64 [--format dmg|nsis|portable|dir]");
+  else packageDesktop();
 }

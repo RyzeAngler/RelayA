@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/application"
 )
 
 type keyedLockEntry struct {
@@ -73,7 +73,7 @@ func (s *Server) idempotentMutation(w http.ResponseWriter, r *http.Request, maxB
 		return
 	}
 	if int64(len(body)) > maxBody {
-		s.writeError(w, r, invalidArgument("request body is too large"))
+		s.writeError(w, r, &APIError{Code: CodeInvalidArgument, HTTPStatus: http.StatusRequestEntityTooLarge, Message: "request body is too large"})
 		return
 	}
 	digest := sha256.Sum256(body)

@@ -1,18 +1,5 @@
 import type { ApiEnvelope } from "../types/api";
-
-export const API_BASE = import.meta.env.VITE_RELAYA_API_BASE ?? "/api/v1";
-
-function getApiToken(): string | undefined {
-  return (
-    (window as typeof window & { __RELAYA_API_TOKEN__?: string })
-      .__RELAYA_API_TOKEN__ ?? import.meta.env.VITE_RELAYA_API_TOKEN
-  );
-}
-
-export function applyAuthorization(headers: Headers): void {
-  const token = getApiToken();
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-}
+import { serviceClients } from "./serviceClients";
 
 export class DesktopApiError extends Error {
   constructor(
@@ -20,6 +7,7 @@ export class DesktopApiError extends Error {
     readonly code: number,
     readonly status: number,
     readonly requestId?: string,
+    readonly service: "hub" | "studio" = "hub",
   ) {
     super(message);
     this.name = "DesktopApiError";
@@ -42,9 +30,7 @@ export async function requestJson<T>(
   if (body !== undefined) headers.set("Content-Type", "application/json");
   if (idempotencyKey) headers.set("Idempotency-Key", idempotencyKey);
   if (revision !== undefined) headers.set("If-Match", `"${revision}"`);
-  applyAuthorization(headers);
-
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await serviceClients.hub.fetch(path, {
     ...init,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -55,14 +41,14 @@ export async function requestJson<T>(
     payload = await response.json();
   } catch {
     throw new DesktopApiError(
-      `RelayA 返回了无效响应（HTTP ${response.status}）`,
+      `Suxuan 返回了无效响应（HTTP ${response.status}）`,
       response.status,
       response.status,
     );
   }
   if (!response.ok || payload.code !== 0) {
     throw new DesktopApiError(
-      payload.message || "RelayA 请求失败",
+      payload.message || "Suxuan 请求失败",
       payload.code,
       response.status,
       payload.request_id,
@@ -76,7 +62,5 @@ export function fetchAuthorized(
   path: string,
   init: RequestInit = {},
 ): Promise<Response> {
-  const headers = new Headers(init.headers);
-  applyAuthorization(headers);
-  return fetch(`${API_BASE}${path}`, { ...init, headers });
+  return serviceClients.hub.fetch(path, init);
 }

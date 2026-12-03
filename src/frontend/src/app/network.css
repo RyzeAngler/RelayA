@@ -3,8 +3,8 @@
   padding: 24px;
   overflow: hidden;
 }
-.network-dialog .dialog-header {
-  margin-bottom: 18px;
+.network-dialog > h1 {
+  margin: 0 0 18px;
 }
 .network-toolbar {
   display: flex;
@@ -20,28 +20,34 @@
   text-overflow: ellipsis;
 }
 .network-depth select {
-  background: var(--surface);
-  border: 0;
-  border-radius: 10px;
-  padding: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  padding: 8px 10px;
   box-shadow: var(--shadow-inset);
 }
 .network-canvas {
   height: clamp(300px, 58dvh, 680px);
-  border-radius: 18px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
   box-shadow: var(--shadow-inset);
   overflow: hidden;
   background: var(--surface);
 }
 .network-canvas .react-flow {
-  --xy-background-color: #e8e8e8;
-  --xy-edge-stroke-default: #a6a3aa;
-  --xy-edge-label-color-default: #626773;
-  --xy-edge-label-background-color-default: #e8e8e8;
-  --xy-controls-button-background-color-default: #e8e8e8;
-  --xy-controls-button-background-color-hover-default: #dcd8e3;
-  --xy-controls-button-color-default: #303541;
-  --xy-controls-button-border-color-default: #d1d1d1;
+  --network-edge: light-dark(#85838f, #828b9c);
+  --network-dots: light-dark(#aeb3bf, #4b515c);
+  --xy-background-color: var(--surface);
+  --xy-edge-stroke-default: var(--network-edge);
+  --xy-edge-label-color-default: var(--muted);
+  --xy-edge-label-background-color-default: var(--surface);
+  --xy-controls-button-background-color-default: var(--surface);
+  --xy-controls-button-background-color-hover-default: light-dark(
+    #e6e9ef,
+    #353a45
+  );
+  --xy-controls-button-color-default: inherit;
+  --xy-controls-button-border-color-default: var(--network-dots);
 }
 .relationship-node {
   display: flex;
@@ -51,8 +57,8 @@
   padding: 18px;
   background: var(--surface);
   box-shadow: var(--shadow-raised);
-  border-radius: 16px;
-  border: 2px solid transparent;
+  border-radius: 14px;
+  border: 1px solid var(--line-strong);
 }
 .relationship-node > div {
   min-width: 0;
@@ -78,7 +84,7 @@
   border-radius: 40px;
 }
 .relationship-node.central {
-  border-color: #8c74a3;
+  border: 2px solid #8c74a3;
 }
 .relationship-node.central.task {
   background: var(--primary);
@@ -96,7 +102,7 @@
   color: #997bb8;
 }
 .central .network-task-icon {
-  color: #d1bee6;
+  color: light-dark(#d1bee6, #654682);
 }
 .react-flow__node.selected .relationship-node {
   outline: 2px solid var(--focus);

@@ -6,12 +6,18 @@ const path = require("node:path");
 const { createDemoData } = require("./demo-data.cjs");
 const { createFixtureServer } = require("./fixture-server.cjs");
 
-app.setName("RelayA Demo");
-const sessionDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "relaya-demo-"));
+app.setName("Suxuan Demo");
+const sessionDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "suxuan-demo-"));
 app.setPath("userData", sessionDirectory);
 const fixture = createDemoData();
-const token = randomBytes(24).toString("hex");
-const api = createFixtureServer({ fixture, token, simulate: true });
+const hubToken = randomBytes(24).toString("hex");
+const studioToken = randomBytes(24).toString("hex");
+const api = createFixtureServer({
+  fixture,
+  token: hubToken,
+  studioToken,
+  simulate: true,
+});
 let window;
 let nextTask = 21;
 let resetting = false;
@@ -22,27 +28,87 @@ async function start() {
     api.server.once("error", reject);
     api.server.listen(0, "127.0.0.1", resolve);
   });
-  ipcMain.handle("relaya:select-project-directory", async () => {
+  const origin = `http://127.0.0.1:${api.server.address().port}`;
+  let servicesState = {
+    hub: {
+      status: "ready",
+      baseUrl: origin,
+      apiToken: hubToken,
+      diagnostics: "",
+    },
+    studio: {
+      status: "ready",
+      baseUrl: origin,
+      apiToken: studioToken,
+      diagnostics: "",
+    },
+  };
+  async function pickPath(event, kind, options = {}) {
+    if (
+      event.sender !== window?.webContents ||
+      event.senderFrame !== window.webContents.mainFrame ||
+      new URL(event.senderFrame.url).origin !== origin
+    )
+      throw new Error("invalid desktop IPC sender");
+    const properties = [kind === "directory" ? "openDirectory" : "openFile"];
+    if (kind === "directory" && options.allowCreate === true)
+      properties.push("createDirectory");
     const result = await dialog.showOpenDialog(window, {
-      title: "选择项目目录",
-      properties: ["openDirectory"],
+      title: options.title,
+      defaultPath: options.defaultPath,
+      properties,
     });
-    return result.canceled ? null : (result.filePaths[0] ?? null);
+    return !result.canceled && result.filePaths.length === 1
+      ? result.filePaths[0]
+      : null;
+  }
+  ipcMain.handle("suxuan:select-directory", (event, options) =>
+    pickPath(event, "directory", options),
+  );
+  ipcMain.handle("suxuan:select-file", (event, options) =>
+    pickPath(event, "file", options),
+  );
+  ipcMain.handle("suxuan:open-adapter-directory", (event) => {
+    if (event.sender !== window?.webContents)
+      throw new Error("invalid desktop IPC sender");
+    return path.join(sessionDirectory, "adapters");
+  });
+  ipcMain.handle("suxuan:services:get-state", (event) => {
+    if (event.sender !== window?.webContents)
+      throw new Error("invalid desktop IPC sender");
+    return servicesState;
+  });
+  ipcMain.handle("suxuan:services:restart", (event, name) => {
+    if (event.sender !== window?.webContents)
+      throw new Error("invalid desktop IPC sender");
+    if (name !== "hub" && name !== "studio")
+      throw new Error("invalid service name");
+    servicesState = {
+      ...servicesState,
+      [name]: {
+        status: "ready",
+        baseUrl: origin,
+        apiToken: name === "hub" ? hubToken : studioToken,
+        diagnostics: "",
+      },
+    };
+    window.webContents.send("suxuan:services:state-change", servicesState);
+    return servicesState;
   });
   window = new BrowserWindow({
     width: 1440,
     height: 1000,
     minWidth: 390,
     minHeight: 600,
-    title: "RelayA · 交互演示（模拟数据）",
+    title: "Suxuan · 交互演示（模拟数据）",
+    ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" } : {}),
     backgroundColor: "#e8e8e8",
     show: false,
     webPreferences: {
       preload: path.resolve(__dirname, "../../../desktop/preload.cjs"),
       contextIsolation: true,
       sandbox: true,
-      partition: "relaya-demo",
-      additionalArguments: [`--relaya-api-token=${token}`],
+      partition: "suxuan-demo",
     },
   });
   window.on("page-title-updated", (event) => event.preventDefault());
@@ -68,7 +134,7 @@ async function start() {
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       {
-        label: "RelayA Demo",
+        label: "Suxuan Demo",
         submenu: [{ role: "about" }, { type: "separator" }, { role: "quit" }],
       },
       {
@@ -147,7 +213,7 @@ async function start() {
   window.show();
   window.focus();
   console.log(
-    `RelayA 演示已启动：${fixture.tasks.length} 个任务，${fixture.members.length} 位成员。`,
+    `Suxuan 演示已启动：${fixture.tasks.length} 个任务，${fixture.members.length} 位成员。`,
   );
   console.log(
     "使用顶部系统菜单「演示」重置数据、增加任务或模拟读取失败。关闭窗口退出。",

@@ -4,10 +4,10 @@ package profile
 import (
 	"time"
 
-	"github.com/relaya/relaya/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
 )
 
-// Person is a human collaborator known to this RelayA node.
+// Person is a human collaborator known to this Suxuan node.
 type Person struct {
 	ID          identity.PersonID
 	DisplayName string
@@ -36,7 +36,7 @@ type Device struct {
 	UpdatedAt time.Time
 }
 
-// Hub is the long-lived RelayA daemon associated with one device.
+// Hub is the long-lived Suxuan daemon associated with one device.
 type Hub struct {
 	ID              identity.HubID
 	DeviceID        identity.DeviceID

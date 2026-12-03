@@ -1,5 +1,6 @@
 @import "./tokens.css";
 @import "./controls.css";
+@import "./path-picker.css";
 @import "./pages.css";
 @import "./network.css";
 
@@ -123,7 +124,8 @@ svg {
   box-shadow: var(--shadow-raised);
 }
 .inset {
-  background: var(--surface);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
   box-shadow: var(--shadow-inset);
   border-radius: var(--radius-control);
 }
@@ -234,6 +236,8 @@ svg {
   min-height: 44px;
   padding: 0 14px;
   border-radius: 13px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
   box-shadow: var(--shadow-inset);
   color: var(--muted);
 }
@@ -287,6 +291,8 @@ svg {
   width: 72px;
   height: 72px;
   border-radius: 22px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
   box-shadow: var(--shadow-inset);
 }
 .empty-icon svg {
@@ -304,6 +310,23 @@ svg {
 .error-state > span {
   flex: 1;
   overflow-wrap: anywhere;
+}
+.service-unavailable {
+  padding: 32px;
+}
+.service-unavailable h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 18px;
+}
+.service-unavailable pre {
+  max-height: 200px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  margin: 20px 0;
 }
 .pagination {
   display: flex;

@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/platform/eventbus"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/platform/eventbus"
 )
 
 func TestSubscribeResourcesClosesSlowSubscriberForReplay(t *testing.T) {

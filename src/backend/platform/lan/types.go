@@ -1,4 +1,4 @@
-// Package lan implements RelayA's local-network discovery and peer channel.
+// Package lan implements Suxuan's local-network discovery and peer channel.
 // Discovery is a small UDP multicast beacon; application traffic uses a
 // separate authenticated and encrypted TCP stream so the REST API remains
 // loopback-only.
@@ -11,9 +11,9 @@ import (
 	"net"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/domain/event"
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/domain/profile"
+	"github.com/suxuan/suxuan/src/backend/domain/event"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/profile"
 )
 
 const (
@@ -42,7 +42,7 @@ const (
 	StateAuthFailed    ConnectionState = "authentication_failed"
 )
 
-// PeerView describes a RelayA peer observed or connected on the local network.
+// PeerView describes a Suxuan peer observed or connected on the local network.
 type PeerView struct {
 	HubID           string
 	PersonID        string
@@ -100,7 +100,7 @@ type SnapshotProvider interface {
 	LocalPeerSnapshot(context.Context) (profile.PeerSnapshot, error)
 }
 
-// Config identifies this RelayA instance and configures the LAN endpoints.
+// Config identifies this Suxuan instance and configures the LAN endpoints.
 type Config struct {
 	KeyStore        KeyStore
 	HubID           string

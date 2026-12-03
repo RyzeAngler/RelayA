@@ -4,7 +4,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/domain/artifact"
+	"github.com/suxuan/suxuan/src/backend/domain/artifact"
 )
 
 // DirectoryValidator abstracts host filesystem directory checks so application

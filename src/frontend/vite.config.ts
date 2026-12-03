@@ -7,6 +7,10 @@ export default defineConfig({
     host: "0.0.0.0",
     allowedHosts: ["localhost", "127.0.0.1", "terminal.local"],
     proxy: {
+      "/api/studio": {
+        target: "http://127.0.0.1:9091",
+        changeOrigin: true,
+      },
       "/api": {
         target: "http://127.0.0.1:9090",
         changeOrigin: true,

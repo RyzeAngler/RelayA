@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sync"
+	"time"
 
-	"github.com/relaya/relaya/src/backend/pkg/localapi"
+	"github.com/suxuan/suxuan/src/backend/pkg/localapi"
 )
 
 // Handler handles one local API method.
@@ -32,13 +34,14 @@ func (s *Server) Serve(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("listen localrpc: %w", err)
 	}
-	defer listener.Close()
+	ctx, cancel := context.WithCancel(ctx)
+	var handlers sync.WaitGroup
+	defer handlers.Wait()
 	defer cleanupEndpoint(listener, s.Endpoint)
-
-	go func() {
-		<-ctx.Done()
-		_ = listener.Close()
-	}()
+	defer cancel()
+	defer listener.Close()
+	stop := context.AfterFunc(ctx, func() { _ = listener.Close() })
+	defer stop()
 
 	for {
 		connection, err := listener.Accept()
@@ -48,16 +51,30 @@ func (s *Server) Serve(ctx context.Context) error {
 			}
 			return fmt.Errorf("accept localrpc connection: %w", err)
 		}
-		go s.handleConnection(ctx, connection)
+		handlers.Add(1)
+		go func() {
+			defer handlers.Done()
+			s.handleConnection(ctx, connection)
+		}()
 	}
 }
 
 func (s *Server) handleConnection(ctx context.Context, connection net.Conn) {
 	defer connection.Close()
+	stop := context.AfterFunc(ctx, func() {
+		// Interrupt idle/partial reads immediately. A shutdown handler can cancel
+		// its own parent, so allow its admitted response a bounded write window.
+		_ = connection.SetReadDeadline(time.Now())
+		_ = connection.SetWriteDeadline(time.Now().Add(time.Second))
+	})
+	defer stop()
 	scanner := bufio.NewScanner(connection)
 	scanner.Buffer(make([]byte, 4096), 4*1024*1024)
 	encoder := json.NewEncoder(connection)
 	for scanner.Scan() {
+		if ctx.Err() != nil {
+			return
+		}
 		var request localapi.Request
 		if err := json.Unmarshal(scanner.Bytes(), &request); err != nil {
 			_ = encoder.Encode(localapi.Response{JSONRPC: "2.0", Error: &localapi.Error{Code: "INVALID_JSON", Message: err.Error()}})

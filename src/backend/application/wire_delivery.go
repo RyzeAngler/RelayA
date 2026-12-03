@@ -8,9 +8,9 @@ import (
 	"math/rand"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/domain/wire"
-	"github.com/relaya/relaya/src/backend/pkg/hubprotocol"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/wire"
+	"github.com/suxuan/suxuan/src/backend/pkg/hubprotocol"
 )
 
 const (

@@ -21,21 +21,21 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/domain/agent"
-	"github.com/relaya/relaya/src/backend/domain/artifact"
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/domain/profile"
-	"github.com/relaya/relaya/src/backend/domain/result"
-	"github.com/relaya/relaya/src/backend/domain/task"
-	"github.com/relaya/relaya/src/backend/infrastructure/inbound/localrpc"
-	"github.com/relaya/relaya/src/backend/infrastructure/inbound/mcprpc"
-	"github.com/relaya/relaya/src/backend/infrastructure/outbound/codexreturn"
-	"github.com/relaya/relaya/src/backend/infrastructure/outbound/filestore"
-	"github.com/relaya/relaya/src/backend/infrastructure/outbound/sqlite"
-	"github.com/relaya/relaya/src/backend/mcpserver"
-	"github.com/relaya/relaya/src/backend/pkg/hubprotocol"
-	"github.com/relaya/relaya/src/backend/pkg/localapi"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/domain/agent"
+	"github.com/suxuan/suxuan/src/backend/domain/artifact"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/profile"
+	"github.com/suxuan/suxuan/src/backend/domain/result"
+	"github.com/suxuan/suxuan/src/backend/domain/task"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/inbound/localrpc"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/inbound/mcprpc"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/outbound/codexreturn"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/outbound/filestore"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/outbound/sqlite"
+	"github.com/suxuan/suxuan/src/backend/mcpserver"
+	"github.com/suxuan/suxuan/src/backend/pkg/hubprotocol"
+	"github.com/suxuan/suxuan/src/backend/pkg/localapi"
 )
 
 type testReturnClock struct{ now time.Time }
@@ -85,7 +85,7 @@ type returnFixture struct {
 
 func newReturnFixture(t *testing.T) *returnFixture {
 	t.Helper()
-	root, err := os.MkdirTemp("/tmp", "relaya-return-")
+	root, err := os.MkdirTemp("/tmp", "suxuan-return-")
 	mustReturn(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(root) })
 	f := &returnFixture{root: root, dbPath: filepath.Join(root, "hub.db"), clock: &testReturnClock{now: time.Now().UTC()}, adapter: &testReturnAdapter{receipt: application.ReturnReceipt{State: "queued", SubmissionID: "submission-1"}}}
@@ -194,7 +194,7 @@ func TestMCPIPCBindingIsCallScopedAndCreationIdempotent(t *testing.T) {
 		current, err := f.tasks.Get(ctx, identity.TaskID(expected.id))
 		mustReturn(t, err)
 		if current.OriginSessionID != nil {
-			t.Fatal("external thread polluted RelayA OriginSessionID")
+			t.Fatal("external thread polluted Suxuan OriginSessionID")
 		}
 		messages, err := f.store.Repositories().Wire.ListByAggregate(ctx, expected.id)
 		mustReturn(t, err)
@@ -527,8 +527,8 @@ func TestReturnConcurrentDispatchEnqueuesOnce(t *testing.T) {
 
 func TestMCPStdioBridgeUsesRealIPC(t *testing.T) {
 	f := newReturnFixture(t)
-	binary := filepath.Join(f.root, "relay-mcp")
-	command := exec.Command("go", "build", "-o", binary, "github.com/relaya/relaya/src/backend/cmd/relay-mcp")
+	binary := filepath.Join(f.root, "suxuan-mcp")
+	command := exec.Command("go", "build", "-o", binary, "github.com/suxuan/suxuan/src/backend/cmd/suxuan-mcp")
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("build bridge: %v\n%s", err, output)
 	}

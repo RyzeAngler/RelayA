@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/infrastructure/inbound/localrpc"
-	"github.com/relaya/relaya/src/backend/pkg/localapi"
-	pkglocalrpc "github.com/relaya/relaya/src/backend/pkg/localrpc"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/inbound/localrpc"
+	"github.com/suxuan/suxuan/src/backend/pkg/localapi"
+	pkglocalrpc "github.com/suxuan/suxuan/src/backend/pkg/localrpc"
 )
 
 type windowsTestHandler struct{}
@@ -24,7 +24,7 @@ func (windowsTestHandler) Handle(_ context.Context, request localapi.Request) (a
 }
 
 func TestServerAndClientExchangeJSONRPCOverNamedPipe(t *testing.T) {
-	endpoint := fmt.Sprintf(`\\.\pipe\relaya-localrpc-%d`, time.Now().UnixNano())
+	endpoint := fmt.Sprintf(`\\.\pipe\suxuan-localrpc-%d`, time.Now().UnixNano())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	server := &localrpc.Server{Endpoint: endpoint, Handler: windowsTestHandler{}}

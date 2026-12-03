@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/domain/agent"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/domain/agent"
 )
 
 func TestParseMCPProviderUsesExternalProviderNames(t *testing.T) {

@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/domain/agent"
-	"github.com/relaya/relaya/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/domain/agent"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
 )
 
 // ClaudeDriver adapts the Claude Code CLI stream-json execution protocol.

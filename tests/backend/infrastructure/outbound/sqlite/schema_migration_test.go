@@ -8,12 +8,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relaya/relaya/src/backend/infrastructure/outbound/sqlite"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/outbound/sqlite"
 )
 
 func TestMigrateRejectsIncompatibleDatabaseBeforeSchemaExecution(t *testing.T) {
 	ctx := context.Background()
-	dbPath := filepath.Join(t.TempDir(), "relaya.db")
+	dbPath := filepath.Join(t.TempDir(), "hub.db")
 
 	raw, err := sql.Open("sqlite", dbPath)
 	if err != nil {

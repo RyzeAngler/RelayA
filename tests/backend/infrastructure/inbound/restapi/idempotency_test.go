@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/domain/agent"
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/domain/profile"
-	"github.com/relaya/relaya/src/backend/infrastructure/inbound/restapi"
-	"github.com/relaya/relaya/src/backend/platform/eventbus"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/domain/agent"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/profile"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/inbound/restapi"
+	"github.com/suxuan/suxuan/src/backend/platform/eventbus"
 )
 
 type blockingFacade struct {
@@ -88,7 +88,7 @@ func TestDesktopRESTTeamOrderSupportsPresenceStatusSort(t *testing.T) {
 	if err := fixture.store.UpsertDevice(ctx, profile.Device{ID: offlineDevice, PersonID: offlinePerson, Name: "Offline Mac", Hostname: "offline", OS: "darwin", Arch: "arm64", CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatalf("upsert offline device: %v", err)
 	}
-	if err := fixture.store.UpsertHub(ctx, profile.Hub{ID: offlineHub, DeviceID: offlineDevice, Name: "Offline RelayA", Address: "10.0.0.3", Port: 9090, AppVersion: "test", ProtocolVersion: "1", Status: "offline", NetworkStatus: "disconnected", UpdatedAt: now.Add(time.Hour)}); err != nil {
+	if err := fixture.store.UpsertHub(ctx, profile.Hub{ID: offlineHub, DeviceID: offlineDevice, Name: "Offline Suxuan", Address: "10.0.0.3", Port: 9090, AppVersion: "test", ProtocolVersion: "1", Status: "offline", NetworkStatus: "disconnected", UpdatedAt: now.Add(time.Hour)}); err != nil {
 		t.Fatalf("upsert offline hub: %v", err)
 	}
 	if err := fixture.store.UpsertAgent(ctx, agent.Endpoint{ID: identity.NewAgentID(), DeviceID: offlineDevice, Provider: agent.ProviderCodex, DisplayName: "Codex", Status: "offline", Shared: true, Capabilities: agent.Capabilities{Start: true}, CreatedAt: now, UpdatedAt: now}); err != nil {

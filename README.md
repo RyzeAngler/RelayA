@@ -1,46 +1,58 @@
-# RelayA
+# Suxuan（素弦）
 
-**Hand off agent tasks to another computer on your local network.**
+**Pure-channel local multi-agent Studio and LAN task handoff for CLI coding agents.**
 
-RelayA connects the Codex and Claude Code agents you and your colleagues use on your computers. Ask your agent to send a task to a colleague through MCP. They review the request in RelayA, choose a local project directory and agent, and send the result back through the same task.
+Suxuan connects the coding-agent CLIs already installed and authenticated on your computer—and across computers on your local network—without hosting accounts, API keys, or LLM model proxies. Collaborate with multiple agents in a local project room (`Studio`) or delegate tasks to a colleague's machine over an encrypted LAN channel (`Hub`), and extend Studio with local `suxuan.adapter.v1` CLI adapter plugins.
 
-[Try the demo](#try-the-desktop-demo) · [Run from source](#run-from-source) · [Connect your agent](#connect-your-agent-through-mcp) · [Documentation](#documentation-and-contributing)
+[Try the demo](#try-the-desktop-demo) · [Run from source](#run-from-source) · [Connect your agent](#connect-your-agent-through-mcp) · [Adapter plugins](docs/public/adapter-plugins.md) · [Documentation](#documentation-and-contributing)
 
-![RelayA task workbench with an expanded task, input files, project directory, and agent selection. Sample data.](docs/assets/relaya-workbench.png)
+![Suxuan Studio tri-pane workbench with chat and live terminal. Sample data.](docs/assets/public/studio-workbench.png)
 
 *The desktop workbench with sample data. The current interface uses Chinese labels.*
 
-## Why use RelayA?
+## Why use Suxuan?
 
-- **Delegate from your existing agent.** Codex or Claude Code can find a colleague, send a task with context files, and wait for the result through MCP.
-- **Choose how work runs on your computer.** Review and accept an incoming task, then select the local project directory and CLI agent before starting execution.
-- **Keep the handoff in one place.** Follow task status, inspect the returned summary, and download result files from the task card.
+- **Pure engineering channel.** Zero account login, zero credential hosting, zero model proxying—every CLI keeps its native configuration home and login state.
+- **Local multi-agent Studio.** Collaborate with built-in adapters (`codex`, `antigravity`, `deepseek-harness`, `claude`) and local `suxuan.adapter.v1` adapter plugins in any local directory (Git or non-Git), with live terminal / execution panes and read-only usage tracking.
+- **Encrypted LAN task handoff.** Delegate a task with context files from Codex or Claude Code through MCP; the recipient reviews it in Suxuan, chooses a local project directory and CLI agent, and returns the summary and collected artifacts.
 
 ## How it works
 
-1. **Connect the computers.** Run RelayA on the same LAN and configure the same network key. Discovered colleagues appear in the Organization view.
+1. **Connect the computers.** Run Suxuan on the same LAN and configure the same network key. Discovered colleagues appear in the Organization view.
 2. **Send and review a task.** The sender's agent creates a task for a specific recipient through MCP. The recipient reviews the description, expected output, and attachments, then accepts or declines.
-3. **Execute and return the result.** The recipient chooses a local directory and Codex or Claude Code. RelayA runs the CLI agent, tracks progress, and delivers the summary and collected files back to the sender.
+3. **Execute and return the result.** The recipient chooses a local directory and Codex or Claude Code. Suxuan runs the CLI agent, tracks progress, and delivers the summary and collected files back to the sender.
 
-Each task has one sender and one recipient. An organization can contain several discovered members, with separate tasks connecting them.
+Each cross-computer task has one sender and one recipient. An organization can contain several discovered members, with separate tasks connecting them.
 
 ## Review and run incoming work
 
 The task workbench brings sent and received tasks together. Filter by your involvement or task status, search by task, and expand a card to review its context and available actions.
 
+![Suxuan task workbench with an expanded task, input files, project directory, and agent selection. Sample data.](docs/assets/public/suxuan-workbench.png)
+
 After accepting a task, select a project directory with the native desktop picker and choose an available local agent. Input files must finish transferring before execution can start. Cancellation controls follow your role and the task's current state.
 
-Codex and Claude Code use their locally installed CLI and credentials. The selected project directory stays on the receiving computer. RelayA collects return files from a separate per-attempt result directory, validates the agent's file manifest, and makes the delivered artifacts available for download.
+Codex and Claude Code use their locally installed CLI and credentials. The selected project directory stays on the receiving computer. Suxuan collects return files from a separate per-attempt result directory, validates the agent's file manifest, and makes the delivered artifacts available for download.
 
 ## Follow tasks and people
 
 Open the relationship view from a task or member to see who sent and received related work. Explore the graph around a task or person, expand related tasks or collaborators, and jump back to a task's details.
 
-![RelayA relationship view showing a sample task between its sender and recipient.](docs/assets/relaya-network.png)
+![Suxuan relationship view showing a sample task between its sender and recipient.](docs/assets/public/suxuan-network.png)
 
 *Task-centered relationship view with sample data.*
 
-The Organization view shows discovered members and devices. The Agents view detects local Codex and Claude Code installations. Settings cover your profile, task preferences, and LAN connection.
+The Organization view shows discovered members and devices. **跨机协作 → 跨机智能体** detects local Codex and Claude Code installations for cross-computer tasks. Settings cover your profile, appearance, task preferences, and LAN connection.
+
+## Local multi-agent Studio & CLI adapter plugins
+
+Open a room in the sidebar and choose from the Studio-capable agents discovered on your computer—including the 4 built-in adapters (`codex`, `antigravity`, `deepseek-harness`, `claude`) and any verified local external plugin implementing `suxuan.adapter.v1`. The right pane follows each member's current turn (and supports splitting vertically for two agents). You can keep sending messages from chat while it is open. On supported Codex installations the pane attaches to the running native TUI.
+
+**智能体** shows detected CLI paths, versions, source badges (`内置` / `外置插件`), capabilities, and trusted scan directories, plus a one-click **打开插件目录** button and **重新扫描** action. The same page manages **本机后台常驻进程** and lists **外部后台进程**. **用量** separates observed consumption and capability calls by agent and displays unavailable measurements as unknown. Electron hosts the UI independently and manages separate `suxuan-hub` and `suxuan-studio` backends, so a Hub failure does not close the local workspace.
+
+See the [Studio user guide](docs/public/user-guide.md#10-本机工作台智能体与用量监控), [CLI adapter plugin specification](docs/public/adapter-plugins.md), [Studio REST API](docs/public/desktop-rest-api.md#16-studio-api), and [read-only Studio MCP](docs/public/mcp.md#7-studio-只读-mcp).
+
+[Discovered adapters and background services](docs/assets/public/studio-agents.png) · [Read-only usage monitoring](docs/assets/public/studio-monitor.png)
 
 ## Try the desktop demo
 
@@ -54,77 +66,83 @@ npm --prefix src/frontend run demo
 
 The demo builds the frontend and opens a visible Electron window with **20 tasks, 14 members, and 2 agents**. Its local mock API simulates acceptance, execution, cancellation, settings, and file downloads. Agent execution is simulated, and task data lives in memory. You can explore it without starting the Go Hub or installing agent CLIs.
 
-Use the **演示** menu to reset the sample data, add an incoming task, or simulate a loading failure. See the [development quick-start guide](docs/quick-start.md) for more demo scenarios.
+Use the **演示** menu to reset the sample data, add an incoming task, or simulate a loading failure. See the [development quick-start guide](docs/public/quick-start.md) for more demo scenarios.
 
 ## Run from source
 
-RelayA is in early development, with the application version currently set to `0.1.0`.
+Suxuan is in active development, with the application version currently set to `0.2.0`.
 
 ### Prerequisites
 
-- **Go 1.26 or later** for the Hub and MCP binaries.
+- **Go 1.26 or later** for both Go backends and their MCP binaries.
 - **Node.js 22.12 or later**, npm, and Make for frontend development and desktop packaging.
-- **Codex CLI or Claude Code**, installed and authenticated on the computer that will execute real tasks.
+- **Codex CLI, Antigravity CLI, DeepSeek Harness, Claude Code, or a `suxuan.adapter.v1` plugin**, installed and authenticated on your computer.
 - **Two computers on the same LAN** for a cross-computer handoff.
 
 ```bash
-git clone https://github.com/RyzeAngler/RelayA.git
-cd RelayA
 make deps
 make frontend-deps
 make desktop-deps
 make build
 ```
 
-### Start the Hub and desktop
+### Start the Hub, Studio, and desktop
 
 Run each command block in a separate terminal from the repository root.
 
 **1. Start the Go Hub.**
 
 ```bash
-make backend
+SUXUAN_API_TOKEN=suxuan-development-token make backend
 ```
 
-**2. Start the frontend development server.**
+**2. Start the Go Studio (in a separate terminal).**
 
 ```bash
-VITE_RELAYA_API_TOKEN=relaya-development-token npm --prefix src/frontend run dev
+SUXUAN_STUDIO_API_TOKEN=suxuan-studio-development-token make studio
 ```
 
-**3. Open the Electron desktop.**
+**3. Start the frontend development server.**
 
 ```bash
-RELAYA_DEV_URL=http://localhost:5173 \
-RELAYA_DEV_API_TOKEN=relaya-development-token \
+VITE_SUXUAN_API_TOKEN=suxuan-development-token \
+VITE_SUXUAN_STUDIO_API_TOKEN=suxuan-studio-development-token \
+npm --prefix src/frontend run dev
+```
+
+**4. Open the Electron desktop.**
+
+```bash
+SUXUAN_DEV_URL=http://localhost:5173 \
+SUXUAN_DEV_API_TOKEN=suxuan-development-token \
 npm --prefix desktop run dev
 ```
 
-These shell examples use macOS/Linux syntax. The development Hub listens on `127.0.0.1:9090` and stores data under `var/`. Both frontend and Electron tokens must match the Hub's `RELAYA_API_TOKEN` setting. Electron connects to this running Hub and provides the native project-directory picker.
+These shell examples use macOS/Linux syntax. The development Hub listens on `127.0.0.1:9090` and Studio listens on `127.0.0.1:9091`, storing data under `var/`. Electron connects to the running Hub and provides native directory pickers and the controlled adapter-directory opener.
 
-For browser-only development, open [localhost:5173](http://localhost:5173). Use Electron for the complete directory-selection and execution flow. The [development quick-start guide](docs/quick-start.md) includes PowerShell equivalents and configurable paths.
+For browser-only development, open [localhost:5173](http://localhost:5173). Use Electron for the complete directory-selection and execution flow. The [development quick-start guide](docs/public/quick-start.md) includes PowerShell equivalents and configurable paths.
 
 ### Connect two computers
 
-1. Start RelayA on both computers.
+1. Start Suxuan on both computers.
 2. Open **Settings → LAN connection** (`设置 → 局域网连接`). Generate a network key on one computer, copy it to the other, and save the connection on both. A key is 64 hexadecimal characters.
 3. Check that the peer is connected and appears in **Organization** (`组织`).
-4. Install and authenticate Codex CLI or Claude Code on the receiving computer, then refresh detection in **Agents** (`智能体`).
+4. Install and authenticate Codex CLI or Claude Code on the receiving computer, then refresh detection in **跨机协作 → 跨机智能体**.
 5. Register the sender's MCP bridge, send a task, and complete the review and execution steps on the receiving desktop.
 
-RelayA stores task state and files locally and exchanges them directly between Hubs over an authenticated, encrypted LAN connection. Delivery queues persist locally and retry interrupted transfers. The agent CLI connects to its configured model provider during execution.
+Suxuan stores task state and files locally and exchanges them directly between Hubs over an authenticated, encrypted LAN connection. Delivery queues persist locally and retry interrupted transfers. The agent CLI connects to its configured model provider during execution.
 
 ### Connect your agent through MCP
 
-In packaged RelayA Desktop, choose **RelayA → 安装 RelayA 到 Codex…** in the native menu to install the Codex plugin. It bundles the RelayA Skill and a native MCP bridge. The menu requires Codex CLI 0.154.0 or later and reports the CLI and configuration directory it used. Reload that Codex configuration after installation.
+In packaged Suxuan Desktop, choose **Suxuan → 安装 Suxuan 到 Codex…** in the native menu to install the Codex plugin. It bundles the Suxuan Skill and a native MCP bridge. The menu requires Codex CLI 0.154.0 or later and reports the CLI and configuration directory it used. Reload that Codex configuration after installation.
 
-For a source checkout, build a plugin with the development Hub's IPC endpoint. This example targets Apple Silicon macOS. Use `x64` for Intel Macs. See the [plugin guide](plugins/relaya-codex/README.md) for other platforms, upgrades, and isolated installation.
+For a source checkout, build a plugin with the development Hub's IPC endpoint. This example targets Apple Silicon macOS. Use `x64` for Intel Macs. See the [plugin guide](plugins/suxuan-codex/README.md) for other platforms, upgrades, and isolated installation.
 
 **Codex CLI**
 
 ```bash
 node scripts/package-codex-plugin.mjs --platform mac --arch arm64 \
-  --ipc "$PWD/var/relaya.sock"
+  --ipc "$PWD/var/hub.sock"
 node scripts/install-codex-plugin.mjs \
   --marketplace "$PWD/release/codex-plugin/mac-arm64"
 ```
@@ -132,13 +150,13 @@ node scripts/install-codex-plugin.mjs \
 **Claude Code**
 
 ```bash
-claude mcp add relaya --scope user -- "$PWD/bin/relay-mcp" -ipc "$PWD/var/relaya.sock"
+claude mcp add suxuan --scope user -- "$PWD/bin/suxuan-mcp" -ipc "$PWD/var/hub.sock"
 ```
 
 Restart the client or reload its MCP configuration, then ask it to find a recipient with `team_members` and create a task with `team_delegate`.
 
 ```text
-Find Lin in the RelayA organization and send them a task to review the project's
+Find Lin in the Suxuan organization and send them a task to review the project's
 release checklist. Ask for a summary of missing checks and a Markdown report.
 Wait for the task result.
 ```
@@ -152,9 +170,9 @@ Wait for the task result.
 | `team_result_fetch` | Retrieve a verified result artifact into the local Hub cache |
 | `team_result_ack` | Acknowledge a terminal notification after reading the result and required files |
 
-Automatic Codex result notifications require a separately verified original-host configuration. The current experimental adapter supports explicitly configured Unix hosts with Codex 0.154.0. Tasks report `return_delivery`, and query mode supports retrieving results by task ID. See the [plugin guide](plugins/relaya-codex/README.md) for the configuration boundary and remaining Desktop verification.
+Automatic Codex result notifications require a separately verified original-host configuration. The current experimental adapter supports explicitly configured Unix hosts with Codex 0.154.0. Tasks report `return_delivery`, and query mode supports retrieving results by task ID. See the [plugin guide](plugins/suxuan-codex/README.md) for the configuration boundary and remaining Desktop verification.
 
-The MCP bridge uses stdio and connects to the Hub through private local IPC. Packaged applications use their bundled `relay-mcp` and the desktop's default IPC endpoint. The [MCP guide](docs/mcp.md) includes configuration examples for Windows, packaged apps, and other MCP clients.
+The MCP bridge uses stdio and connects to the Hub through private local IPC. Packaged applications use their bundled `suxuan-mcp` and the desktop's default IPC endpoint. The [MCP guide](docs/public/mcp.md) includes configuration examples for Windows, packaged apps, and other MCP clients.
 
 ### Build desktop installers
 
@@ -166,38 +184,42 @@ make package-mac
 make package-windows
 ```
 
-Installers bundle Electron, the frontend, `relay-hub`, and `relay-mcp`. Installed apps use the local agent CLI for execution. Build output goes to `release/`. The current macOS packaging configuration skips code signing and notarization. See the [release guide](docs/release.md) for platform setup and installation details.
+Installers bundle Electron, the frontend, `suxuan-hub`, `suxuan-studio`, `suxuan-mcp`, `suxuan-studio-mcp`, and the `suxuan-codex` plugin. Installed apps use the local agent CLIs for execution. Build output goes to `release/` (`Suxuan-0.2.0-<os>-<arch>.<ext>`). The current macOS packaging configuration skips code signing and notarization. See the [release guide](docs/public/release.md) for platform setup and installation details.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    Agent["Sender's Codex / Claude Code"] -->|MCP stdio| MCP[relay-mcp]
-    MCP -->|Private local IPC| Hub["Sender's Go Hub"]
-    Hub <-->|Encrypted LAN| Peer["Recipient's Go Hub"]
+    Agent["Sender's Codex / Claude Code"] -->|MCP stdio| MCP[suxuan-mcp]
+    MCP -->|Private local IPC| Hub["Sender's suxuan-hub"]
+    Hub <-->|Encrypted LAN| Peer["Recipient's suxuan-hub"]
     UI[Electron + React desktop] <-->|REST + SSE| Peer
+    UI <-->|REST + SSE| Studio["Local suxuan-studio"]
+    Studio -->|Built-in & suxuan.adapter.v1| CLIs["Local CLI Adapters"]
     Peer -->|Selected project directory| CLI[Local Codex / Claude Code]
     CLI -->|Summary + result files| Peer
 ```
 
-Each computer runs a Go Hub that owns SQLite persistence, task delivery, file transfers, and agent execution. Electron hosts the React interface and manages the packaged Hub process. The MCP bridge forwards agent tool calls to the local Hub.
+Each computer runs independent `suxuan-studio` (local multi-agent collaboration + adapter plugins) and `suxuan-hub` (LAN cross-computer handoff) Go services that own their SQLite databases (`hub.db` / `studio.db`). Electron hosts the React interface independently and manages both packaged services.
 
-The frontend uses React 19, TypeScript, and React Flow. The desktop shell uses Electron 39. Backend entry points live in `src/backend/cmd/`, the UI in `src/frontend/`, and desktop integration in `desktop/`. See the [architecture guide](docs/architecture.md) for process boundaries and data flow.
+The frontend uses React 19, TypeScript, and React Flow. The desktop shell uses Electron 39. Backend entry points live in `src/backend/cmd/`, the UI in `src/frontend/`, and desktop integration in `desktop/`. See the [architecture guide](docs/public/architecture.md) for process boundaries and data flow.
 
 ## Documentation and contributing
 
 | Guide | Contents |
 | --- | --- |
-| [User guide](docs/user-guide.md) | Desktop setup and a two-computer task handoff |
-| [Development quick start](docs/quick-start.md) | Source setup, demo, and local integration |
-| [MCP guide](docs/mcp.md) | Client configuration, tools, and task inputs |
-| [Troubleshooting](docs/troubleshooting.md) | Startup, discovery, execution, and transfer issues |
-| [Development guide](docs/development.md) | Engineering workflow and verification commands |
-| [Desktop REST API](docs/desktop-rest-api.md) | Local API and event stream |
-| [Release guide](docs/release.md) | Installer builds and release workflow |
+| [User guide](docs/public/user-guide.md) | Desktop setup, Studio collaboration, and two-computer task handoff |
+| [CLI adapter plugins](docs/public/adapter-plugins.md) | `suxuan-adapter.json`, `suxuan.adapter.v1` protocol, and reference plugin |
+| [Development quick start](docs/public/quick-start.md) | Source setup, demo, and local integration |
+| [MCP guide](docs/public/mcp.md) | Client configuration, tools, and task inputs |
+| [Troubleshooting](docs/public/troubleshooting.md) | Startup, discovery, execution, and transfer issues |
+| [Development guide](docs/public/development.md) | Engineering workflow and verification commands |
+| [Desktop REST API](docs/public/desktop-rest-api.md) | Local Hub & Studio REST APIs and event streams |
+| [Release guide](docs/public/release.md) | Installer builds and release workflow |
+| [Documentation guide](docs/README.md) | Directory structure, templates, and multi-agent documentation rules |
 
-The linked guides currently use Chinese. See the [contribution guide](CONTRIBUTING.md) to get involved, use [GitHub Issues](https://github.com/RyzeAngler/RelayA/issues) for bug reports, and follow the [security policy](SECURITY.md) to report vulnerabilities.
+The linked guides currently use Chinese. See the [contribution guide](CONTRIBUTING.md) to get involved, and follow the [security policy](SECURITY.md) to report vulnerabilities.
 
 ## License
 
-RelayA is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE). Use, modification, and redistribution are subject to its noncommercial terms. Commercial use requires separate permission from the copyright holder.
+Suxuan is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE). Use, modification, and redistribution are subject to its noncommercial terms. Commercial use requires separate permission from the copyright holder.

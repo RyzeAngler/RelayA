@@ -1,0 +1,86 @@
+#!/usr/bin/env node
+"use strict";
+
+const { randomUUID } = require("node:crypto");
+const { realpath, stat } = require("node:fs/promises");
+const { isAbsolute } = require("node:path");
+const manifest = require("../suxuan-adapter.json");
+
+const model = "reference-echo";
+let terminal = false;
+let session = "";
+
+function frame(type, fields = {}) {
+  if (terminal) return;
+  terminal = ["completed", "failed", "cancelled"].includes(type);
+  const identity = session ? { provider_session_id: session } : {};
+  process.stdout.write(JSON.stringify({ type, ...identity, ...fields }) + "\n");
+}
+
+function cancel() {
+  frame("cancelled", { error: "reference operation cancelled" });
+  process.stdin.destroy();
+  process.exitCode = 1;
+}
+process.once("SIGTERM", cancel);
+process.once("SIGINT", cancel);
+
+async function projectRoot(path) {
+  if (typeof path !== "string" || !isAbsolute(path) || !(await stat(path)).isDirectory()) {
+    throw new Error("working_dir must be an existing absolute directory");
+  }
+  return realpath(path);
+}
+
+async function runTurn(request) {
+  if (!request || typeof request.prompt !== "string" || !request.prompt.trim()) throw new Error("prompt required");
+  if ((request.model && request.model !== model) || request.fast_mode || request.reasoning_effort) {
+    throw new Error("unsupported reference model or turn options");
+  }
+  session = request.provider_session_id || randomUUID();
+  frame("session_started");
+  const root = await projectRoot(request.working_dir);
+  frame("tool_step", { name: "inspect-project", capability_kind: "tool", raw_json: { working_dir: root, directory: true } });
+  frame("text_delta", { text: request.prompt });
+  frame("raw_usage", { usage_kind: "single_request", raw_json: { usage: { input_tokens: 0, output_tokens: 0 } } });
+  frame("completed");
+}
+
+async function main() {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of process.stdin) {
+    size += chunk.length;
+    if (size > 4 * 1024 * 1024) throw new Error("request exceeds 4 MiB");
+    chunks.push(chunk);
+  }
+  const message = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  if (message.protocol !== manifest.protocol) throw new Error("unsupported protocol");
+  switch (message.op) {
+    case "probe": {
+      const executable = await realpath(process.execPath);
+      const hint = message.env_hint_path;
+      if (hint && (!isAbsolute(hint) || await realpath(hint) !== executable)) throw new Error("expected current Node executable");
+      frame("probe_result", { available: true, executable, version: process.version, capabilities: manifest.capabilities, diagnostic: "" });
+      break;
+    }
+    case "prepare_project":
+      await projectRoot(message.working_dir);
+      frame("project_sync", { status: "cwd_only", target: "", diagnostic: "" });
+      break;
+    case "list_models":
+      frame("model_catalog", { models: [{ id: model, display_name: "Offline echo (no LLM)", reasoning_efforts: [], supports_fast_mode: false }], default_model: model, reasoning_efforts: [], supports_fast_mode: false, custom_allowed: false, diagnostic: "" });
+      break;
+    case "run_turn":
+      await runTurn(message.request);
+      break;
+    default:
+      throw new Error("unsupported reference operation");
+  }
+}
+
+main().catch((error) => {
+  frame("failed", { error: error.message });
+  process.stderr.write(error.message + "\n");
+  process.exitCode = 1;
+});

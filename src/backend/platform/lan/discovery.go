@@ -11,7 +11,6 @@ import (
 )
 
 func (m *Manager) discoveryLoop(ctx context.Context, conn *net.UDPConn) {
-	go func() { <-ctx.Done(); _ = conn.Close() }()
 	buffer := make([]byte, 8*1024)
 	for {
 		n, _, err := conn.ReadFromUDP(buffer)
@@ -23,11 +22,11 @@ func (m *Manager) discoveryLoop(ctx context.Context, conn *net.UDPConn) {
 			return
 		}
 		var value Beacon
-		if json.Unmarshal(buffer[:n], &value) != nil || value.Magic != "RelayA" || value.Version != m.config.ProtocolVersion || value.HubID == m.config.HubID || value.InstanceNonce == "" {
+		if json.Unmarshal(buffer[:n], &value) != nil || value.Magic != "Suxuan" || value.Version != m.config.ProtocolVersion || value.HubID == m.config.HubID || value.InstanceNonce == "" {
 			continue
 		}
 		m.mu.RLock()
-		started := m.started
+		started := m.started && !m.closing
 		m.mu.RUnlock()
 		if !started || value.Host == "" || value.Port < 1 {
 			continue
@@ -84,7 +83,7 @@ func (m *Manager) broadcastBeacon() error {
 		return fmt.Errorf("resolve LAN advertised host: %w", err)
 	}
 	value, err := json.Marshal(Beacon{
-		Magic:         "RelayA",
+		Magic:         "Suxuan",
 		Version:       m.config.ProtocolVersion,
 		HubID:         m.config.HubID,
 		InstanceNonce: m.instanceNonce,
@@ -117,7 +116,7 @@ func (m *Manager) ensureSession(ctx context.Context, value Beacon) {
 		return
 	}
 	m.mu.Lock()
-	if _, exists := m.sessions[value.HubID]; exists {
+	if _, exists := m.sessions[value.HubID]; exists || m.closing {
 		m.mu.Unlock()
 		return
 	}
@@ -127,7 +126,8 @@ func (m *Manager) ensureSession(ctx context.Context, value Beacon) {
 	}
 	m.dialing[value.HubID] = struct{}{}
 	m.mu.Unlock()
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort(value.Host, strconv.Itoa(value.Port)), 2*time.Second)
+	dialer := net.Dialer{Timeout: 2 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(value.Host, strconv.Itoa(value.Port)))
 	if err != nil {
 		m.mu.Lock()
 		delete(m.dialing, value.HubID)
@@ -138,13 +138,13 @@ func (m *Manager) ensureSession(ctx context.Context, value Beacon) {
 	keyStillCurrent := m.key == dialKey
 	m.mu.RUnlock()
 	if !keyStillCurrent {
-		_ = conn.Close()
+		m.closeResource(conn)
 		m.mu.Lock()
 		delete(m.dialing, value.HubID)
 		m.mu.Unlock()
 		return
 	}
-	go m.ServeSession(ctx, conn, true, &value)
+	m.startSession(ctx, conn, true, &value)
 }
 
 func localIPv4() (string, error) {

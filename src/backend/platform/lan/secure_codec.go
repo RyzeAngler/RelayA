@@ -86,7 +86,7 @@ func (c *SecureCodec) Write(value Frame) error {
 	if _, err := rand.Read(nonce); err != nil {
 		return fmt.Errorf("generate LAN frame nonce: %w", err)
 	}
-	aad, err := json.Marshal(secureAAD{Protocol: "relaya-secure-v2", Direction: c.localHubID + "->" + c.remoteHubID, HubID: c.localHubID, Version: c.protocol, Sequence: c.sendSeq})
+	aad, err := json.Marshal(secureAAD{Protocol: "suxuan-secure-v2", Direction: c.localHubID + "->" + c.remoteHubID, HubID: c.localHubID, Version: c.protocol, Sequence: c.sendSeq})
 	if err != nil {
 		return fmt.Errorf("encode LAN frame authentication data: %w", err)
 	}
@@ -127,7 +127,7 @@ func (c *SecureCodec) Read(reader io.Reader) (Frame, error) {
 	if packet.HubID != c.remoteHubID || packet.Version != c.protocol || packet.Sequence == 0 || packet.Sequence != c.receiveSeq+1 || len(packet.Nonce) != c.gcm.NonceSize() || len(packet.Ciphertext) == 0 {
 		return Frame{}, errors.New("LAN secure frame sequence or header is invalid")
 	}
-	aad, err := json.Marshal(secureAAD{Protocol: "relaya-secure-v2", Direction: c.remoteHubID + "->" + c.localHubID, HubID: c.remoteHubID, Version: c.protocol, Sequence: packet.Sequence})
+	aad, err := json.Marshal(secureAAD{Protocol: "suxuan-secure-v2", Direction: c.remoteHubID + "->" + c.localHubID, HubID: c.remoteHubID, Version: c.protocol, Sequence: packet.Sequence})
 	if err != nil {
 		return Frame{}, fmt.Errorf("encode LAN frame authentication data: %w", err)
 	}

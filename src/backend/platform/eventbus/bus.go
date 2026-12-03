@@ -4,7 +4,7 @@ package eventbus
 import (
 	"sync"
 
-	"github.com/relaya/relaya/src/backend/domain/event"
+	"github.com/suxuan/suxuan/src/backend/domain/event"
 )
 
 // Bus delivers domain events to subscribers without owning persistence.

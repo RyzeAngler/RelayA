@@ -73,3 +73,17 @@ export async function copyText(value: string): Promise<void> {
   if (!navigator.clipboard) throw new Error("当前环境无法访问剪贴板");
   await navigator.clipboard.writeText(value);
 }
+
+export function formatDurationSeconds(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  if (safe < 60) return `${safe} 秒`;
+  const minutes = Math.floor(safe / 60);
+  if (minutes < 60) return `${minutes} 分钟`;
+  const hours = Math.floor(minutes / 60);
+  const remMinutes = minutes % 60;
+  if (hours < 24)
+    return remMinutes ? `${hours} 小时 ${remMinutes} 分钟` : `${hours} 小时`;
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  return remHours ? `${days} 天 ${remHours} 小时` : `${days} 天`;
+}

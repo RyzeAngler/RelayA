@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/domain/agent"
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/domain/result"
-	"github.com/relaya/relaya/src/backend/domain/wire"
-	"github.com/relaya/relaya/src/backend/infrastructure/outbound/filestore"
-	"github.com/relaya/relaya/src/backend/platform/eventbus"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/domain/agent"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/result"
+	"github.com/suxuan/suxuan/src/backend/domain/wire"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/outbound/filestore"
+	"github.com/suxuan/suxuan/src/backend/platform/eventbus"
 )
 
 func TestWireDeliverySendsTaskResultAfterResultArtifactCompletion(t *testing.T) {
@@ -57,7 +57,11 @@ func TestWireDeliverySendsTaskResultAfterResultArtifactCompletion(t *testing.T) 
 		t.Fatalf("NewTaskService: %v", err)
 	}
 	transport := newResultDeliveryTransport()
-	delivery, err := application.NewWireDeliveryService(store, tasks, transport, artifacts, localHub, localPerson, localDevice, collectorClock{now: now}, nil)
+	// Outbox retries are scheduled into the future. The polling loop uses real
+	// timers, so its injected clock must advance too; a frozen clock used to
+	// pass only because variable-width timestamp strings sorted incorrectly.
+	deliveryClock := elapsedResultClock{baseline: now, started: time.Now()}
+	delivery, err := application.NewWireDeliveryService(store, tasks, transport, artifacts, localHub, localPerson, localDevice, deliveryClock, nil)
 	if err != nil {
 		t.Fatalf("NewWireDeliveryService: %v", err)
 	}
@@ -88,6 +92,10 @@ func TestWireDeliverySendsTaskResultAfterResultArtifactCompletion(t *testing.T) 
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+type elapsedResultClock struct{ baseline, started time.Time }
+
+func (c elapsedResultClock) Now() time.Time { return c.baseline.Add(time.Since(c.started)) }
 
 type resultDeliveryTransport struct {
 	mu   sync.Mutex

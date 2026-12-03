@@ -10,9 +10,27 @@ import { desktopApi, DesktopApiError } from "./desktopApi";
 import type { TaskSummary } from "../types/api";
 
 export function formatErrorMessage(error: unknown): string {
-  if (error instanceof DesktopApiError && error.status === 409)
+  if (
+    error instanceof DesktopApiError &&
+    error.service === "hub" &&
+    ((error.status === 412 && error.code === 10008) ||
+      (error.status === 409 &&
+        ["conflict", "revision conflict", "revision mismatch"].includes(
+          error.message,
+        )))
+  )
     return "数据已更新，请刷新后重试";
-  if (error instanceof TypeError) return "无法连接 RelayA，请检查本机服务";
+  if (error instanceof DesktopApiError && error.status === 409) {
+    switch (error.message) {
+      case "AGENT_BUSY_IN_CHAT":
+        return "智能体正在对话中执行，请等待完成或停止后再打开终端";
+      case "AGENT_ATTACHED_TO_TUI":
+        return "终端正在使用此会话。关闭终端后可继续对话";
+      case "AGENT_SESSION_UNBOUND":
+        return "尚无可复用的会话。请先在对话中向该智能体发送消息";
+    }
+  }
+  if (error instanceof TypeError) return "无法连接 Suxuan，请检查本机服务";
   return error instanceof Error ? error.message : "操作失败，请重试";
 }
 

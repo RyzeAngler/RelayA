@@ -3,15 +3,15 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const marketplaceName = "relaya-local";
-const pluginId = `relaya@${marketplaceName}`;
+const marketplaceName = "suxuan-local";
+const pluginId = `suxuan@${marketplaceName}`;
 
 function resolveCodexExecutable(environment, platform = process.platform) {
   const pathApi = platform === "win32" ? path.win32 : path;
   const pathKey = Object.keys(environment).find((key) => key.toLowerCase() === "path");
   const names = platform === "win32" ? ["codex.exe", "codex.cmd"] : ["codex"];
-  const candidates = environment.RELAYA_CODEX_PATH
-    ? [environment.RELAYA_CODEX_PATH]
+  const candidates = environment.SUXUAN_CODEX_PATH
+    ? [environment.SUXUAN_CODEX_PATH]
     : String(environment[pathKey] || "").split(platform === "win32" ? ";" : ":")
       .filter(Boolean).flatMap((directory) => names.map((name) => pathApi.join(directory, name)));
   const entry = candidates.find((candidate) => {
@@ -22,7 +22,7 @@ function resolveCodexExecutable(environment, platform = process.platform) {
       return false;
     }
   });
-  if (!entry) throw new Error("找不到 Codex CLI。请安装 Codex CLI，或在启动 RelayA 时用 RELAYA_CODEX_PATH 指定其绝对路径。");
+  if (!entry) throw new Error("找不到 Codex CLI。请安装 Codex CLI，或在启动 Suxuan 时用 SUXUAN_CODEX_PATH 指定其绝对路径。");
   const actual = fs.realpathSync(entry);
   const header = Buffer.alloc(2);
   const descriptor = fs.openSync(actual, "r");
@@ -53,7 +53,7 @@ function resolveCodexExecutable(environment, platform = process.platform) {
     }
   }
   if (platform === "win32" && actual.toLowerCase().endsWith(".cmd")) {
-    throw new Error(`Codex 启动器 ${actual} 的同一安装内没有找到原生 codex.exe。请用 RELAYA_CODEX_PATH 指定该安装的 codex.exe。`);
+    throw new Error(`Codex 启动器 ${actual} 的同一安装内没有找到原生 codex.exe。请用 SUXUAN_CODEX_PATH 指定该安装的 codex.exe。`);
   }
   return actual;
 }
@@ -83,8 +83,8 @@ function isBundledRelayServer(server) {
   if (!pluginRoot || transport.cwd !== pluginRoot) return false;
   try {
     const manifest = JSON.parse(fs.readFileSync(path.join(pluginRoot, "plugin.json"), "utf8"));
-    const bridge = path.join(pluginRoot, "bin", process.platform === "win32" ? "relay-mcp.exe" : "relay-mcp");
-    return manifest.name === "relaya" && manifest.repository === "https://github.com/RyzeAngler/RelayA" && transport.command === bridge;
+    const bridge = path.join(pluginRoot, "bin", process.platform === "win32" ? "suxuan-mcp.exe" : "suxuan-mcp");
+    return manifest.name === "suxuan" && manifest.repository === "https://github.com/suxuan/suxuan" && transport.command === bridge;
   } catch {
     return false;
   }
@@ -94,20 +94,20 @@ async function inspectCodexPlugin({ marketplaceRoot, run }) {
   const version = (await run(["--version"])).trim();
   const match = version.match(/codex-cli (\d+)\.(\d+)\.(\d+)/);
   if (!match || Number(match[1]) === 0 && Number(match[2]) < 154) {
-    throw new Error(`当前 ${version}。RelayA 插件安装要求 Codex CLI 0.154.0 或更高版本。`);
+    throw new Error(`当前 ${version}。Suxuan 插件安装要求 Codex CLI 0.154.0 或更高版本。`);
   }
-  const marker = JSON.parse(fs.readFileSync(path.join(marketplaceRoot, ".relaya-marketplace.json"), "utf8"));
-  if (marker.owner !== "com.relaya.desktop" || marker.format !== 1) throw new Error("RelayA 插件包标识无效，请重新安装 RelayA。");
+  const marker = JSON.parse(fs.readFileSync(path.join(marketplaceRoot, ".suxuan-marketplace.json"), "utf8"));
+  if (marker.owner !== "com.suxuan.desktop" || marker.format !== 1) throw new Error("Suxuan 插件包标识无效，请重新安装 Suxuan。");
   const servers = JSON.parse(await run(["mcp", "list", "--json"]));
   const conflicts = servers.filter((server) => !isBundledRelayServer(server) &&
-    (server.name === "relaya" || /(?:^|[\\/])relay-mcp(?:\.exe)?$/i.test(server.transport?.command || server.command || "")));
+    (server.name === "suxuan" || /(?:^|[\\/])suxuan-mcp(?:\.exe)?$/i.test(server.transport?.command || server.command || "")));
   if (conflicts.length) {
     const names = conflicts.map((server) => server.name);
     const removalCommands = names.map((name) => {
       const quoted = process.platform === "win32" ? name.replaceAll("'", "''") : name.replaceAll("'", "'\"'\"'");
       return `codex mcp remove '${quoted}'`;
     });
-    throw new Error(`检测到独立 RelayA MCP 配置（${names.join(", ")}）。请先核对并移除这些旧注册，再点击安装。\n${removalCommands.join("\n")}\n请在同一 Codex 配置目录执行这些命令。`);
+    throw new Error(`检测到独立 Suxuan MCP 配置（${names.join(", ")}）。请先核对并移除这些旧注册，再点击安装。\n${removalCommands.join("\n")}\n请在同一 Codex 配置目录执行这些命令。`);
   }
   const catalogs = JSON.parse(await run(["plugin", "marketplace", "list", "--json"]));
   const existing = catalogs.marketplaces.find((catalog) => catalog.name === marketplaceName);
@@ -117,8 +117,8 @@ async function inspectCodexPlugin({ marketplaceRoot, run }) {
   if (existing && fs.realpathSync(existing.root) !== fs.realpathSync(marketplaceRoot)) {
     let owned = false;
     try {
-      const previous = JSON.parse(fs.readFileSync(path.join(existing.root, ".relaya-marketplace.json"), "utf8"));
-      owned = previous.owner === "com.relaya.desktop" && previous.format === 1;
+      const previous = JSON.parse(fs.readFileSync(path.join(existing.root, ".suxuan-marketplace.json"), "utf8"));
+      owned = previous.owner === "com.suxuan.desktop" && previous.format === 1;
     } catch { /* Unknown marketplace sources require the user's own review. */ }
     if (!owned) throw new Error(`已有同名 marketplace ${marketplaceName}，来源 ${existing.root}。请核对来源，并用 codex plugin marketplace remove ${marketplaceName} 处理冲突后重试。`);
   }

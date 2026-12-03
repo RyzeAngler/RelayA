@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
 )
 
 // Envelope is one Hub-to-Hub JSON message.

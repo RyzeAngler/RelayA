@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { X } from "lucide-react";
+import { formatErrorMessage } from "../api/queries";
 import { Button } from "./Button";
 
 export function Modal({
@@ -63,6 +64,7 @@ export function Confirm({
   onClose,
   busy,
   danger = false,
+  error,
 }: {
   open: boolean;
   title: string;
@@ -72,6 +74,7 @@ export function Confirm({
   onClose: () => void;
   busy?: boolean;
   danger?: boolean;
+  error?: unknown;
 }) {
   return (
     <Modal
@@ -82,6 +85,11 @@ export function Confirm({
       busy={busy}
       className="confirm-dialog"
     >
+      {error !== undefined && error !== null && (
+        <p className="error-message" role="alert">
+          {formatErrorMessage(error)}
+        </p>
+      )}
       <footer className="dialog-actions">
         <Button onClick={onClose} disabled={busy}>
           返回

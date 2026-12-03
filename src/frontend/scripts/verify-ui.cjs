@@ -1,7 +1,8 @@
-const { app, BrowserWindow, ipcMain } = require("electron");
+const { app, BrowserWindow, ipcMain, nativeTheme } = require("electron");
 const { createFixtureServer } = require("./fixture-server.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
+const os = require("node:os");
 const assert = require("node:assert/strict");
 const fixture = structuredClone(require("./fixtures.json"));
 const pendingTask = structuredClone(
@@ -9,18 +10,34 @@ const pendingTask = structuredClone(
 );
 const output = path.resolve(
   __dirname,
-  "../../../docs/design/2026-11-15/implementation",
+  process.env.SUXUAN_UI_EVIDENCE_DIR ||
+    "../../../docs/assets/steps/2026-12-02-suxuan-rebrand-and-adapter-plugins/step-05/fixture-ui",
 );
 const checks = [];
 const errors = [];
+const captures = [];
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), "suxuan-verify-ui-"));
+app.setPath("userData", profile);
+app.on("window-all-closed", () => {});
 let win;
+let servicesState;
 fs.mkdirSync(output, { recursive: true });
 app.commandLine.appendSwitch("force-device-scale-factor", "1");
 app.disableHardwareAcceleration();
-const api = createFixtureServer({ fixture });
-const { server, events, requests, publish } = api;
+const api = createFixtureServer({
+  fixture,
+  token: "ui-hub-token",
+  studioToken: "ui-studio-token",
+});
+const { server, requests, publish } = api;
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const evaluate = (code) => win.webContents.executeJavaScript(code, true);
+const evaluate = async (code) => {
+  try {
+    return await win.webContents.executeJavaScript(code, true);
+  } catch (error) {
+    throw new Error(`Renderer evaluation failed: ${code}`, { cause: error });
+  }
+};
 async function until(code, label, timeout = 12000) {
   const start = Date.now();
   while (Date.now() - start < timeout) {
@@ -66,7 +83,7 @@ const clickText = (text) =>
   );
 async function input(selector, value) {
   await evaluate(
-    `(() => {const el=document.querySelector(${JSON.stringify(selector)});const proto=el.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(el,${JSON.stringify(value)});el.dispatchEvent(new Event(el.tagName==='SELECT'?'change':'input',{bubbles:true}));})()`,
+    `(() => {const el=document.querySelector(${JSON.stringify(selector)});const proto=el.tagName==='SELECT'?HTMLSelectElement.prototype:el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(el,${JSON.stringify(value)});el.dispatchEvent(new Event(el.tagName==='SELECT'?'change':'input',{bubbles:true}));})()`,
   );
   await pause(120);
 }
@@ -76,19 +93,35 @@ async function screenshot(name) {
     "transient notifications cleared",
   );
   await pause(400);
-  await evaluate("window.scrollTo(0,0)");
-  await pause(200);
-  fs.writeFileSync(
-    path.join(output, `${name}.png`),
-    (await win.webContents.capturePage()).toPNG(),
+  await evaluate(
+    "window.scrollTo(0,0);document.getElementById('main-content')?.scrollTo(0,0)",
   );
+  await pause(200);
+  const capture = await win.webContents.capturePage();
+  assert.ok(!capture.isEmpty(), `empty Electron capture: ${name}`);
+  fs.writeFileSync(path.join(output, `${name}.png`), capture.toPNG());
+  captures.push({ name, ...capture.getSize() });
+}
+async function captureThemes(name) {
+  const previous = nativeTheme.themeSource;
+  try {
+    for (const theme of ["light", "dark"]) {
+      nativeTheme.themeSource = theme;
+      await until(
+        `document.documentElement.dataset.appearance === 'system' && matchMedia('(prefers-color-scheme: ${theme})').matches`,
+        `${theme} theme`,
+      );
+      await screenshot(`${name}-${theme}`);
+    }
+  } finally {
+    nativeTheme.themeSource = previous;
+  }
 }
 function passed(name) {
   checks.push(name);
   console.log(`PASS ${name}`);
 }
 async function openSettings() {
-  await clickLabel("账户菜单");
   await clickText("设置");
   await until(`!!document.querySelector('#network-key')`, "settings");
 }
@@ -96,7 +129,51 @@ async function run() {
   await app.whenReady();
   app.dock?.hide();
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  ipcMain.handle("relaya:select-project-directory", () => "/work/RelayA");
+  let openedAdapterDirCount = 0;
+  ipcMain.handle("suxuan:select-directory", (event, { title } = {}) => {
+    assert.equal(event.sender, win.webContents);
+    if (title === "选择项目目录") return "/work/PlainProject";
+    if (title === "选择数据目录") return "/work/SuxuanData";
+    if (title === "选择文件目录") return "/work/SuxuanFiles";
+    return "/work/Suxuan";
+  });
+  ipcMain.handle("suxuan:select-file", (event) => {
+    assert.equal(event.sender, win.webContents);
+    return "/fixture/bin/configured-codex";
+  });
+  ipcMain.handle("suxuan:open-adapter-directory", (event) => {
+    assert.equal(event.sender, win.webContents);
+    openedAdapterDirCount += 1;
+    return "/work/Suxuan/adapters";
+  });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const readyHub = {
+    status: "ready",
+    baseUrl: origin,
+    apiToken: "ui-hub-token",
+    diagnostics: "",
+  };
+  const readyStudio = {
+    status: "ready",
+    baseUrl: origin,
+    apiToken: "ui-studio-token",
+    diagnostics: "",
+  };
+  servicesState = { hub: { ...readyHub }, studio: { ...readyStudio } };
+  ipcMain.handle("suxuan:services:get-state", (event) => {
+    assert.equal(event.sender, win.webContents);
+    return servicesState;
+  });
+  ipcMain.handle("suxuan:services:restart", (event, name) => {
+    assert.equal(event.sender, win.webContents);
+    assert.ok(["hub", "studio"].includes(name));
+    servicesState = {
+      ...servicesState,
+      [name]: name === "hub" ? { ...readyHub } : { ...readyStudio },
+    };
+    win.webContents.send("suxuan:services:state-change", servicesState);
+    return servicesState;
+  });
   win = new BrowserWindow({
     width: 1440,
     height: 1024,
@@ -107,7 +184,6 @@ async function run() {
       contextIsolation: true,
       sandbox: true,
       backgroundThrottling: false,
-      additionalArguments: ["--relaya-api-token=ui-test-token"],
     },
   });
   win.webContents.on("console-message", (event) => {
@@ -117,10 +193,12 @@ async function run() {
     errors.push(JSON.stringify(details)),
   );
   await win.loadURL(`http://127.0.0.1:${server.address().port}/`);
+  await clickText("跨机协作");
   await until(
     `document.querySelectorAll('.task-card').length===4`,
     "four real API task cards",
   );
+  await captureThemes("tasks");
   await input('[aria-label="搜索任务"]', "部署");
   assert.equal(
     await evaluate(`document.querySelectorAll('.task-card').length`),
@@ -152,10 +230,10 @@ async function run() {
     `[...document.querySelectorAll('.task-heading')].find(el=>el.textContent.includes('发布版本审查'))`,
   );
   await until(
-    `!!document.querySelector('input[aria-label="本机项目目录"]')`,
+    `!!document.querySelector('button[aria-label="选择本机项目目录"]')`,
     "execution controls",
   );
-  await clickLabel("选择项目目录");
+  await clickLabel("选择本机项目目录");
   await input('select[aria-label="执行智能体"]', "a_claude");
   await clickLabel("收起任务");
   await clickExpression(
@@ -165,35 +243,54 @@ async function run() {
     `[...document.querySelectorAll('.task-heading')].find(el=>el.textContent.includes('发布版本审查'))`,
   );
   await until(
-    `document.querySelector('input[aria-label="本机项目目录"]')?.value==='/work/RelayA'&&document.querySelector('select[aria-label="执行智能体"]')?.value==='a_claude'`,
+    `document.querySelector('button[aria-label="选择本机项目目录"] .path-picker-value')?.title==='/work/Suxuan'&&document.querySelector('select[aria-label="执行智能体"]')?.value==='a_claude'`,
     "per-task draft restoration",
   );
   passed("task draft survives task switching");
+  await evaluate(
+    `document.querySelector('.task-card.expanded .button-primary').scrollIntoView({block:'center',behavior:'instant'})`,
+  );
   const primary = await evaluate(
     `(() => { const r=document.querySelector('.task-card.expanded .button-primary').getBoundingClientRect(); return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}; })()`,
   );
-  win.webContents.sendInputEvent({ type: "mouseMove", ...primary });
-  win.webContents.sendInputEvent({
-    type: "mouseDown",
-    button: "left",
-    clickCount: 1,
-    ...primary,
-  });
-  await pause(180);
-  assert.ok(
-    await evaluate(
+  const debug = win.webContents.debugger;
+  debug.attach("1.3");
+  try {
+    await debug.sendCommand("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      ...primary,
+    });
+    await until(
+      `document.querySelector('.task-card.expanded .button-primary').matches(':hover')`,
+      "task action is hovered",
+    );
+    await debug.sendCommand("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      ...primary,
+      button: "left",
+      buttons: 1,
+      clickCount: 1,
+    });
+    await until(
       `Math.abs(new DOMMatrix(getComputedStyle(document.querySelector('.task-card.expanded .button-primary')).transform).a-0.97)<0.005`,
-    ),
-    "pressed button scales even while hovered",
-  );
-  win.webContents.sendInputEvent({ type: "mouseMove", x: 5, y: 5 });
-  win.webContents.sendInputEvent({
-    type: "mouseUp",
-    button: "left",
-    clickCount: 1,
-    x: 5,
-    y: 5,
-  });
+      "pressed button scales even while hovered",
+    );
+    await debug.sendCommand("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: 5,
+      y: 5,
+      buttons: 1,
+    });
+    await debug.sendCommand("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x: 5,
+      y: 5,
+      button: "left",
+      clickCount: 1,
+    });
+  } finally {
+    debug.detach();
+  }
   passed("pointer press animation has precedence over hover");
   await screenshot("workbench-desktop");
   await clickLabel("查看协作关系");
@@ -275,11 +372,9 @@ async function run() {
     graphTransform,
     "hover preserves user zoom",
   );
-  assert.equal(
-    await evaluate(
-      `getComputedStyle(document.querySelector('.highlighted-edge .react-flow__edge-path')).strokeWidth`,
-    ),
-    "2px",
+  await until(
+    `(() => {const edge=document.querySelector('.highlighted-edge .react-flow__edge-path');return !!edge&&getComputedStyle(edge).strokeWidth==='2px';})()`,
+    "highlighted task edge has a 2px stroke",
   );
   win.webContents.sendInputEvent({ type: "mouseMove", x: 5, y: 5 });
   await until(
@@ -327,7 +422,7 @@ async function run() {
     `document.querySelector('.react-flow__pane').dispatchEvent(new MouseEvent('click',{bubbles:true}))`,
   );
   await until(
-    `!document.querySelector('.highlighted-edge,.dimmed-edge')`,
+    `!!document.querySelector('.relationship-flow-dot') && !document.querySelector('.highlighted-edge,.dimmed-edge')`,
     "pane clears selection",
   );
   win.webContents.debugger.attach("1.3");
@@ -379,7 +474,7 @@ async function run() {
   passed(
     "network back control appears only for actual center history and hides when exhausted",
   );
-  await screenshot("network-desktop");
+  await captureThemes("network");
   assert.ok(
     await evaluate(
       `new DOMMatrix(getComputedStyle(document.querySelector('.react-flow__viewport')).transform).a >= 0.7`,
@@ -397,13 +492,12 @@ async function run() {
     1,
   );
   await input('[aria-label="查找网络节点"]', "");
-  await clickLabel("关闭");
-  await until(`!document.querySelector('.network-dialog')`, "graph close");
-  const focusAfterGraph = await evaluate(
-    `document.activeElement?.getAttribute('aria-label')`,
+  await clickText("任务");
+  await until(
+    `!document.querySelector('.network-dialog') && !!document.querySelector('.task-card.expanded')`,
+    "task tab restores the expanded task",
   );
-  assert.equal(focusAfterGraph, "查看协作关系");
-  passed("relationship graph and list close with focus restored");
+  passed("relationship graph list returns to the expanded task");
   await clickLabel("查看协作关系");
   await until(
     `document.querySelectorAll('.react-flow__node').length===3 && document.querySelector('.network-depth select')?.value==='1'`,
@@ -414,11 +508,8 @@ async function run() {
       `!document.querySelector('.network-list,.network-toolbar strong,.network-footer strong')`,
     ),
   );
-  await clickLabel("关闭");
-  await until(
-    `!document.querySelector('.network-dialog')`,
-    "reopened graph closes",
-  );
+  await clickText("任务");
+  await until(`!document.querySelector('.network-dialog')`, "task tab");
   passed(
     "task network opens with current task only, omits repeated titles and resets graph view on reopen",
   );
@@ -431,7 +522,7 @@ async function run() {
   );
   const downloadPath = path.join(
     app.getPath("temp"),
-    `relaya-ui-result-${process.pid}.md`,
+    `suxuan-ui-result-${process.pid}.md`,
   );
   const downloaded = new Promise((resolve, reject) => {
     win.webContents.session.once("will-download", (_event, item) => {
@@ -454,13 +545,12 @@ async function run() {
   await clickExpression(
     `[...document.querySelectorAll('.task-heading')].find(el=>el.textContent.includes('整理测试结果'))`,
   );
-  await clickText("接受任务");
   await until(
-    `!!document.querySelector('input[aria-label="本机项目目录"]')`,
-    "accept transitions to execution",
+    `document.querySelector('button[aria-label="选择本机项目目录"] .path-picker-value')?.title === ""`,
+    "pending task starts without a directory",
   );
-  await clickLabel("选择项目目录");
-  await clickText("执行任务");
+  await clickLabel("选择本机项目目录");
+  await clickText("接受并执行");
   await until(
     `document.querySelector('.task-card.expanded .folio-tab')?.textContent==='执行中'`,
     "start status",
@@ -468,12 +558,19 @@ async function run() {
   assert.ok(
     requests.some(
       (req) =>
-        req.route === "/api/v1/tasks/RA-044/attempts" &&
-        req.body.local_project_path === "/work/RelayA" &&
-        req.revision === '"3"',
+        req.route === "/api/v1/tasks/RA-044/accept-and-execute" &&
+        req.body.local_project_path === "/work/Suxuan" &&
+        req.revision === `"${pendingTask.revision}"`,
     ),
   );
-  passed("accept and execute use directory and current revision");
+  assert.ok(
+    !requests.some(
+      (req) => req.route === "/api/v1/tasks/RA-044" && req.method === "PATCH",
+    ),
+  );
+  passed(
+    "one request accepts and executes with the chosen directory and current revision",
+  );
   await clickExpression(
     `[...document.querySelectorAll('.task-heading')].find(el=>el.textContent.includes('更新部署文档'))`,
   );
@@ -540,8 +637,7 @@ async function run() {
   passed(
     "reject confirmation and pagination remain consistent after SSE updates",
   );
-  await clickLabel("账户菜单");
-  await clickText("我的协作网络");
+  await clickText("协作网络");
   await until(
     `document.querySelector('.network-dialog')?.textContent.includes('我的协作网络')`,
     "personal graph",
@@ -565,22 +661,8 @@ async function run() {
     3,
   );
   await input(".network-depth select", "all");
-  await evaluate(
-    `document.querySelector('.network-dialog [aria-label="关闭"]').focus()`,
-  );
-  win.webContents.sendInputEvent({ type: "keyDown", keyCode: "Tab" });
-  win.webContents.sendInputEvent({ type: "keyUp", keyCode: "Tab" });
-  assert.ok(
-    await evaluate(`!!document.activeElement.closest('.network-dialog')`),
-  );
-  win.webContents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
-  win.webContents.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
-  await until(
-    `!document.querySelector('.network-dialog')`,
-    "keyboard closes personal graph",
-  );
-  passed("personal network supports keyboard focus containment and Escape");
-  await clickText("智能体");
+  passed("personal graph filters tasks in the list view");
+  await clickText("跨机智能体");
   await until(`document.querySelectorAll('.agent-card').length===2`, "agents");
   await clickText("设为默认");
   await until(
@@ -589,10 +671,10 @@ async function run() {
   );
   assert.equal(fixture.settings.default_agent_id, "a_claude");
   passed("default agent persists through settings API");
-  await screenshot("agents-desktop");
+  await captureThemes("hub-agents");
   await clickText("组织");
   await until(`document.querySelectorAll('.member-card').length===2`, "team");
-  await screenshot("team-desktop");
+  await captureThemes("team");
   await clickLabel("查看 林远 的详情");
   await until(
     `document.querySelectorAll('.device-row').length===1`,
@@ -601,9 +683,15 @@ async function run() {
   await clickLabel("关闭");
   passed("team member details show real devices");
   await openSettings();
-  await screenshot("settings-desktop");
+  await captureThemes("settings");
+  await clickLabel("选择数据目录");
+  await clickLabel("选择文件目录");
+  await until(
+    `document.querySelector('button[aria-label="选择数据目录"] .path-picker-value')?.title === '/work/SuxuanData' && document.querySelector('button[aria-label="选择文件目录"] .path-picker-value')?.title === '/work/SuxuanFiles'`,
+    "settings read-only picker values",
+  );
   await input(".profile-settings .field input", "王宁的工作台");
-  await clickText("任务");
+  await clickText("跨机协作");
   await until(
     `document.querySelector('.confirm-dialog')?.textContent.includes('离开设置')`,
     "unsaved guard",
@@ -631,7 +719,7 @@ async function run() {
   );
   assert.ok(
     !(
-      await evaluate(`document.querySelector('.service-status').textContent`)
+      await evaluate(`document.querySelector('.v3-services').textContent`)
     ).includes("异常"),
   );
   await clickText("载入最新设置");
@@ -678,7 +766,7 @@ async function run() {
   assert.ok(
     await evaluate(`document.documentElement.scrollWidth<=window.innerWidth+1`),
   );
-  await clickText("任务");
+  await clickText("跨机协作");
   await pause(300);
   await screenshot("workbench-mobile");
   assert.ok(
@@ -712,10 +800,43 @@ async function run() {
   );
   assert.ok(
     !(
-      await evaluate(`document.querySelector('.service-status').textContent`)
+      await evaluate(`document.querySelector('.v3-services').textContent`)
     ).includes("异常"),
   );
   passed("task request failure keeps cached tasks and local health");
+  api.setTaskFailure(false);
+  const { runStudioChecks } = require("./studio-ui-checks.cjs");
+  await runStudioChecks({
+    win,
+    api,
+    evaluate,
+    until,
+    click,
+    clickText,
+    clickLabel,
+    clickExpression,
+    input,
+    screenshot,
+    captureThemes,
+    passed,
+    pause,
+    assert,
+    getOpenedAdapterDirCount() {
+      return openedAdapterDirCount;
+    },
+    setHubFailed() {
+      servicesState = {
+        ...servicesState,
+        hub: {
+          status: "failed",
+          baseUrl: "",
+          apiToken: "",
+          diagnostics: "Fixture Hub unavailable",
+        },
+      };
+      win.webContents.send("suxuan:services:state-change", servicesState);
+    },
+  });
   assert.deepEqual(errors, []);
   passed("no renderer console errors");
 }
@@ -727,6 +848,7 @@ run()
         {
           checks,
           consoleErrors: errors,
+          captures,
           requests: requests.filter((req) => req.method !== "GET"),
           viewport: { width: 1440, height: 1024 },
           engine: process.versions,
@@ -736,10 +858,8 @@ run()
       ),
     );
     console.log(`UI checks passed: ${checks.length}`);
-    events.forEach((res) => res.end());
-    server.close();
     win.destroy();
-    app.exit(0);
+    return api.close().then(() => setImmediate(() => app.exit(0)));
   })
   .catch(async (error) => {
     console.error(error.stack);
@@ -757,8 +877,7 @@ run()
         2,
       ),
     );
-    events.forEach((res) => res.end());
-    server.close();
     win?.destroy();
-    app.exit(1);
+    await api.close();
+    setImmediate(() => app.exit(1));
   });

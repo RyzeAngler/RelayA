@@ -8,13 +8,13 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/domain/agent"
-	"github.com/relaya/relaya/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/domain/agent"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
 )
 
 func (s *Store) ListLocalAgents(ctx context.Context, deviceID identity.DeviceID, agentType string, includeCapabilities bool) ([]application.LocalAgentView, error) {
-	conditions := "a.device_id=?"
+	conditions := "a.device_id=? AND (a.command <> '' OR a.status = 'online')"
 	args := []any{string(deviceID)}
 	if agentType != "" {
 		provider := agent.Provider(agentType)
@@ -105,6 +105,9 @@ func (s *Store) UpsertDetection(ctx context.Context, deviceID identity.DeviceID,
 		return detection, err
 	}
 	if errors.Is(err, sql.ErrNoRows) {
+		if !detection.Detected && detection.Command == "" {
+			return detection, nil
+		}
 		existingID = string(identity.NewAgentID())
 	}
 	status := "offline"
@@ -131,7 +134,7 @@ func (s *Store) UpsertDetection(ctx context.Context, deviceID identity.DeviceID,
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agents WHERE device_id=? AND is_default=1`, string(deviceID)).Scan(&defaultCount); err != nil {
 		return detection, fmt.Errorf("check default Agent: %w", err)
 	}
-	if defaultCount == 0 {
+	if defaultCount == 0 && detection.Detected {
 		if _, err := s.db.ExecContext(ctx, `UPDATE agents SET is_default=CASE WHEN id=? THEN 1 ELSE 0 END WHERE device_id=?`, existingID, string(deviceID)); err != nil {
 			return detection, fmt.Errorf("set default Agent: %w", err)
 		}

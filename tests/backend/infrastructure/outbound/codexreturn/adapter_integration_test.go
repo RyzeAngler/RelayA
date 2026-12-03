@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/infrastructure/outbound/codexreturn"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/outbound/codexreturn"
 )
 
 // This launches a separate empty runtime and performs initialize + a read-only

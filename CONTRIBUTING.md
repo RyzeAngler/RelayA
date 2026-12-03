@@ -1,21 +1,22 @@
-# Contributing to RelayA
+# Contributing to Suxuan（素弦）
 
-RelayA 当前优先保证“两台电脑之间的单人到单人任务转交”稳定可用。Group、多人讨论、云端账户和新的任务入口不在当前范围内，相关变更需先明确项目范围。
+Suxuan 定位为纯工程化的本机多 Agent 协同（Studio）与局域网跨机任务委派（Hub）工具：不托管 Agent 账号或模型凭据，不引入云端中继或多端远程控制。相关变更需先明确项目边界并按文档规范产出已批准设计。
 
 ## 开始前
 
 开始修改前阅读：
 
 - [README](README.md)：项目范围和文档索引；
-- [开发快速开始](docs/quick-start.md)：本地运行和最小验证；
-- [开发与工程流程](docs/development.md)：目录、分层和测试要求；
-- [架构说明](docs/architecture.md)：进程边界和数据流。
+- [开发快速开始](docs/public/quick-start.md)：本地运行和最小验证；
+- [开发与工程流程](docs/public/development.md)：目录、分层和测试要求；
+- [架构说明](docs/public/architecture.md)：进程边界和数据流；
+- [文档治理规范](docs/README.md)：设计、阶段执行与公开文档目录及模板要求。
 
 ## 提交问题
 
 问题报告应尽量包含：
 
-- RelayA 版本或 commit；
+- Suxuan 版本或 commit；
 - 操作系统、CPU 架构和安装方式；
 - 使用的是源码运行还是安装包；
 - 可重复的操作步骤；
@@ -44,7 +45,7 @@ cd src/frontend
 npm run build
 ```
 
-如果修改了桌面打包脚本，再按 [发布与安装包](docs/release.md) 运行对应平台的打包验证。
+如果修改了桌面打包脚本，再按 [发布与安装包](docs/public/release.md) 运行对应平台的打包验证。
 
 ## Pull Request
 

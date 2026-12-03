@@ -1,12 +1,15 @@
-module github.com/relaya/relaya
+module github.com/suxuan/suxuan
 
 go 1.26
 
 require (
 	github.com/Microsoft/go-winio v0.6.0
 	github.com/coder/websocket v1.8.14
+	github.com/creack/pty v1.1.24
 	github.com/google/uuid v1.6.0
 	github.com/modelcontextprotocol/go-sdk v1.6.1
+	github.com/pelletier/go-toml/v2 v2.3.0
+	go.yaml.in/yaml/v3 v3.0.4
 	golang.org/x/sys v0.41.0
 	modernc.org/sqlite v1.39.1
 )

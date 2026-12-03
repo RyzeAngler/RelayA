@@ -12,11 +12,11 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/relaya/relaya/src/backend/domain/artifact"
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/domain/result"
-	"github.com/relaya/relaya/src/backend/domain/wire"
-	"github.com/relaya/relaya/src/backend/pkg/hubprotocol"
+	"github.com/suxuan/suxuan/src/backend/domain/artifact"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/result"
+	"github.com/suxuan/suxuan/src/backend/domain/wire"
+	"github.com/suxuan/suxuan/src/backend/pkg/hubprotocol"
 )
 
 // ArtifactTransfer is the narrow file capability used by Hub wire delivery.
@@ -92,7 +92,7 @@ func (s *ArtifactService) RegisterLocal(ctx context.Context, path, name, mimeTyp
 
 // DeleteLocal removes an unbound locally registered Artifact row after a task
 // creation transaction fails. The source file is user-owned and is never
-// deleted by RelayA.
+// deleted by Suxuan.
 func (s *ArtifactService) DeleteLocal(ctx context.Context, artifactID identity.ArtifactID) error {
 	if artifactID == "" {
 		return errors.New("artifact id is required")

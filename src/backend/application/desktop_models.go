@@ -5,10 +5,10 @@ import (
 	"io"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/domain/agent"
-	"github.com/relaya/relaya/src/backend/domain/event"
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/domain/task"
+	"github.com/suxuan/suxuan/src/backend/domain/agent"
+	"github.com/suxuan/suxuan/src/backend/domain/event"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/task"
 )
 
 type PersonRef struct {
@@ -17,7 +17,7 @@ type PersonRef struct {
 	AvatarURL   *string `json:"avatar_url"`
 }
 
-type RelayAState struct {
+type SuxuanState struct {
 	HubID           string     `json:"hub_id"`
 	Name            string     `json:"name"`
 	Status          string     `json:"status"`
@@ -37,7 +37,7 @@ type DeviceRef struct {
 type LocalNodeView struct {
 	Person PersonRef   `json:"person"`
 	Device DeviceRef   `json:"device"`
-	RelayA RelayAState `json:"relaya"`
+	Suxuan SuxuanState `json:"suxuan"`
 }
 
 type TaskSummary struct {
@@ -98,7 +98,7 @@ type LocalAgentView struct {
 }
 
 type OverviewView struct {
-	RelayA        RelayAState       `json:"relaya"`
+	Suxuan        SuxuanState       `json:"suxuan"`
 	TaskCounts    TaskCounts        `json:"task_counts"`
 	RecentTasks   []TaskSummary     `json:"recent_tasks"`
 	OnlineMembers OnlineMembersView `json:"online_members"`
@@ -112,8 +112,8 @@ type TeamDeviceView struct {
 	Hostname          string       `json:"hostname,omitempty"`
 	OS                string       `json:"os,omitempty"`
 	Arch              string       `json:"arch,omitempty"`
-	RelayAVersion     string       `json:"relaya_version,omitempty"`
-	RelayA            *RelayAState `json:"relaya,omitempty"`
+	SuxuanVersion     string       `json:"suxuan_version,omitempty"`
+	Suxuan            *SuxuanState `json:"suxuan,omitempty"`
 	LastSeenAt        *time.Time   `json:"-"`
 	HasSupportedAgent bool         `json:"-"`
 }
@@ -270,7 +270,7 @@ type NotificationSettings struct {
 
 type SettingsView struct {
 	Profile          PersonRef            `json:"profile"`
-	RelayA           RelayAState          `json:"relaya"`
+	Suxuan           SuxuanState          `json:"suxuan"`
 	DefaultAgentID   *string              `json:"default_agent_id"`
 	DefaultAgentType *string              `json:"default_agent_type"`
 	Storage          StorageSettings      `json:"storage"`
@@ -284,7 +284,7 @@ type ProfileSettingsPatch struct {
 	DisplayName *string `json:"display_name,omitempty"`
 }
 
-type RelayASettingsPatch struct {
+type SuxuanSettingsPatch struct {
 	Name *string `json:"name,omitempty"`
 }
 
@@ -300,7 +300,7 @@ type NotificationSettingsPatch struct {
 
 type SettingsPatch struct {
 	Profile        *ProfileSettingsPatch      `json:"profile,omitempty"`
-	RelayA         *RelayASettingsPatch       `json:"relaya,omitempty"`
+	Suxuan         *SuxuanSettingsPatch       `json:"suxuan,omitempty"`
 	DefaultAgentID *string                    `json:"default_agent_id,omitempty"`
 	Storage        *StorageSettingsPatch      `json:"storage,omitempty"`
 	Notifications  *NotificationSettingsPatch `json:"notifications,omitempty"`
@@ -312,7 +312,7 @@ type SettingsUpdateResult struct {
 	RestartFields   []string     `json:"restart_fields"`
 }
 
-// ConnectionPeerView describes a RelayA peer discovered on the local network.
+// ConnectionPeerView describes a Suxuan peer discovered on the local network.
 // The view intentionally contains only operational identity and presence data;
 // the connection key itself is never returned by the desktop API.
 type ConnectionPeerView struct {

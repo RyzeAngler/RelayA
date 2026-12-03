@@ -1,12 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  ArrowLeft,
-  Bell,
-  ChevronDown,
-  Database,
-  FolderOpen,
-} from "lucide-react";
+import { Bell, ChevronDown, Database } from "lucide-react";
+import { DirectoryPickerField } from "../../components/PathPickerFields";
 import { toast } from "sonner";
 import { desktopApi } from "../../api/desktopApi";
 import { queries } from "../../api/queries";
@@ -15,15 +10,17 @@ import {
   Button,
   Confirm,
   CopyButton,
-  IconButton,
   Loading,
   QueryError,
   Section,
 } from "../../components/ui";
 import { formatDate, formatShortId } from "../../lib/format";
-import { useWorkspace, type Page } from "../../state/workspace";
+import { useWorkspace } from "../../state/workspace";
 import type { SettingsData } from "../../types/api";
 import { ConnectionSettings } from "./ConnectionSettings";
+import { LocalServiceSettings } from "./LocalServiceSettings";
+import type { DesktopServices } from "../../api/useDesktopServices";
+import { AppearanceSetting } from "./AppearanceSetting";
 
 function toEditableSettings(settings: SettingsData) {
   return {
@@ -35,22 +32,14 @@ function toEditableSettings(settings: SettingsData) {
     completed: settings.notifications.task_completed,
   };
 }
-export function SettingsPage({
-  onNavigate,
-}: {
-  onNavigate: (page: Page) => void;
-}) {
+export function SettingsPage({ services }: { services: DesktopServices }) {
   const settings = useQuery(queries.settings());
   return (
     <div className="page settings-page">
       <header className="page-heading">
-        <div className="heading-group">
-          <IconButton label="返回任务" onClick={() => onNavigate("tasks")}>
-            <ArrowLeft />
-          </IconButton>
-          <h1>设置</h1>
-        </div>
+        <h1>设置</h1>
       </header>
+      <AppearanceSetting />
       {settings.isError && (
         <QueryError
           error={settings.error}
@@ -58,7 +47,7 @@ export function SettingsPage({
         />
       )}
       {settings.data ? (
-        <SettingsEditor settings={settings.data} />
+        <SettingsEditor settings={settings.data} services={services} />
       ) : (
         settings.isPending && <Loading />
       )}
@@ -66,7 +55,13 @@ export function SettingsPage({
   );
 }
 
-function SettingsEditor({ settings }: { settings: SettingsData }) {
+function SettingsEditor({
+  settings,
+  services,
+}: {
+  settings: SettingsData;
+  services: DesktopServices;
+}) {
   const client = useQueryClient();
   const agents = useQuery(queries.agents());
   const [base, setBase] = useState(settings);
@@ -235,40 +230,22 @@ function SettingsEditor({ settings }: { settings: SettingsData }) {
               />
             )}
             {(["dataDirectory", "fileDirectory"] as const).map((key) => (
-              <label className="field horizontal" key={key}>
-                <span>{key === "dataDirectory" ? "数据目录" : "文件目录"}</span>
-                <div className="directory-control inset">
-                  <FolderOpen size={17} />
-                  <input
-                    value={draft[key]}
-                    required
-                    disabled={save.isPending}
-                    onChange={(event) => update(key, event.target.value)}
-                  />
-                </div>
-              </label>
+              <DirectoryPickerField
+                key={key}
+                label={key === "dataDirectory" ? "数据目录" : "文件目录"}
+                value={draft[key]}
+                allowCreate
+                disabled={save.isPending}
+                onChange={(value) => update(key, value)}
+              />
             ))}
           </div>
         </Section>
-        <Section title="通知" icon={<Bell />} className="notification-settings">
-          <div className="notification-fields">
-            {(["received", "completed"] as const).map((key) => (
-              <label className="switch-row" key={key}>
-                <span>{key === "received" ? "收到新任务" : "任务完成"}</span>
-                <input
-                  type="checkbox"
-                  role="switch"
-                  checked={draft[key]}
-                  disabled={save.isPending}
-                  onChange={(event) => update(key, event.target.checked)}
-                />
-                <span className="switch-track" aria-hidden="true">
-                  <span />
-                </span>
-              </label>
-            ))}
-          </div>
-        </Section>
+        <NotificationSettings
+          draft={draft}
+          disabled={save.isPending}
+          update={update}
+        />
       </div>
       <footer className="settings-footer">
         <span className="muted saved-at">
@@ -303,27 +280,7 @@ function SettingsEditor({ settings }: { settings: SettingsData }) {
           </Button>
         </div>
       </footer>
-      <details className="technical-details node-info">
-        <summary>本机节点</summary>
-        <dl className="metadata">
-          <div>
-            <dt>名称</dt>
-            <dd>{settings.relaya.name}</dd>
-          </div>
-          <div>
-            <dt>版本</dt>
-            <dd>{settings.relaya.app_version || "—"}</dd>
-          </div>
-          <div>
-            <dt>监听地址</dt>
-            <dd>{settings.relaya.listen_address || "—"}</dd>
-          </div>
-          <div>
-            <dt>时区</dt>
-            <dd>{settings.timezone}</dd>
-          </div>
-        </dl>
-      </details>
+      <LocalServiceSettings settings={settings} services={services} />
       <Confirm
         open={isDiscardDialogOpen}
         title="放弃未保存的设置？"
@@ -334,5 +291,37 @@ function SettingsEditor({ settings }: { settings: SettingsData }) {
         onConfirm={() => reload.mutate()}
       />
     </form>
+  );
+}
+
+function NotificationSettings({
+  draft,
+  disabled,
+  update,
+}: {
+  draft: Pick<ReturnType<typeof toEditableSettings>, "received" | "completed">;
+  disabled: boolean;
+  update: (key: "received" | "completed", checked: boolean) => void;
+}) {
+  return (
+    <Section title="通知" icon={<Bell />} className="notification-settings">
+      <div className="notification-fields">
+        {(["received", "completed"] as const).map((key) => (
+          <label className="switch-row" key={key}>
+            <span>{key === "received" ? "收到新任务" : "任务完成"}</span>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={draft[key]}
+              disabled={disabled}
+              onChange={(event) => update(key, event.target.checked)}
+            />
+            <span className="switch-track" aria-hidden="true">
+              <span />
+            </span>
+          </label>
+        ))}
+      </div>
+    </Section>
   );
 }

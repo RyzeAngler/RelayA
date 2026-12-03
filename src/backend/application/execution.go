@@ -9,11 +9,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/domain/agent"
-	"github.com/relaya/relaya/src/backend/domain/contextbundle"
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/domain/result"
-	"github.com/relaya/relaya/src/backend/domain/task"
+	"github.com/suxuan/suxuan/src/backend/domain/agent"
+	"github.com/suxuan/suxuan/src/backend/domain/contextbundle"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/result"
+	"github.com/suxuan/suxuan/src/backend/domain/task"
 )
 
 type ExecutionJob struct {
@@ -23,7 +23,7 @@ type ExecutionJob struct {
 	Provider   agent.Provider
 	Command    string
 	WorkingDir string
-	// ResultDirectory is created by RelayA for this attempt. Providers may
+	// ResultDirectory is created by Suxuan for this attempt. Providers may
 	// write result files only below this directory and must create the result
 	// manifest there before emitting their terminal event.
 	ResultDirectory string
@@ -87,7 +87,7 @@ type ResultOutputCollector interface {
 }
 
 // ExecutionSupervisor is the single owner of active provider sessions. It
-// keeps the persisted RelayA session identity paired with the live provider
+// keeps the persisted Suxuan session identity paired with the live provider
 // process so cancellation can never degrade to a database-only state change.
 type ExecutionSupervisor struct {
 	provider ProviderAdapter

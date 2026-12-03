@@ -12,11 +12,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/relaya/relaya/src/backend/domain/agent"
-	"github.com/relaya/relaya/src/backend/domain/contextbundle"
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/domain/task"
-	"github.com/relaya/relaya/src/backend/pkg/localapi"
+	"github.com/suxuan/suxuan/src/backend/domain/agent"
+	"github.com/suxuan/suxuan/src/backend/domain/contextbundle"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/task"
+	"github.com/suxuan/suxuan/src/backend/pkg/localapi"
 )
 
 const (
@@ -25,7 +25,7 @@ const (
 	mcpPollInterval       = 250 * time.Millisecond
 )
 
-// MCPService is the application-facing facade for relay-mcp. Keeping this
+// MCPService is the application-facing facade for suxuan-mcp. Keeping this
 // boundary in the application layer means MCP and Desktop share use cases,
 // while the protocol process remains stateless and transport-focused.
 type MCPService struct {

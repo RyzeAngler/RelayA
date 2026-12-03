@@ -69,7 +69,7 @@ describe("task query cache", () => {
       "数据已更新，请刷新后重试",
     );
     expect(formatErrorMessage(new TypeError("Failed to fetch"))).toBe(
-      "无法连接 RelayA，请检查本机服务",
+      "无法连接 Suxuan，请检查本机服务",
     );
   });
 });

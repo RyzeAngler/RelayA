@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/domain/profile"
-	"github.com/relaya/relaya/src/backend/platform/lan"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/profile"
+	"github.com/suxuan/suxuan/src/backend/platform/lan"
 )
 
 func TestValidateNetworkSecretRequires256BitHex(t *testing.T) {
@@ -90,7 +90,7 @@ func TestAuthenticateHelloRequiresFreshIdentityAndMembershipProof(t *testing.T) 
 		t.Fatalf("generate ephemeral key: %v", err)
 	}
 	now := time.Now().UTC()
-	value := lan.Frame{Magic: "RelayA", Version: "1", Type: "hello", HubID: "hub-b", Host: "10.0.0.2", Port: 39192, Nonce: "nonce-b", IdentityPublicKey: hex.EncodeToString(publicKey), EphemeralPublicKey: hex.EncodeToString(ephemeral.PublicKey().Bytes()), SentAt: now.Format(time.RFC3339Nano)}
+	value := lan.Frame{Magic: "Suxuan", Version: "1", Type: "hello", HubID: "hub-b", Host: "10.0.0.2", Port: 39192, Nonce: "nonce-b", IdentityPublicKey: hex.EncodeToString(publicKey), EphemeralPublicKey: hex.EncodeToString(ephemeral.PublicKey().Bytes()), SentAt: now.Format(time.RFC3339Nano)}
 	value.MembershipProof, err = lan.MembershipProof(key, value)
 	if err != nil {
 		t.Fatalf("membership proof: %v", err)

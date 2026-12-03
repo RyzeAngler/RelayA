@@ -1,6 +1,6 @@
 package wire
 
-import "github.com/relaya/relaya/src/backend/domain/identity"
+import "github.com/suxuan/suxuan/src/backend/domain/identity"
 
 const FileChunkSize = 256 * 1024
 

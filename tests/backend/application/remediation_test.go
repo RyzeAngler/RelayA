@@ -7,17 +7,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/domain/agent"
-	"github.com/relaya/relaya/src/backend/domain/contextbundle"
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/domain/profile"
-	"github.com/relaya/relaya/src/backend/domain/task"
-	"github.com/relaya/relaya/src/backend/infrastructure/outbound/filestore"
-	"github.com/relaya/relaya/src/backend/infrastructure/outbound/sqlite"
-	"github.com/relaya/relaya/src/backend/pkg/hubprotocol"
-	"github.com/relaya/relaya/src/backend/pkg/localapi"
-	"github.com/relaya/relaya/src/backend/platform/eventbus"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/domain/agent"
+	"github.com/suxuan/suxuan/src/backend/domain/contextbundle"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/profile"
+	"github.com/suxuan/suxuan/src/backend/domain/task"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/outbound/filestore"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/outbound/sqlite"
+	"github.com/suxuan/suxuan/src/backend/pkg/hubprotocol"
+	"github.com/suxuan/suxuan/src/backend/pkg/localapi"
+	"github.com/suxuan/suxuan/src/backend/platform/eventbus"
 )
 
 func TestTaskServiceStartPublishesStartingEvent(t *testing.T) {
@@ -132,7 +132,7 @@ func TestReturnDeliverySupportsNonCodexClientKind(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, time.September, 1, 10, 0, 0, 0, time.UTC)
 	root := t.TempDir()
-	store, err := sqlite.Open(filepath.Join(root, "relaya.db"))
+	store, err := sqlite.Open(filepath.Join(root, "hub.db"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

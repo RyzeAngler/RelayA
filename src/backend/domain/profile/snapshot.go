@@ -3,12 +3,12 @@ package profile
 import (
 	"time"
 
-	"github.com/relaya/relaya/src/backend/domain/agent"
-	"github.com/relaya/relaya/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/agent"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
 )
 
 // PeerSnapshot is the authenticated presence projection exchanged by two
-// RelayA Hubs. Network coordinates stay in the authenticated session metadata;
+// Suxuan Hubs. Network coordinates stay in the authenticated session metadata;
 // this payload contains only the identity and shared Agent capabilities that
 // are needed for routing.
 type PeerSnapshot struct {

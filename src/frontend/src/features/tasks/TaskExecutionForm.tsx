@@ -1,55 +1,66 @@
-import { ArrowRight, ChevronDown, FolderOpen } from "lucide-react";
-import { desktopApi } from "../../api/desktopApi";
-import { Button, IconButton } from "../../components/ui";
+import { ArrowRight, ChevronDown } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { studioQueries } from "../../api/studioQueries";
+import { Button } from "../../components/ui";
+import { DirectoryPickerField } from "../../components/PathPickerFields";
 import type { EligibleAgent } from "../../types/api";
 
 export function TaskExecutionForm({
+  mustAccept,
   directory,
   agentId,
   agents,
   selectedAgent,
   isActionPending,
-  isPickerPending,
   hasUnavailableFiles,
   onDirectoryChange,
   onAgentChange,
-  onPickDirectory,
   onExecute,
 }: {
+  mustAccept: boolean;
   directory: string;
   agentId: string;
   agents: EligibleAgent[];
   selectedAgent?: EligibleAgent;
   isActionPending: boolean;
-  isPickerPending: boolean;
   hasUnavailableFiles: boolean;
   onDirectoryChange: (directory: string) => void;
   onAgentChange: (agentId: string) => void;
-  onPickDirectory: () => void;
   onExecute: () => void;
 }) {
+  const projects = useQuery(studioQueries.projects());
   return (
     <footer className="task-footer execution-controls">
       <div className="execution-fields">
-        <div className="directory-control inset">
-          <FolderOpen size={17} />
-          <input
-            aria-label="本机项目目录"
-            value={directory}
-            placeholder="本机项目目录"
+        <DirectoryPickerField
+          label="本机项目目录"
+          value={directory}
+          onChange={onDirectoryChange}
+          disabled={isActionPending}
+        />
+        <div className="select-shell inset">
+          <select
+            aria-label="已打开项目"
+            value={
+              projects.data?.projects.some(
+                (item) => item.root_path === directory,
+              )
+                ? directory
+                : ""
+            }
+            disabled={isActionPending}
             onChange={(event) => onDirectoryChange(event.target.value)}
-            disabled={isActionPending || isPickerPending}
-          />
-          {desktopApi.hasDirectoryPicker && (
-            <IconButton
-              className="flat"
-              label="选择项目目录"
-              onClick={onPickDirectory}
-              disabled={isActionPending || isPickerPending}
-            >
-              <FolderOpen size={16} />
-            </IconButton>
-          )}
+          >
+            <option value="" disabled>
+              {projects.isError ? "无法读取已打开项目" : "从已打开项目中选择"}
+            </option>
+            {projects.data?.projects.map((project) => (
+              <option key={project.id} value={project.root_path}>
+                {project.name}
+              </option>
+            ))}
+          </select>
+          <ChevronDown size={15} />
         </div>
         <div className="select-shell inset">
           <select
@@ -86,14 +97,11 @@ export function TaskExecutionForm({
         variant="primary"
         busy={isActionPending}
         disabled={
-          !directory.trim() ||
-          !selectedAgent?.selectable ||
-          isPickerPending ||
-          hasUnavailableFiles
+          !directory.trim() || !selectedAgent?.selectable || hasUnavailableFiles
         }
         onClick={onExecute}
       >
-        执行任务
+        {mustAccept ? "接受并执行" : "执行任务"}
         <ArrowRight size={19} />
       </Button>
     </footer>

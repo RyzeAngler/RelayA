@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/relaya/relaya/src/backend/domain/artifact"
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/pkg/localapi"
+	"github.com/suxuan/suxuan/src/backend/domain/artifact"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/pkg/localapi"
 )
 
 // ResultFetch exports only an artifact declared in the requested visible result.

@@ -1,0 +1,5 @@
+[
+  {"type":"result","usage":{"input_tokens":12074,"output_tokens":1308,"cache_read_tokens":0,"total_tokens":13382}},
+  {"type":"result","usage":{"input_tokens":14664,"output_tokens":1517,"cache_read_tokens":12075,"total_tokens":16181}},
+  {"type":"result","usage":{"input_tokens":17240,"output_tokens":1603,"cache_read_tokens":25549,"total_tokens":18843}}
+]

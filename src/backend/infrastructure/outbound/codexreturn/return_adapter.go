@@ -4,7 +4,7 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/relaya/relaya/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/application"
 )
 
 // ReturnAdapter bridges a configured (or intentionally disabled/invalid)

@@ -12,18 +12,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/domain/agent"
-	"github.com/relaya/relaya/src/backend/domain/artifact"
-	"github.com/relaya/relaya/src/backend/domain/contextbundle"
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/domain/profile"
-	"github.com/relaya/relaya/src/backend/domain/result"
-	"github.com/relaya/relaya/src/backend/domain/task"
-	"github.com/relaya/relaya/src/backend/domain/wire"
-	"github.com/relaya/relaya/src/backend/infrastructure/outbound/filestore"
-	"github.com/relaya/relaya/src/backend/infrastructure/outbound/sqlite"
-	"github.com/relaya/relaya/src/backend/platform/eventbus"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/domain/agent"
+	"github.com/suxuan/suxuan/src/backend/domain/artifact"
+	"github.com/suxuan/suxuan/src/backend/domain/contextbundle"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/profile"
+	"github.com/suxuan/suxuan/src/backend/domain/result"
+	"github.com/suxuan/suxuan/src/backend/domain/task"
+	"github.com/suxuan/suxuan/src/backend/domain/wire"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/outbound/filestore"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/outbound/sqlite"
+	"github.com/suxuan/suxuan/src/backend/platform/eventbus"
 )
 
 type fixedClock struct{ value time.Time }
@@ -32,7 +32,7 @@ func (c fixedClock) Now() time.Time { return c.value }
 
 func TestTaskServicePersistsCreateAndAcceptAtomically(t *testing.T) {
 	ctx := context.Background()
-	store, err := sqlite.Open("file:relaya-test?mode=memory&cache=shared")
+	store, err := sqlite.Open("file:suxuan-test?mode=memory&cache=shared")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -146,7 +146,7 @@ func TestTaskServicePersistsCreateAndAcceptAtomically(t *testing.T) {
 
 func TestTaskServiceAllowsOnlyOneActiveTaskPerAgent(t *testing.T) {
 	ctx := context.Background()
-	store, err := sqlite.Open("file:relaya-agent-serialization-test?mode=memory&cache=shared")
+	store, err := sqlite.Open("file:suxuan-agent-serialization-test?mode=memory&cache=shared")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -228,7 +228,7 @@ func TestTaskServiceAllowsOnlyOneActiveTaskPerAgent(t *testing.T) {
 
 func TestTaskServiceStartPublishesContinuousTaskStartRevision(t *testing.T) {
 	ctx := context.Background()
-	store, err := sqlite.Open("file:relaya-task-start-wire-test?mode=memory&cache=shared")
+	store, err := sqlite.Open("file:suxuan-task-start-wire-test?mode=memory&cache=shared")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -319,7 +319,7 @@ func TestTaskServiceStartPublishesContinuousTaskStartRevision(t *testing.T) {
 
 func TestPeerSnapshotProjectsSharedAgentsAndOfflineTransition(t *testing.T) {
 	ctx := context.Background()
-	store, err := sqlite.Open("file:relaya-peer-snapshot-test?mode=memory&cache=shared")
+	store, err := sqlite.Open("file:suxuan-peer-snapshot-test?mode=memory&cache=shared")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -401,7 +401,7 @@ func TestPeerSnapshotProjectsSharedAgentsAndOfflineTransition(t *testing.T) {
 
 func TestLANIdentityTrustAndSnapshotRevisionsArePersistent(t *testing.T) {
 	ctx := context.Background()
-	store, err := sqlite.Open("file:relaya-lan-state-test?mode=memory&cache=shared")
+	store, err := sqlite.Open("file:suxuan-lan-state-test?mode=memory&cache=shared")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -477,7 +477,7 @@ func timePtrForTest(value time.Time) *time.Time { return &value }
 
 func TestWireRepositoryReturnsOnlyEachStreamHead(t *testing.T) {
 	ctx := context.Background()
-	store, err := sqlite.Open("file:relaya-wire-head-test?mode=memory&cache=shared")
+	store, err := sqlite.Open("file:suxuan-wire-head-test?mode=memory&cache=shared")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -516,7 +516,7 @@ func TestWireRepositoryReturnsOnlyEachStreamHead(t *testing.T) {
 
 func TestExecutionCoordinatorPersistsAndCompletesProviderSession(t *testing.T) {
 	ctx := context.Background()
-	store, err := sqlite.Open("file:relaya-session-test?mode=memory&cache=shared")
+	store, err := sqlite.Open("file:suxuan-session-test?mode=memory&cache=shared")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -641,7 +641,7 @@ func TestExecutionCoordinatorPersistsAndCompletesProviderSession(t *testing.T) {
 
 func TestExecutionCoordinatorResumesPersistedProviderSession(t *testing.T) {
 	ctx := context.Background()
-	store, err := sqlite.Open("file:relaya-session-resume-test?mode=memory&cache=shared")
+	store, err := sqlite.Open("file:suxuan-session-resume-test?mode=memory&cache=shared")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

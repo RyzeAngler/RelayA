@@ -1,4 +1,4 @@
-// Package mcpserver exposes the deliberately narrow RelayA Agent collaboration
+// Package mcpserver exposes the deliberately narrow Suxuan Agent collaboration
 // surface over MCP stdio. It has no persistence, LAN, or provider-process
 // responsibilities; those remain behind the Hub local API.
 package mcpserver
@@ -9,12 +9,12 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/pkg/localapi"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/pkg/localapi"
 )
 
 // HubClient is the only dependency the MCP protocol layer needs. The concrete
-// implementation in relay-mcp translates these calls to local JSON-RPC.
+// implementation in suxuan-mcp translates these calls to local JSON-RPC.
 type HubClient interface {
 	Call(context.Context, string, any, any) error
 }
@@ -25,7 +25,7 @@ type Server struct {
 	server *mcp.Server
 }
 
-// New constructs a relay-mcp server with the supported Agent collaboration
+// New constructs a suxuan-mcp server with the supported Agent collaboration
 // tools. A nil HubClient is rejected before any tool is registered.
 func New(hub HubClient, version string) (*Server, error) {
 	if hub == nil {
@@ -36,7 +36,7 @@ func New(hub HubClient, version string) (*Server, error) {
 	}
 	server := &Server{
 		hub:    hub,
-		server: mcp.NewServer(&mcp.Implementation{Name: "relaya", Version: version}, nil),
+		server: mcp.NewServer(&mcp.Implementation{Name: "suxuan", Version: version}, nil),
 	}
 	server.registerTools()
 	return server, nil
@@ -62,7 +62,7 @@ func (s *Server) registerTools() {
 	mcp.AddTool(s.server, &mcp.Tool{
 		Name:        "team_profile",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &closedWorld},
-		Description: "Return the local RelayA Hub identity and connection state.",
+		Description: "Return the local Suxuan Hub identity and connection state.",
 	}, func(ctx context.Context, request *mcp.CallToolRequest, input struct{}) (*mcp.CallToolResult, application.LocalNodeView, error) {
 		return toolCall[struct{}, application.LocalNodeView](callContext(ctx, request), s.hub, "profile.get", input)
 	})
@@ -70,7 +70,7 @@ func (s *Server) registerTools() {
 	mcp.AddTool(s.server, &mcp.Tool{
 		Name:        "team_members",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &closedWorld},
-		Description: "List people known to RelayA, with presence and task-receiving status.",
+		Description: "List people known to Suxuan, with presence and task-receiving status.",
 	}, func(ctx context.Context, request *mcp.CallToolRequest, input application.MCPMembersInput) (*mcp.CallToolResult, application.TeamMemberPage, error) {
 		return toolCall[application.MCPMembersInput, application.TeamMemberPage](callContext(ctx, request), s.hub, "team.members", input)
 	})
@@ -78,7 +78,7 @@ func (s *Server) registerTools() {
 	mcp.AddTool(s.server, &mcp.Tool{
 		Name:        "team_agents",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &closedWorld},
-		Description: "List Agent endpoints registered on the local RelayA Hub.",
+		Description: "List Agent endpoints registered on the local Suxuan Hub.",
 	}, func(ctx context.Context, request *mcp.CallToolRequest, input application.MCPAgentsInput) (*mcp.CallToolResult, application.MCPAgentsResult, error) {
 		return toolCall[application.MCPAgentsInput, application.MCPAgentsResult](callContext(ctx, request), s.hub, "team.agents", input)
 	})
@@ -86,7 +86,7 @@ func (s *Server) registerTools() {
 	mcp.AddTool(s.server, &mcp.Tool{
 		Name:        "team_delegate",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &additive},
-		Description: "Create a collaboration task for another RelayA team member.",
+		Description: "Create a collaboration task for another Suxuan team member.",
 	}, func(ctx context.Context, request *mcp.CallToolRequest, input application.MCPDelegateInput) (*mcp.CallToolResult, application.MCPTaskCreated, error) {
 		return toolCall[application.MCPDelegateInput, application.MCPTaskCreated](callContext(ctx, request), s.hub, "task.create", input)
 	})

@@ -7,10 +7,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/domain/agent"
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/domain/profile"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/domain/agent"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/profile"
 )
 
 // UpsertPerson stores a local or discovered person.
@@ -31,7 +31,7 @@ func (s *Store) UpsertDevice(ctx context.Context, value profile.Device) error {
 // UpsertHub stores a local or discovered hub.
 func (s *Store) UpsertHub(ctx context.Context, value profile.Hub) error {
 	if value.Name == "" {
-		value.Name = "RelayA"
+		value.Name = "Suxuan"
 	}
 	if value.NetworkStatus == "" {
 		value.NetworkStatus = "disconnected"

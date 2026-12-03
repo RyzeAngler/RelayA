@@ -12,12 +12,12 @@ const {
 } = require("../../desktop/provider-environment.cjs");
 
 function temporaryHome(t) {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "relaya-provider-home-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "suxuan-provider-home-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   return home;
 }
 
-test("adds user-level macOS provider directories without replacing the inherited PATH", (t) => {
+test("adds user-level macOS provider directories without replacing the inherited PATH", async (t) => {
   const home = temporaryHome(t);
   const localBin = path.join(home, ".local", "bin");
   const nvmBin = path.join(home, ".nvm", "versions", "node", "v22.0.0", "bin");
@@ -36,12 +36,12 @@ test("adds user-level macOS provider directories without replacing the inherited
   assert.ok(result.includes(nvmBin));
 });
 
-test("uses the existing Windows Path key and adds the current user's npm bin", (t) => {
+test("uses the existing Windows Path key and adds the current user's npm bin", async (t) => {
   const home = temporaryHome(t);
   const npmBin = path.join(home, "AppData", "Roaming", "npm");
   fs.mkdirSync(npmBin, { recursive: true });
 
-  const environment = buildProviderEnvironment(
+  const environment = await buildProviderEnvironment(
     { Path: "C:\\Windows\\System32", APPDATA: path.join(home, "AppData", "Roaming") },
     "win32",
     home,
@@ -53,20 +53,20 @@ test("uses the existing Windows Path key and adds the current user's npm bin", (
   assert.equal(environment.Path.split(";")[0], "C:\\Windows\\System32");
 });
 
-test("uses the shell environment before adding provider directories", (t) => {
+test("uses the shell environment before adding provider directories", async (t) => {
   const home = temporaryHome(t);
   const shellBin = path.join(home, "shell-bin");
   fs.mkdirSync(shellBin, { recursive: true });
 
-  const environment = buildProviderEnvironment(
+  const environment = await buildProviderEnvironment(
     { PATH: "/inherited", HOME: home },
     "darwin",
     home,
-    { shellEnvironment: { PATH: shellBin, RELAYA_SHELL_ENV: "loaded" } },
+    { shellEnvironment: { PATH: shellBin, SUXUAN_SHELL_ENV: "loaded" } },
   );
 
   assert.equal(environment.PATH.split(":")[0], shellBin);
-  assert.equal(environment.RELAYA_SHELL_ENV, "loaded");
+  assert.equal(environment.SUXUAN_SHELL_ENV, "loaded");
 });
 
 test("parses shell environment output without allowing profile noise to corrupt the first entry", () => {
@@ -77,13 +77,13 @@ test("parses shell environment output without allowing profile noise to corrupt 
   });
 });
 
-test("resolves the macOS shell as an interactive login shell", () => {
+test("resolves the macOS shell as an interactive login shell", async () => {
   let invocation;
-  const result = resolveShellEnvironment(
+  const result = await resolveShellEnvironment(
     { SHELL: "/bin/zsh", PATH: "/inherited" },
     "darwin",
     {
-      spawnSync(command, args, options) {
+      async execFile(command, args, options) {
         invocation = { command, args, options };
         return { status: 0, stdout: "PATH=/shell/bin\0" };
       },
@@ -104,16 +104,16 @@ test("resolves the macOS shell as an interactive login shell", () => {
   });
 });
 
-test("uses the platform login shell when SHELL is not present", () => {
+test("uses the platform login shell when SHELL is not present", async () => {
   let invocation;
   const originalUserInfo = os.userInfo;
   os.userInfo = () => ({ shell: "/bin/fish" });
   try {
-    resolveShellEnvironment(
+    await resolveShellEnvironment(
       { PATH: "/inherited" },
       "darwin",
       {
-        spawnSync(command, args) {
+        async execFile(command, args) {
           invocation = { command, args };
           return { status: 0, stdout: "PATH=/shell/bin\0" };
         },
@@ -126,13 +126,13 @@ test("uses the platform login shell when SHELL is not present", () => {
   assert.deepEqual(invocation, { command: "/bin/fish", args: ["-ilc", "env -0"] });
 });
 
-test("resolves the Windows shell environment with cmd without invoking a shell string", () => {
+test("resolves the Windows shell environment with cmd without invoking a shell string", async () => {
   let invocation;
-  const result = resolveShellEnvironment(
+  const result = await resolveShellEnvironment(
     { ComSpec: "C:\\Windows\\System32\\cmd.exe", Path: "C:\\Windows\\System32" },
     "win32",
     {
-      spawnSync(command, args) {
+      async execFile(command, args) {
         invocation = { command, args };
         return { status: 0, stdout: "Path=C:\\Tools\\bin\r\n" };
       },
@@ -144,4 +144,38 @@ test("resolves the Windows shell environment with cmd without invoking a shell s
     command: "C:\\Windows\\System32\\cmd.exe",
     args: ["/d", "/s", "/c", "set"],
   });
+});
+
+test("provider environment resolution is asynchronous, shared and strips inherited and shell management tokens", async () => {
+  const { createProviderEnvironmentResolver } = require("../../desktop/provider-environment.cjs");
+  let release;
+  const barrier = new Promise((resolve) => { release = resolve; });
+  let invocations = 0;
+  const resolve = createProviderEnvironmentResolver(() => buildProviderEnvironment(
+    { PATH: "/bin", SHELL: "/bin/zsh", SUXUAN_API_TOKEN: "hub-secret", SUXUAN_STUDIO_API_TOKEN: "studio-secret", SUXUAN_DEV_API_TOKEN: "dev-secret", VITE_SUXUAN_API_TOKEN: "vite-hub", VITE_SUXUAN_STUDIO_API_TOKEN: "vite-studio" },
+    "darwin", "/nonexistent", {
+      async execFile(_command, _args, options) {
+        invocations++;
+        assert.equal(options.env.SUXUAN_API_TOKEN, undefined);
+        assert.equal(options.env.SUXUAN_STUDIO_API_TOKEN, undefined);
+        assert.equal(options.env.SUXUAN_DEV_API_TOKEN, undefined);
+        assert.equal(options.env.VITE_SUXUAN_API_TOKEN, undefined);
+        assert.equal(options.env.VITE_SUXUAN_STUDIO_API_TOKEN, undefined);
+        await barrier;
+        return { stdout: "PATH=/shell/bin\0SUXUAN_API_TOKEN=shell-secret\0SUXUAN_STUDIO_API_TOKEN=shell-studio\0VITE_SUXUAN_API_TOKEN=shell-vite\0VITE_SUXUAN_STUDIO_API_TOKEN=shell-vite-studio\0CODEX_HOME=/codex\0" };
+      },
+    },
+  ));
+  const first = resolve();
+  const second = resolve();
+  await new Promise((done) => setImmediate(done));
+  assert.equal(invocations, 1);
+  release();
+  const [left, right] = await Promise.all([first, second]);
+  assert.equal(left.PATH.split(":")[0], "/shell/bin");
+  assert.equal(left.CODEX_HOME, "/codex");
+  for (const key of ["SUXUAN_API_TOKEN", "SUXUAN_STUDIO_API_TOKEN", "SUXUAN_DEV_API_TOKEN", "VITE_SUXUAN_API_TOKEN", "VITE_SUXUAN_STUDIO_API_TOKEN"]) assert.equal(left[key], undefined);
+  left.CODEX_HOME = "mutated";
+  assert.equal(right.CODEX_HOME, "/codex");
+  assert.equal((await resolve()).CODEX_HOME, "/codex");
 });

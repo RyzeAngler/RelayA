@@ -1,0 +1,20 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "suxuan",
+  "version": "0.2.0",
+  "description": "Delegate tasks and retrieve results through your local Suxuan Desktop.",
+  "author": { "name": "Suxuan" },
+  "repository": "https://github.com/suxuan/suxuan",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true,
+      "interface": {
+        "displayName": "Suxuan",
+        "shortDescription": "Hand off tasks to a colleague on your LAN",
+        "developerName": "Suxuan",
+        "category": "Productivity"
+      }
+    }
+  }
+}

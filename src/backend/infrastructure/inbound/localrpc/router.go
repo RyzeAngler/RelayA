@@ -5,7 +5,7 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/relaya/relaya/src/backend/pkg/localapi"
+	"github.com/suxuan/suxuan/src/backend/pkg/localapi"
 )
 
 // MethodHandler handles one named Local API method.

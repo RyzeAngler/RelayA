@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/platform/lan"
+	"github.com/suxuan/suxuan/src/backend/platform/lan"
 )
 
 type memoryConn struct{ bytes.Buffer }
@@ -33,7 +33,7 @@ func TestSecureCodecRejectsReplay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new writer: %v", err)
 	}
-	if err := writer.Write(lan.Frame{Magic: "RelayA", Version: "1", Type: "heartbeat", HubID: "hub-a", SentAt: time.Now().UTC().Format(time.RFC3339Nano)}); err != nil {
+	if err := writer.Write(lan.Frame{Magic: "Suxuan", Version: "1", Type: "heartbeat", HubID: "hub-a", SentAt: time.Now().UTC().Format(time.RFC3339Nano)}); err != nil {
 		t.Fatalf("write frame: %v", err)
 	}
 	reader, err := lan.NewSecureCodec(key, "hub-b", "hub-a", "1", &memoryConn{})
@@ -57,7 +57,7 @@ func TestSecureCodecRejectsSequenceSkip(t *testing.T) {
 		t.Fatalf("new writer: %v", err)
 	}
 	for _, kind := range []string{"heartbeat", "heartbeat"} {
-		if err := writer.Write(lan.Frame{Magic: "RelayA", Version: "1", Type: kind, HubID: "hub-a", SentAt: time.Now().UTC().Format(time.RFC3339Nano)}); err != nil {
+		if err := writer.Write(lan.Frame{Magic: "Suxuan", Version: "1", Type: kind, HubID: "hub-a", SentAt: time.Now().UTC().Format(time.RFC3339Nano)}); err != nil {
 			t.Fatalf("write frame: %v", err)
 		}
 	}
@@ -85,7 +85,7 @@ func TestSecureCodecRejectsCiphertextTampering(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new writer: %v", err)
 	}
-	if err := writer.Write(lan.Frame{Magic: "RelayA", Version: "1", Type: "heartbeat", HubID: "hub-a", SentAt: time.Now().UTC().Format(time.RFC3339Nano)}); err != nil {
+	if err := writer.Write(lan.Frame{Magic: "Suxuan", Version: "1", Type: "heartbeat", HubID: "hub-a", SentAt: time.Now().UTC().Format(time.RFC3339Nano)}); err != nil {
 		t.Fatalf("write frame: %v", err)
 	}
 	stream := rewriteSecurePackets(t, wireData.Bytes(), func(_ int, packet *lan.SecurePacket) {

@@ -1,8 +1,8 @@
 {
-  "name": "relaya-desktop",
+  "name": "suxuan-desktop",
   "version": "0.2.0",
-  "description": "RelayA desktop application",
-  "author": "RelayA",
+  "description": "Suxuan desktop application",
+  "author": "Suxuan",
   "license": "PolyForm-Noncommercial-1.0.0",
   "private": true,
   "main": "main.cjs",
@@ -17,19 +17,14 @@
     "electron-builder": "^26.0.12"
   },
   "build": {
-    "appId": "com.relaya.desktop",
-    "productName": "RelayA",
+    "appId": "com.suxuan.desktop",
+    "productName": "Suxuan",
     "directories": {
       "output": "../release",
       "buildResources": "resources"
     },
     "files": [
-      "main.cjs",
-      "hub-process.cjs",
-      "window-manager.cjs",
-      "preload.cjs",
-      "provider-environment.cjs",
-      "codex-plugin.cjs"
+      "*.cjs"
     ],
     "extraResources": [
       {
@@ -40,8 +35,8 @@
         ]
       },
       {
-        "from": "resources/relay-hub",
-        "to": "relay-hub",
+        "from": "resources/suxuan-hub",
+        "to": "suxuan-hub",
         "filter": [
           "**/*"
         ]
@@ -49,17 +44,38 @@
       {
         "from": "resources/codex-plugin",
         "to": "codex-plugin",
-        "filter": ["**/*", ".agents/**/*", ".relaya-marketplace.json"]
+        "filter": [
+          "plugins/suxuan/**/*",
+          ".agents/plugins/marketplace.json",
+          ".suxuan-marketplace.json"
+        ]
       },
       {
-        "from": "resources/relay-mcp",
-        "to": "relay-mcp",
+        "from": "resources/adapters",
+        "to": "adapters",
+        "filter": ["**/*"]
+      },
+      {
+        "from": "resources/suxuan-mcp",
+        "to": "suxuan-mcp",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "resources/icons/icon.png",
+        "to": "icons/icon.png"
+      },
+      {
+        "from": "resources/suxuan-studio",
+        "to": "suxuan-studio",
         "filter": [
           "**/*"
         ]
       }
     ],
     "mac": {
+      "icon": "resources/icons/icon.icns",
       "category": "public.app-category.productivity",
       "target": [
         "dmg"
@@ -68,18 +84,21 @@
       "notarize": false
     },
     "win": {
+      "icon": "resources/icons/icon.ico",
       "signAndEditExecutable": false,
       "target": [
         "nsis"
       ]
     },
     "nsis": {
+      "installerIcon": "resources/icons/icon.ico",
+      "uninstallerIcon": "resources/icons/icon.ico",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "RelayA"
+      "shortcutName": "Suxuan"
     },
-    "artifactName": "RelayA-${version}-${os}-${arch}.${ext}"
+    "artifactName": "Suxuan-${version}-${os}-${arch}.${ext}"
   }
 }

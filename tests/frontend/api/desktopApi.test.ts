@@ -12,7 +12,7 @@ function jsonResponse(payload: unknown, status = 200) {
 
 async function loadApi() {
   vi.resetModules();
-  vi.stubGlobal("window", { __RELAYA_API_TOKEN__: "test-token" });
+  vi.stubGlobal("window", { __SUXUAN_API_TOKEN__: "test-token" });
   vi.stubGlobal("fetch", fetchMock);
   return import("../../../src/frontend/src/api/desktopApi");
 }

@@ -1,4 +1,4 @@
-// Package identity contains strongly typed identifiers shared by RelayA domains.
+// Package identity contains strongly typed identifiers shared by Suxuan domains.
 package identity
 
 import "github.com/google/uuid"
@@ -9,7 +9,7 @@ type PersonID string
 // DeviceID identifies a physical device owned by a person.
 type DeviceID string
 
-// HubID identifies a RelayA daemon instance associated with a device.
+// HubID identifies a Suxuan daemon instance associated with a device.
 type HubID string
 
 // AgentID identifies a registered provider endpoint.

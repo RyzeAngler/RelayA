@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/relaya/relaya/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/application"
 )
 
 func (s *Store) GetIdempotency(ctx context.Context, key string) (application.IdempotencyRecord, bool, error) {

@@ -1,5 +1,5 @@
 // Package localrpc provides the private local JSON-RPC client transport shared
-// by relay-mcp and local Hub probes.
+// by suxuan-mcp and local Hub probes.
 package localrpc
 
 import (
@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/relaya/relaya/src/backend/pkg/localapi"
+	"github.com/suxuan/suxuan/src/backend/pkg/localapi"
 )
 
 // Client invokes the local Hub API over the platform's private local endpoint.
@@ -33,16 +33,23 @@ func (c Client) Call(ctx context.Context, request localapi.Request, result any) 
 	if err := json.NewEncoder(connection).Encode(request); err != nil {
 		return fmt.Errorf("encode localrpc request: %w", err)
 	}
-	var response localapi.Response
+	var response struct {
+		JSONRPC string          `json:"jsonrpc"`
+		ID      string          `json:"id"`
+		Result  json.RawMessage `json:"result"`
+		Error   *localapi.Error `json:"error"`
+	}
 	if err := json.NewDecoder(bufio.NewReader(connection)).Decode(&response); err != nil {
 		return fmt.Errorf("decode localrpc response: %w", err)
+	}
+	if response.JSONRPC != "2.0" || response.ID == "" || response.ID != request.ID {
+		return fmt.Errorf("localrpc response protocol or request identity mismatch")
 	}
 	if response.Error != nil {
 		return fmt.Errorf("localrpc %s: %s", response.Error.Code, response.Error.Message)
 	}
-	encoded, err := json.Marshal(response.Result)
-	if err != nil {
-		return err
+	if result == nil {
+		return nil
 	}
-	return json.Unmarshal(encoded, result)
+	return json.Unmarshal(response.Result, result)
 }

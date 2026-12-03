@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/domain/agent"
-	"github.com/relaya/relaya/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/domain/agent"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
 )
 
 func (s *Store) GetSettings(ctx context.Context) (application.SettingsView, error) {
@@ -23,7 +23,7 @@ func (s *Store) GetSettings(ctx context.Context) (application.SettingsView, erro
 	}
 	var value application.SettingsView
 	value.Profile = local.Person
-	value.RelayA = local.RelayA
+	value.Suxuan = local.Suxuan
 	var defaultAgent sql.NullString
 	var received, completed int
 	var saved string
@@ -46,7 +46,7 @@ func (s *Store) GetSettings(ctx context.Context) (application.SettingsView, erro
 	return value, nil
 }
 
-func (s *Store) UpdateSettings(ctx context.Context, expectedRevision uint64, patch application.SettingsPatch, now time.Time) (application.SettingsUpdateResult, error) {
+func (s *Store) UpdateSettings(ctx context.Context, expectedRevision uint64, patch application.SettingsPatch, now time.Time) (_ application.SettingsUpdateResult, err error) {
 	current, err := s.GetSettings(ctx)
 	if err != nil {
 		return application.SettingsUpdateResult{}, err
@@ -58,7 +58,7 @@ func (s *Store) UpdateSettings(ctx context.Context, expectedRevision uint64, pat
 	if patch.Profile != nil && patch.Profile.DisplayName != nil && strings.TrimSpace(*patch.Profile.DisplayName) == "" {
 		return result, application.ErrSettingsInvalid
 	}
-	if patch.RelayA != nil && patch.RelayA.Name != nil && strings.TrimSpace(*patch.RelayA.Name) == "" {
+	if patch.Suxuan != nil && patch.Suxuan.Name != nil && strings.TrimSpace(*patch.Suxuan.Name) == "" {
 		return result, application.ErrSettingsInvalid
 	}
 	if patch.Storage != nil {
@@ -91,14 +91,14 @@ func (s *Store) UpdateSettings(ctx context.Context, expectedRevision uint64, pat
 	if err != nil {
 		return result, err
 	}
-	defer tx.Rollback()
+	defer func() { err = rollbackError(tx, err) }()
 	if patch.Profile != nil && patch.Profile.DisplayName != nil {
 		if _, err := tx.ExecContext(ctx, `UPDATE persons SET display_name=?, updated_at=? WHERE id=?`, strings.TrimSpace(*patch.Profile.DisplayName), formatTime(now), string(personID)); err != nil {
 			return result, err
 		}
 	}
-	if patch.RelayA != nil && patch.RelayA.Name != nil {
-		if _, err := tx.ExecContext(ctx, `UPDATE hubs SET name=?, updated_at=? WHERE id=?`, strings.TrimSpace(*patch.RelayA.Name), formatTime(now), string(hubID)); err != nil {
+	if patch.Suxuan != nil && patch.Suxuan.Name != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE hubs SET name=?, updated_at=? WHERE id=?`, strings.TrimSpace(*patch.Suxuan.Name), formatTime(now), string(hubID)); err != nil {
 			return result, err
 		}
 	}
@@ -159,14 +159,14 @@ func (s *Store) UpdateSettings(ctx context.Context, expectedRevision uint64, pat
 	return result, nil
 }
 
-func (s *Store) PutAvatar(ctx context.Context, personID identity.PersonID, mimeType string, content []byte, now time.Time) (application.MediaView, error) {
+func (s *Store) PutAvatar(ctx context.Context, personID identity.PersonID, mimeType string, content []byte, now time.Time) (_ application.MediaView, err error) {
 	digest := sha256.Sum256(content)
 	id := string(identity.NewArtifactID())
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return application.MediaView{}, err
 	}
-	defer tx.Rollback()
+	defer func() { err = rollbackError(tx, err) }()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO media (id, owner_person_id, kind, mime_type, size_bytes, sha256, content, created_at, updated_at) VALUES (?, ?, 'avatar', ?, ?, ?, ?, ?, ?)`, id, string(personID), mimeType, len(content), hex.EncodeToString(digest[:]), content, formatTime(now), formatTime(now)); err != nil {
 		return application.MediaView{}, err
 	}

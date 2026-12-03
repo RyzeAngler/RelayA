@@ -2,15 +2,22 @@ const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
 const { randomUUID, createHash } = require("node:crypto");
+const { createStudioFixture } = require("./studio-fixtures.cjs");
+const { studioFixtureRoutes } = require("./studio-fixture-routes.cjs");
+const { createFixtureTerminals } = require("./fixture-terminals.cjs");
 
 function createFixtureServer({
   fixture,
   dist = path.resolve(__dirname, "../dist"),
   token = "ui-test-token",
+  studioToken = token,
   simulate = false,
   stepMs = 3000,
+  studio = createStudioFixture(),
 }) {
   const events = new Set();
+  const studioEvents = new Set();
+  const terminals = createFixtureTerminals();
   const requests = [];
   const timers = new Set();
   const media = new Map();
@@ -81,6 +88,10 @@ function createFixtureServer({
         `data: ${JSON.stringify({ code: 0, data: { type, resource_id: "local", resource_type: type.split(".")[0] } })}\n\n`,
       ),
     );
+  const publishStudio = (type, meta = {}) =>
+    studioEvents.forEach((res) =>
+      res.write(`data: ${JSON.stringify({ type, ...meta })}\n\n`),
+    );
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
     const route = url.pathname;
@@ -91,26 +102,35 @@ function createFixtureServer({
         return;
       }
       const mime =
-        { ".js": "text/javascript", ".css": "text/css", ".html": "text/html" }[
-          path.extname(filename)
-        ] || "application/octet-stream";
+        {
+          ".js": "text/javascript",
+          ".css": "text/css",
+          ".html": "text/html",
+          ".png": "image/png",
+          ".svg": "image/svg+xml",
+        }[path.extname(filename)] || "application/octet-stream";
       res.writeHead(200, { "Content-Type": mime });
       fs.createReadStream(filename).pipe(res);
       return;
     }
-    if (req.headers.authorization !== `Bearer ${token}`) {
+    const expectedToken = route.startsWith("/api/studio/")
+      ? studioToken
+      : token;
+    if (req.headers.authorization !== `Bearer ${expectedToken}`) {
       send(res, null, 401);
       return;
     }
-    if (route.endsWith("/events/stream")) {
+    if (route.endsWith("/events/stream") || route === "/api/studio/v1/events") {
       res.writeHead(200, {
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache",
         Connection: "keep-alive",
       });
       res.write(": connected\n\n");
-      events.add(res);
-      req.on("close", () => events.delete(res));
+      const subscribers =
+        route === "/api/studio/v1/events" ? studioEvents : events;
+      subscribers.add(res);
+      req.on("close", () => subscribers.delete(res));
       return;
     }
     const chunks = [];
@@ -137,6 +157,22 @@ function createFixtureServer({
           ? { keyLength: body?.key?.length }
           : body,
     });
+    if (route.startsWith("/api/studio/v1/")) {
+      studioFixtureRoutes({
+        studio,
+        route,
+        method: req.method,
+        body,
+        query: url.searchParams,
+        send: (data, status = 200, message) => {
+          send(res, data, status, message);
+          return true;
+        },
+        publish: publishStudio,
+        terminals,
+      });
+      return;
+    }
     if (route.endsWith("/local-node")) return send(res, fixture.node);
     if (route.endsWith("/local-agents")) {
       fixture.agents.items.forEach((agent) => {
@@ -239,7 +275,7 @@ function createFixtureServer({
       });
     }
     const taskMatch = route.match(
-      /^\/api\/v1\/tasks\/([^/]+)(\/attempts|\/cancel)?$/,
+      /^\/api\/v1\/tasks\/([^/]+)(\/attempts|\/cancel|\/accept-and-execute)?$/,
     );
     if (taskMatch) {
       const task = fixture.tasks.find(
@@ -260,18 +296,21 @@ function createFixtureServer({
                 : null,
         }));
       }
-      if (req.method === "PATCH" || taskMatch[2] === "/attempts") {
+      const acceptsAndExecutes = taskMatch[2] === "/accept-and-execute";
+      const executes = taskMatch[2] === "/attempts" || acceptsAndExecutes;
+      if (req.method === "PATCH" || executes) {
         if (req.headers["if-match"] !== `"${task.revision}"`)
           return send(res, null, 409);
         if (simulate) {
           if (task.recipient.person_id !== fixture.node.person.person_id)
             return send(res, null, 403, "只能处理自己收到的任务");
-          if (taskMatch[2] === "/attempts") {
+          if (executes) {
             const agent = fixture.agents.items.find(
               (item) => item.agent_id === body?.agent_id,
             );
             if (
-              task.status !== "accepted" ||
+              task.status !==
+                (acceptsAndExecutes ? "pending_acceptance" : "accepted") ||
               !agent ||
               agent.availability !== "idle" ||
               agent.status !== "online"
@@ -399,18 +438,22 @@ function createFixtureServer({
       res.writeHead(200, { "Content-Type": "text/markdown" });
       return res.end(
         simulate
-          ? "# RelayA 演示结果\n\n这是一份模拟任务的结果文件，用于验证下载交互。\n"
+          ? "# Suxuan 演示结果\n\n这是一份模拟任务的结果文件，用于验证下载交互。\n"
           : "Environment verified.",
       );
     }
     send(res, null, 404);
   });
 
+  terminals.attach(server);
   return {
     server,
     events,
+    studioEvents,
+    studio,
     requests,
     publish,
+    publishStudio,
     setTaskFailure(value) {
       taskFailure = value;
       publish("task.updated");
@@ -421,13 +464,17 @@ function createFixtureServer({
       media.clear();
       requests.length = 0;
       Object.assign(fixture, structuredClone(next));
+      Object.assign(studio, createStudioFixture());
       taskFailure = false;
     },
     async close() {
+      terminals.dispose();
       timers.forEach(clearTimeout);
       timers.clear();
       events.forEach((res) => res.end());
       events.clear();
+      studioEvents.forEach((res) => res.end());
+      studioEvents.clear();
       await new Promise((resolve) => server.close(resolve));
     },
   };

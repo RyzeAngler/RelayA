@@ -7,11 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/suxuan/suxuan/src/backend/pkg/localrpc"
 )
 
 // ApplicationName is the stable product name used by Electron and Go when
 // resolving the installed application's user data directory.
-const ApplicationName = "RelayA"
+const ApplicationName = "Suxuan"
 
 // UserDataDir returns the platform-specific per-user application directory.
 // It intentionally does not use the installation directory, which may be
@@ -35,12 +37,19 @@ func DataDir() (string, error) {
 
 // IPCPath returns the default Local JSON-RPC endpoint used by packaged builds.
 func IPCPath() (string, error) {
-	if runtime.GOOS == "windows" {
-		return `\\.\pipe\relaya-hub`, nil
-	}
 	dataDir, err := DataDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dataDir, "relaya.sock"), nil
+	if runtime.GOOS == "windows" {
+		return localrpc.ServicePipe(dataDir, "hub")
+	}
+	return filepath.Join(dataDir, "hub.sock"), nil
+}
+
+func EnvOr(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
 }

@@ -18,7 +18,7 @@ import (
 	"net"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
 )
 
 // ErrPeerIdentityChanged indicates a previously trusted Hub presented a different Ed25519 public key.
@@ -93,7 +93,7 @@ func MembershipProof(secret string, value Frame) (string, error) {
 		return "", fmt.Errorf("encode membership transcript: %w", err)
 	}
 	mac := hmac.New(sha256.New, key)
-	if _, err := mac.Write(append([]byte("relaya-membership-v2\x00"), fields...)); err != nil {
+	if _, err := mac.Write(append([]byte("suxuan-membership-v2\x00"), fields...)); err != nil {
 		return "", fmt.Errorf("hash membership transcript: %w", err)
 	}
 	return hex.EncodeToString(mac.Sum(nil)), nil
@@ -108,7 +108,7 @@ func IdentitySignature(privateKey []byte, value Frame) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("encode identity transcript: %w", err)
 	}
-	signed := append([]byte("relaya-identity-v2\x00"), fields...)
+	signed := append([]byte("suxuan-identity-v2\x00"), fields...)
 	return hex.EncodeToString(ed25519.Sign(ed25519.PrivateKey(privateKey), signed)), nil
 }
 
@@ -117,7 +117,7 @@ func validateIdentity(value identity.KeyPair) error {
 }
 
 func validateHello(value Frame, protocolVersion string) error {
-	if value.Magic != "RelayA" || value.Version != protocolVersion || value.Type != "hello" || value.HubID == "" || value.Host == "" || value.Port < 1 || value.Port > 65535 || value.Nonce == "" || value.IdentityPublicKey == "" || value.EphemeralPublicKey == "" || value.MembershipProof == "" || value.Signature == "" {
+	if value.Magic != "Suxuan" || value.Version != protocolVersion || value.Type != "hello" || value.HubID == "" || value.Host == "" || value.Port < 1 || value.Port > 65535 || value.Nonce == "" || value.IdentityPublicKey == "" || value.EphemeralPublicKey == "" || value.MembershipProof == "" || value.Signature == "" {
 		return errors.New("hello frame fields are invalid")
 	}
 	sentAt, err := time.Parse(time.RFC3339Nano, value.SentAt)
@@ -159,7 +159,7 @@ func AuthenticateHello(secret string, value Frame, protocolVersion string) ([]by
 		return nil, fmt.Errorf("encode peer identity transcript: %w", err)
 	}
 	actualSignature, err := hex.DecodeString(value.Signature)
-	if err != nil || !ed25519.Verify(ed25519.PublicKey(publicKey), append([]byte("relaya-identity-v2\x00"), fields...), actualSignature) {
+	if err != nil || !ed25519.Verify(ed25519.PublicKey(publicKey), append([]byte("suxuan-identity-v2\x00"), fields...), actualSignature) {
 		return nil, errors.New("peer identity signature is invalid")
 	}
 	return publicKey, nil
@@ -336,7 +336,7 @@ func (m *Manager) newHello(challenge string, ephemeral *ecdh.PrivateKey, secret 
 		return Frame{}, nil, err
 	}
 	value := Frame{
-		Magic:              "RelayA",
+		Magic:              "Suxuan",
 		Version:            m.config.ProtocolVersion,
 		Type:               "hello",
 		HubID:              m.config.HubID,
@@ -385,7 +385,7 @@ func DeriveSessionKey(secret string, shared []byte, initiator, responder, confir
 	if err != nil {
 		return nil, err
 	}
-	transcript := bytes.NewBufferString("relaya-session-v2\x00")
+	transcript := bytes.NewBufferString("suxuan-session-v2\x00")
 	for _, value := range []Frame{initiator, responder, confirmation} {
 		fields, err := value.signedHelloBytes()
 		if err != nil {

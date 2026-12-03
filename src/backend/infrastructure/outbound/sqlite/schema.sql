@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS devices (
 CREATE TABLE IF NOT EXISTS hubs (
     id TEXT PRIMARY KEY,
     device_id TEXT NOT NULL UNIQUE REFERENCES devices(id),
-    name TEXT NOT NULL DEFAULT 'RelayA',
+    name TEXT NOT NULL DEFAULT 'Suxuan',
     address TEXT NOT NULL DEFAULT '',
     port INTEGER NOT NULL DEFAULT 0,
     app_version TEXT NOT NULL,
@@ -234,7 +234,7 @@ CREATE TABLE IF NOT EXISTS inbound_acks (
 
 CREATE TABLE IF NOT EXISTS app_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
-    relaya_name TEXT NOT NULL DEFAULT 'RelayA',
+    suxuan_name TEXT NOT NULL DEFAULT 'Suxuan',
     default_agent_id TEXT,
     data_directory TEXT NOT NULL DEFAULT '',
     file_directory TEXT NOT NULL DEFAULT '',

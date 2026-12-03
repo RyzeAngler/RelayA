@@ -1,0 +1,292 @@
+const { randomUUID } = require("node:crypto");
+function studioFixtureRoutes({
+  studio,
+  route,
+  method,
+  body,
+  query,
+  send,
+  publish,
+  terminals,
+}) {
+  const prefix = "/api/studio/v1";
+  if (!route.startsWith(prefix)) return false;
+  const parts = route
+    .slice(prefix.length)
+    .split("/")
+    .filter(Boolean)
+    .map(decodeURIComponent);
+  if (parts[0] === "health")
+    return send({ status: "ok", service: "suxuan-studio" });
+  if (parts[0] === "agents" && parts[1] === "catalog")
+    return send({
+      agents: studio.catalog,
+      adapter_dirs: studio.adapter_dirs ?? [],
+      diagnostics: studio.diagnostics ?? [],
+    });
+  if (parts[0] === "agents" && parts[2] === "models")
+    return send({
+      agent_type: parts[1],
+      models: [],
+      default_model: "",
+      custom_allowed: true,
+      reasoning_efforts: [],
+      supports_fast_mode: false,
+      diagnostic: "",
+    });
+  if (parts[0] === "agents" && parts[2] === "config") {
+    return send(null, 410, "本机发现信息为只读");
+  }
+  if (parts[0] === "projects" && parts.length === 1) {
+    if (method === "POST") {
+      const value = {
+        id: randomUUID(),
+        ...body,
+        is_git_repo: false,
+        git_branch: "",
+        budget_limit_usd: 0,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      studio.projects.push(value);
+      publish("project.updated");
+      return send(value);
+    }
+    return send({ projects: studio.projects });
+  }
+  if (parts[0] === "projects" && parts.length === 2) {
+    const value = studio.projects.find((item) => item.id === parts[1]);
+    if (method === "PATCH") Object.assign(value, body);
+    if (method === "DELETE")
+      studio.projects = studio.projects.filter((item) => item !== value);
+    publish("project.updated");
+    return send(value);
+  }
+  if (parts[0] === "projects" && parts[2] === "rooms") {
+    if (method === "POST") {
+      const value = {
+        id: randomUUID(),
+        project_id: parts[1],
+        title: body.title,
+        max_handoff_hops: 2,
+        next_seq: 1,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      studio.rooms.push(value);
+      for (const member of body.agents ?? []) {
+        studio.agents.push({
+          ...studio.agents[0],
+          ...member,
+          id: randomUUID(),
+          room_id: value.id,
+          provider_session_id: "",
+          turn_status: "idle",
+        });
+      }
+      publish("room.updated");
+      return send(value);
+    }
+    return send({
+      rooms: studio.rooms.filter((item) => item.project_id === parts[1]),
+    });
+  }
+  if (parts[0] === "projects" && parts[2] === "consensus") {
+    if (method === "POST") {
+      const value = {
+        id: randomUUID(),
+        project_id: parts[1],
+        ...body,
+        revision: 1,
+        pinned: true,
+        updated_at: new Date().toISOString(),
+      };
+      studio.consensus.push(value);
+      publish("consensus.updated", { project_id: parts[1] });
+      return send(value);
+    }
+    return send({
+      items: studio.consensus.filter((item) => item.project_id === parts[1]),
+    });
+  }
+  if (parts[0] === "consensus") {
+    const value = studio.consensus.find((item) => item.id === parts[1]);
+    if (!value) return send(null, 404, "studio resource not found");
+    if (method === "DELETE")
+      studio.consensus = studio.consensus.filter((item) => item !== value);
+    if (method === "PATCH") {
+      if (body.revision !== value.revision)
+        return send(null, 409, "studio resource conflict");
+      Object.assign(value, body, {
+        revision: value.revision + 1,
+        updated_at: new Date().toISOString(),
+      });
+    }
+    publish("consensus.updated", { project_id: value.project_id });
+    return send(value);
+  }
+  if (parts[0] === "rooms" && parts.length === 2) {
+    const room = studio.rooms.find((item) => item.id === parts[1]);
+    if (method === "DELETE")
+      studio.rooms = studio.rooms.filter((item) => item !== room);
+    return send({
+      room,
+      agents: studio.agents.filter((item) => item.room_id === parts[1]),
+    });
+  }
+  if (parts[0] === "rooms" && parts[2] === "messages") {
+    if (method === "POST") {
+      const message = {
+        id: randomUUID(),
+        room_id: parts[1],
+        seq: studio.messages.length + 1,
+        sender_kind: "user",
+        sender_agent_id: "",
+        content_markdown: body.content_markdown,
+        no_file_edit_requested: body.no_file_edit_requested,
+        trace_steps: [],
+        touched_files: [],
+        conflict_alert: null,
+        git_diff_stat: "",
+        status: "completed",
+        created_at: new Date().toISOString(),
+      };
+      studio.messages.push(message);
+      publish("message.created", { room_id: parts[1] });
+      return send(message);
+    }
+    return send({
+      messages: studio.messages.filter((item) => item.room_id === parts[1]),
+    });
+  }
+  if (parts[0] === "rooms" && parts[2] === "agents") {
+    const value = {
+      ...studio.agents[0],
+      ...body,
+      id: randomUUID(),
+      room_id: parts[1],
+      provider_session_id: "",
+    };
+    studio.agents.push(value);
+    publish("agent.updated", { room_id: parts[1] });
+    return send(value);
+  }
+  if (parts[0] === "rooms" && parts[2] === "git-diff")
+    return send({
+      status: [" M src/api.ts"],
+      stat: "src/api.ts | 2 +-",
+      diff: "- old\n+ updated",
+      truncated: false,
+    });
+  if (parts[0] === "rooms" && parts[2] === "cancel") {
+    studio.agents.forEach((agent) => (agent.turn_status = "idle"));
+    publish("agent.updated", { room_id: parts[1] });
+    return send({ status: "cancelled" });
+  }
+  if (parts[0] === "terminals" && method === "DELETE") {
+    terminals.detach(parts[1]);
+    return send({ status: "closed" });
+  }
+  if (parts[0] === "room-agents") {
+    const agent = studio.agents.find((item) => item.id === parts[1]);
+    if (parts[2] === "terminal") {
+      if (!agent) return send(null, 404, "studio agent not found");
+      if (method === "POST") return send(terminals.open(agent));
+      if (method === "DELETE") {
+        terminals.close(agent.id);
+        return send({ status: "closed" });
+      }
+    }
+    if (method === "DELETE")
+      studio.agents = studio.agents.filter((item) => item !== agent);
+    if (parts[2] === "stop-turn") agent.turn_status = "idle";
+    if (parts[2] === "new-session") {
+      agent.provider_session_id = "";
+      agent.last_synced_seq = studio.messages.length;
+    }
+    publish("agent.updated", { room_id: agent?.room_id });
+    return send({ agent });
+  }
+  if (parts[0] === "background-services" && parts[1] === "discovered") {
+    if (method === "POST" && parts[3] === "terminate") {
+      const pid = Number(parts[2]);
+      if (!body?.confirmed)
+        return send(
+          null,
+          403,
+          "process termination requires explicit confirmation",
+        );
+      const entry = studio.discovered.find(
+        (item) =>
+          item.pid === pid &&
+          item.identity === body.identity &&
+          item.can_terminate,
+      );
+      if (!entry)
+        return send(null, 409, "process identity changed or is protected");
+      studio.discovered = studio.discovered.filter((item) => item !== entry);
+      return send({ pid });
+    }
+    return send({ processes: studio.discovered ?? [] });
+  }
+  if (parts[0] === "background-services" && parts.length === 1) {
+    if (method === "POST") {
+      const value = {
+        ...body,
+        id: randomUUID(),
+        status: "stopped",
+        pid: 0,
+        pgid: 0,
+        started_at: null,
+        last_error: "",
+        updated_at: new Date().toISOString(),
+      };
+      studio.services.push(value);
+      publish("background_service.updated");
+      return send(value);
+    }
+    return send({ services: studio.services });
+  }
+  if (parts[0] === "background-services") {
+    const service = studio.services.find((item) => item.id === parts[1]);
+    if (method === "DELETE")
+      studio.services = studio.services.filter((item) => item !== service);
+    if (parts[2]) {
+      service.status = parts[2] === "stop" ? "stopped" : "running";
+      service.pid = service.status === "running" ? 40123 : 0;
+    }
+    publish("background_service.updated");
+    return send(service);
+  }
+  if (parts[0] === "usage" && ["overview", "refresh"].includes(parts[1]))
+    return send({
+      agents: studio.summaries,
+      total_tokens: 330,
+      observed_at: new Date().toISOString(),
+    });
+  if (parts[0] === "usage" && parts[1] === "agents") {
+    if (parts[3] === "summary")
+      return send(
+        studio.summaries.find((item) => item.agent_type === parts[2]),
+      );
+    const kind = query.get("kind");
+    const items = ["tool", "mcp", "skill", "rule"].map((capability_kind) => ({
+      id: `${parts[2]}-${capability_kind}`,
+      agent_type: parts[2],
+      room_agent_id: `room-agent-${parts[2]}`,
+      capability_kind,
+      server_or_namespace: parts[2],
+      name: `${parts[2]}_${capability_kind}`,
+      call_count: 1,
+      duration_ms: 10,
+      estimated_tokens: 0,
+      estimated_tokens_known: false,
+    }));
+    return send({
+      agent_type: parts[2],
+      items: items.filter((item) => !kind || item.capability_kind === kind),
+    });
+  }
+  return send(null, 404);
+}
+module.exports = { studioFixtureRoutes };

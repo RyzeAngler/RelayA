@@ -1,0 +1,49 @@
+.path-picker-field {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+.path-picker-row,
+.path-picker-trigger {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+}
+.path-picker-row {
+  border-radius: 8px;
+  overflow: hidden;
+}
+.path-picker-trigger,
+.path-picker-clear {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 8px 10px;
+}
+.path-picker-trigger {
+  flex: 1;
+  gap: 8px;
+  text-align: left;
+}
+.path-picker-trigger svg,
+.path-picker-action {
+  flex-shrink: 0;
+}
+.path-picker-value {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.path-picker-action {
+  color: var(--muted);
+  font-size: 0.85em;
+}
+.path-picker-clear {
+  display: grid;
+  place-items: center;
+}
+.path-picker-trigger:focus-visible,
+.path-picker-clear:focus-visible {
+  outline-offset: -2px;
+}

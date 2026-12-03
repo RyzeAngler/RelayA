@@ -1,4 +1,4 @@
-/** Shared DTOs returned by the RelayA Desktop REST API. */
+/** Shared DTOs returned by the Suxuan Desktop REST API. */
 
 export type PresenceStatus = "online" | "offline";
 export type NetworkStatus = "connected" | "disconnected" | "degraded";
@@ -31,7 +31,7 @@ export interface ApiEnvelope<T> {
   details?: Array<{ field: string; reason: string }>;
 }
 
-export interface RelayAState {
+export interface SuxuanState {
   name: string;
   status: "online" | "offline";
   network_status: NetworkStatus;
@@ -53,7 +53,7 @@ export interface LocalNode {
     device_id: string;
     name: string;
   };
-  relaya: RelayAState;
+  suxuan: SuxuanState;
 }
 
 export interface TaskSummary {
@@ -162,7 +162,7 @@ export interface TeamMember {
   current_device: {
     device_id: string;
     name: string;
-    relaya_version: string;
+    suxuan_version: string;
   } | null;
   latency_ms: number | null;
   can_receive_tasks: boolean;
@@ -179,7 +179,7 @@ export interface TeamMemberDetail extends TeamMember {
     hostname: string;
     os: string;
     arch: string;
-    relaya: {
+    suxuan: {
       status: "online" | "offline";
       app_version: string;
       protocol_version: string;
@@ -209,7 +209,7 @@ export interface SettingsData {
     display_name: string;
     avatar_url: string | null;
   };
-  relaya: RelayAState;
+  suxuan: SuxuanState;
   default_agent_id: string | null;
   default_agent_type: AgentType | null;
   storage: {
@@ -293,7 +293,7 @@ export interface AgentDetectionData {
 
 export interface SettingsPatch {
   profile?: { display_name?: string };
-  relaya?: { name?: string };
+  suxuan?: { name?: string };
   default_agent_id?: string;
   storage?: Partial<SettingsData["storage"]>;
   notifications?: Partial<SettingsData["notifications"]>;

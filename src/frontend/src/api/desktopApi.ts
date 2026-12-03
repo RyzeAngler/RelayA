@@ -120,6 +120,22 @@ export const desktopApi = {
       idempotencyKey: `desktop-task-execute-${taskId}-${revision}`,
     }),
 
+  acceptAndExecuteTask: (
+    taskId: string,
+    agentId: string,
+    localProjectPath: string,
+    revision: number,
+  ) =>
+    requestJson<TaskDetail>(
+      `/tasks/${encodeURIComponent(taskId)}/accept-and-execute`,
+      {
+        method: "POST",
+        body: { agent_id: agentId, local_project_path: localProjectPath },
+        revision,
+        idempotencyKey: `desktop-task-accept-and-execute-${taskId}-${revision}`,
+      },
+    ),
+
   cancelTask: (taskId: string) =>
     requestJson<TaskDetail>(`/tasks/${encodeURIComponent(taskId)}/cancel`, {
       method: "POST",

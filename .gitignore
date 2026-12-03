@@ -17,7 +17,8 @@ node_modules/
 dist/
 coverage/
 *.tsbuildinfo
-desktop/resources/
+desktop/resources/*
+!desktop/resources/icons/
 npm-debug.log*
 
 # Local configuration

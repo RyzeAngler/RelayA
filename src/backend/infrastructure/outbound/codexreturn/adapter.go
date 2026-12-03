@@ -50,7 +50,7 @@ type QueuedSubmission struct {
 // DefaultNotificationText renders the standard fixed notification queued to Codex.
 func DefaultNotificationText(request Request) string {
 	return fmt.Sprintf(
-		"RelayA 任务 %s 已结束，结果版本 %d。\n请通过 RelayA 读取该任务结果，并依据原任务要求继续处理。\n通知标识：%s",
+		"Suxuan 任务 %s 已结束，结果版本 %d。\n请通过 Suxuan 读取该任务结果，并依据原任务要求继续处理。\n通知标识：%s",
 		request.TaskID, request.Revision, request.NotificationID,
 	)
 }

@@ -10,18 +10,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/domain/agent"
-	"github.com/relaya/relaya/src/backend/domain/artifact"
-	"github.com/relaya/relaya/src/backend/domain/contextbundle"
-	"github.com/relaya/relaya/src/backend/domain/event"
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/domain/profile"
-	"github.com/relaya/relaya/src/backend/domain/task"
-	"github.com/relaya/relaya/src/backend/domain/wire"
-	"github.com/relaya/relaya/src/backend/infrastructure/outbound/filestore"
-	"github.com/relaya/relaya/src/backend/infrastructure/outbound/sqlite"
-	"github.com/relaya/relaya/src/backend/platform/eventbus"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/domain/agent"
+	"github.com/suxuan/suxuan/src/backend/domain/artifact"
+	"github.com/suxuan/suxuan/src/backend/domain/contextbundle"
+	"github.com/suxuan/suxuan/src/backend/domain/event"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/profile"
+	"github.com/suxuan/suxuan/src/backend/domain/task"
+	"github.com/suxuan/suxuan/src/backend/domain/wire"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/outbound/filestore"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/outbound/sqlite"
+	"github.com/suxuan/suxuan/src/backend/platform/eventbus"
 )
 
 type wireTestClock struct{ now time.Time }
@@ -359,7 +359,7 @@ func TestArtifactTransferWritesChunksAndVerifiesHash(t *testing.T) {
 	sourceDir := t.TempDir()
 	targetDir := t.TempDir()
 	sourcePath := filepath.Join(sourceDir, "input.txt")
-	content := []byte("RelayA artifact transfer with durable chunks")
+	content := []byte("Suxuan artifact transfer with durable chunks")
 	if err := os.WriteFile(sourcePath, content, 0o600); err != nil {
 		t.Fatalf("write source artifact: %v", err)
 	}
@@ -544,7 +544,7 @@ func (t *retryingTransport) Messages() <-chan wire.Envelope { return t.messages 
 
 func openWireTestStore(t *testing.T, _ string) *sqlite.Store {
 	t.Helper()
-	store, err := sqlite.Open(filepath.Join(t.TempDir(), "relaya.db"))
+	store, err := sqlite.Open(filepath.Join(t.TempDir(), "hub.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -563,7 +563,7 @@ func insertWireProfile(t *testing.T, ctx context.Context, store *sqlite.Store, p
 	if err := store.UpsertDevice(ctx, profile.Device{ID: deviceID, PersonID: personID, Name: "desktop", Hostname: "localhost", OS: "darwin", Arch: "arm64", CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatalf("upsert device: %v", err)
 	}
-	if err := store.UpsertHub(ctx, profile.Hub{ID: hubID, DeviceID: deviceID, Name: "RelayA", Address: "127.0.0.1", Port: 39192, AppVersion: "test", ProtocolVersion: "1", Status: "online", UpdatedAt: now}); err != nil {
+	if err := store.UpsertHub(ctx, profile.Hub{ID: hubID, DeviceID: deviceID, Name: "Suxuan", Address: "127.0.0.1", Port: 39192, AppVersion: "test", ProtocolVersion: "1", Status: "online", UpdatedAt: now}); err != nil {
 		t.Fatalf("upsert hub: %v", err)
 	}
 }

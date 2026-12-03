@@ -94,6 +94,8 @@
   right: 12px;
 }
 .scope-select {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
   box-shadow: var(--shadow-control);
   border-radius: 13px;
   min-width: 130px;
@@ -109,11 +111,11 @@
 }
 .field > input {
   width: 100%;
-  border: 0;
-  background: var(--surface);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
   box-shadow: var(--shadow-inset);
-  border-radius: 12px;
-  padding: 11px 14px;
+  border-radius: var(--radius-control);
+  padding: 10px 14px;
 }
 .directory-control {
   display: flex;
@@ -141,7 +143,7 @@
   padding: 4px 10px;
   font-size: 13px;
   line-height: 1.4;
-  background: #dedee2;
+  background: var(--surface-2);
   color: var(--muted);
   white-space: nowrap;
 }
@@ -185,7 +187,8 @@
   width: 40px;
   height: 40px;
   border-radius: 50%;
-  background: linear-gradient(145deg, #f6f6f6, #dedede);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
   box-shadow: var(--shadow-control);
   color: var(--text);
   overflow: hidden;
@@ -229,11 +232,10 @@
 .menu {
   min-width: 180px;
   padding: 7px;
-  background: #ececec;
-  border-radius: 15px;
-  box-shadow:
-    -3px -3px 9px #ffffffaa,
-    8px 12px 35px #30354125;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.24);
   transform-origin: var(--transform-origin);
   transition:
     transform 160ms var(--ease-out),
@@ -254,7 +256,7 @@
   outline-offset: -2px;
 }
 .menu-item[data-highlighted] {
-  background: #ddd9e3;
+  background: var(--active);
 }
 .menu-item[data-disabled] {
   opacity: 0.45;
@@ -306,11 +308,9 @@
   overflow-y: auto;
   background: var(--surface);
   color: var(--text);
-  border-radius: 24px;
+  border-radius: 16px;
   padding: 28px;
-  box-shadow:
-    0 24px 80px #30354135,
-    inset 1px 1px 1px #ffffffaa;
+  box-shadow: 0 24px 64px rgb(0 0 0 / 0.32);
   transition:
     transform 240ms var(--ease-out),
     opacity 180ms var(--ease-out);
@@ -352,11 +352,11 @@
   max-width: 440px;
 }
 .app-toast[data-sonner-toast] {
-  background: #ededed;
+  background: var(--surface);
   color: var(--text);
-  border: 1px solid #ffffff80;
-  border-radius: 14px;
-  box-shadow: 4px 8px 25px #30354125;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.24);
   font-family: var(--font);
   font-size: 14px;
 }
@@ -366,10 +366,10 @@
     transform: translateY(-1px);
   }
   .button-ghost:hover {
-    background: #dddddf;
+    background: var(--hover);
   }
   .menu-item:hover {
-    background: #dedbe3;
+    background: var(--hover);
   }
 }
 @media (pointer: coarse) {

@@ -1,0 +1,92 @@
+[
+  {
+    "input": "",
+    "single": "^\"^\"",
+    "double": "^^^\"^^^\""
+  },
+  {
+    "input": "simple",
+    "single": "^\"simple^\"",
+    "double": "^^^\"simple^^^\""
+  },
+  {
+    "input": "a value with spaces",
+    "single": "^\"a^ value^ with^ spaces^\"",
+    "double": "^^^\"a^^^ value^^^ with^^^ spaces^^^\""
+  },
+  {
+    "input": "\"f\"",
+    "single": "^\"\\^\"f\\^\"^\"",
+    "double": "^^^\"\\^^^\"f\\^^^\"^^^\""
+  },
+  {
+    "input": "quote\"&echo injected",
+    "single": "^\"quote\\^\"^&echo^ injected^\"",
+    "double": "^^^\"quote\\^^^\"^^^&echo^^^ injected^^^\""
+  },
+  {
+    "input": "%PATH%",
+    "single": "^\"^%PATH^%^\"",
+    "double": "^^^\"^^^%PATH^^^%^^^\""
+  },
+  {
+    "input": "%SUXUAN_ESCAPE_PROBE%",
+    "single": "^\"^%SUXUAN_ESCAPE_PROBE^%^\"",
+    "double": "^^^\"^^^%SUXUAN_ESCAPE_PROBE^^^%^^^\""
+  },
+  {
+    "input": "!PATH!",
+    "single": "^\"^!PATH^!^\"",
+    "double": "^^^\"^^^!PATH^^^!^^^\""
+  },
+  {
+    "input": "^caret",
+    "single": "^\"^^caret^\"",
+    "double": "^^^\"^^^^caret^^^\""
+  },
+  {
+    "input": "a&b|c<d>e",
+    "single": "^\"a^&b^|c^<d^>e^\"",
+    "double": "^^^\"a^^^&b^^^|c^^^<d^^^>e^^^\""
+  },
+  {
+    "input": "(foo)[bar]",
+    "single": "^\"^(foo^)^[bar^]^\"",
+    "double": "^^^\"^^^(foo^^^)^^^[bar^^^]^^^\""
+  },
+  {
+    "input": "comma, semicolon;",
+    "single": "^\"comma^,^ semicolon^;^\"",
+    "double": "^^^\"comma^^^,^^^ semicolon^^^;^^^\""
+  },
+  {
+    "input": "C:\\space path\\",
+    "single": "^\"C:\\space^ path\\\\^\"",
+    "double": "^^^\"C:\\space^^^ path\\\\^^^\""
+  },
+  {
+    "input": "\\\"",
+    "single": "^\"\\\\\\^\"^\"",
+    "double": "^^^\"\\\\\\^^^\"^^^\""
+  },
+  {
+    "input": "\"(foo|bar>baz|foz)\"",
+    "single": "^\"\\^\"^(foo^|bar^>baz^|foz^)\\^\"^\"",
+    "double": "^^^\"\\^^^\"^^^(foo^^^|bar^^^>baz^^^|foz^^^)\\^^^\"^^^\""
+  },
+  {
+    "input": "Unicode 中文🙂",
+    "single": "^\"Unicode^ 中文🙂^\"",
+    "double": "^^^\"Unicode^^^ 中文🙂^^^\""
+  },
+  {
+    "input": "--model",
+    "single": "^\"--model^\"",
+    "double": "^^^\"--model^^^\""
+  },
+  {
+    "input": "foo*?`",
+    "single": "^\"foo^*^?^`^\"",
+    "double": "^^^\"foo^^^*^^^?^^^`^^^\""
+  }
+]

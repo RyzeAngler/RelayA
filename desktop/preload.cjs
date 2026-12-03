@@ -1,11 +1,18 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
-const tokenArgument = process.argv.find((value) => value.startsWith("--relaya-api-token="));
-const apiToken = tokenArgument ? tokenArgument.slice("--relaya-api-token=".length) : "";
-
-contextBridge.exposeInMainWorld("relayaDesktop", {
+contextBridge.exposeInMainWorld("suxuanDesktop", {
   packaged: !process.defaultApp,
-  selectProjectDirectory: () => ipcRenderer.invoke("relaya:select-project-directory"),
+  selectDirectory: (options) => ipcRenderer.invoke("suxuan:select-directory", options),
+  selectFile: (options) => ipcRenderer.invoke("suxuan:select-file", options),
+  openAdapterDirectory: () => ipcRenderer.invoke("suxuan:open-adapter-directory"),
+  services: {
+    getState: () => ipcRenderer.invoke("suxuan:services:get-state"),
+    restart: (name) => ipcRenderer.invoke("suxuan:services:restart", name),
+    onStateChange: (callback) => {
+      if (typeof callback !== "function") throw new TypeError("callback must be a function");
+      const listener = (_event, state) => callback(state);
+      ipcRenderer.on("suxuan:services:state-change", listener);
+      return () => ipcRenderer.removeListener("suxuan:services:state-change", listener);
+    },
+  },
 });
-
-contextBridge.exposeInMainWorld("__RELAYA_API_TOKEN__", apiToken);

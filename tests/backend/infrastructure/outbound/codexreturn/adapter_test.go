@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/relaya/relaya/src/backend/infrastructure/outbound/codexreturn"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/outbound/codexreturn"
 )
 
 const testThread = "019a7b01-1234-7123-8123-123456789abc"
@@ -63,7 +63,7 @@ func (s *protocolServer) serve(w http.ResponseWriter, r *http.Request) {
 		switch request.Method {
 		case "initialize":
 			reply(connection, request.ID, map[string]string{
-				"userAgent": "relaya_return/0.154.0 (Mac OS; arm64)", "codexHome": "/test/codex-home",
+				"userAgent": "suxuan_return/0.154.0 (Mac OS; arm64)", "codexHome": "/test/codex-home",
 			})
 		case "initialized":
 		case "thread/queue/list":
@@ -176,7 +176,7 @@ func TestEnqueueIdleBusyInterruptedAndUnloadedNeverControlRuntime(t *testing.T) 
 				t.Fatal("experimental queue API was not opted in")
 			}
 			clientInfo := initialization["clientInfo"].(map[string]any)
-			if clientInfo["name"] != "codex-backend" || clientInfo["title"] != "RelayA return" {
+			if clientInfo["name"] != "codex-backend" || clientInfo["title"] != "Suxuan return" {
 				t.Fatalf("initialization must preserve server originator: %s", inputs[0])
 			}
 			var add map[string]any
@@ -185,7 +185,7 @@ func TestEnqueueIdleBusyInterruptedAndUnloadedNeverControlRuntime(t *testing.T) 
 				t.Fatalf("queue routing = %s", inputs[6])
 			}
 			input := add["input"].([]any)
-			wantText := "RelayA 任务 task-1 已结束，结果版本 2。\n请通过 RelayA 读取该任务结果，并依据原任务要求继续处理。\n通知标识：notification-1"
+			wantText := "Suxuan 任务 task-1 已结束，结果版本 2。\n请通过 Suxuan 读取该任务结果，并依据原任务要求继续处理。\n通知标识：notification-1"
 			if len(input) != 1 || input[0].(map[string]any)["text"] != wantText {
 				t.Fatalf("notification = %s", inputs[6])
 			}
@@ -227,11 +227,11 @@ func TestCheckCapabilitiesAndServerIdentity(t *testing.T) {
 				if r.Method != "initialize" {
 					return false
 				}
-				home, agent := "/test/codex-home", "relaya_return/0.154.0"
+				home, agent := "/test/codex-home", "suxuan_return/0.154.0"
 				if field == "home" {
 					home = "/wrong/home"
 				} else {
-					agent = "relaya_return/0.154.01"
+					agent = "suxuan_return/0.154.01"
 				}
 				reply(c, r.ID, map[string]string{"codexHome": home, "userAgent": agent})
 				return true

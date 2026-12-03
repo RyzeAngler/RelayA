@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/domain/profile"
-	"github.com/relaya/relaya/src/backend/platform/lan"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/domain/profile"
+	"github.com/suxuan/suxuan/src/backend/platform/lan"
 )
 
 // ConnectionManager adapts *lan.Manager to application.ConnectionManager.

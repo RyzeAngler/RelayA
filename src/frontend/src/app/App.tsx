@@ -1,60 +1,32 @@
-import {
-  Component,
-  Suspense,
-  lazy,
-  useEffect,
-  useState,
-  type ErrorInfo,
-  type ReactNode,
-} from "react";
-import { Menu } from "@base-ui/react/menu";
+import { useState, useEffect } from "react";
 import { Tooltip } from "@base-ui/react/tooltip";
-import { useQuery } from "@tanstack/react-query";
-import { Network, Settings, Sparkles } from "lucide-react";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { Toaster } from "sonner";
 import { useShallow } from "zustand/react/shallow";
 import { queries, useEventSync } from "../api/queries";
-import {
-  Avatar,
-  Badge,
-  Button,
-  Confirm,
-  EmptyState,
-  Loading,
-} from "../components/ui";
-import { TasksPage } from "../features/tasks/TasksPage";
+import { studioQueries } from "../api/studioQueries";
+import { useStudioEventSync } from "../api/studioEventStream";
+import { useDesktopServices } from "../api/useDesktopServices";
+import { Confirm } from "../components/ui";
 import {
   useWorkspace,
   type NetworkCenter,
   type Page,
 } from "../state/workspace";
-
-const TeamPage = lazy(() =>
-  import("../features/team/TeamPage").then((module) => ({
-    default: module.TeamPage,
-  })),
-);
-const AgentsPage = lazy(() =>
-  import("../features/agents/AgentsPage").then((module) => ({
-    default: module.AgentsPage,
-  })),
-);
-const SettingsPage = lazy(() =>
-  import("../features/settings/SettingsPage").then((module) => ({
-    default: module.SettingsPage,
-  })),
-);
-const NetworkDialog = lazy(() =>
-  import("../features/network/NetworkDialog").then((module) => ({
-    default: module.NetworkDialog,
-  })),
-);
-const navigation: { page: Page; label: string }[] = [
-  { page: "tasks", label: "任务" },
-  { page: "team", label: "组织" },
-  { page: "agents", label: "智能体" },
-];
-type Destination = { page: Page; taskId?: string };
+import { AppHeader } from "./AppHeader";
+import { ServiceBanner } from "./ServiceBanner";
+import { WorkspaceSidebar, workspaceEntries } from "./WorkspaceSidebar";
+import { CommandPalette, type WorkspaceCommand } from "./CommandPalette";
+import { useWorkspaceShortcuts } from "./useWorkspaceShortcuts";
+import { WorkspaceContent } from "./WorkspaceContent";
+import { useStudioWorkspace } from "../state/studioWorkspace";
+import { ProjectSidebar } from "../features/studio/ProjectSidebar";
+import { LoadProjectDialog } from "../features/studio/ProjectDialogs";
+import {
+  StudioHeaderActions,
+  StudioHeaderTitle,
+} from "../features/studio/StudioHeader";
+type Destination = { page: Page; taskId?: string; select?: () => void };
 
 export function App() {
   const { page, navigate, settingsDirty, openTask, setSettingsDirty } =
@@ -67,171 +39,221 @@ export function App() {
         setSettingsDirty: state.setSettingsDirty,
       })),
     );
-  const node = useQuery(queries.node());
-  const isLiveSync = useEventSync();
+  const services = useDesktopServices();
+  const hubReady = services.state.hub.status === "ready";
+  const studioReady = services.state.studio.status === "ready";
+  const projects = useQuery({
+    ...studioQueries.projects(),
+    enabled: studioReady,
+  });
+  const projectList = projects.data?.projects ?? [];
+  const projectRooms = useQueries({
+    queries: projectList.map((project) => studioQueries.rooms(project.id)),
+  });
+  const terminalOpen = useStudioWorkspace((state) => state.mode === "terminal");
+  const collapseQuery = terminalOpen
+    ? "(max-width: 900px)"
+    : "(max-width: 620px)";
+  const [narrow, setNarrow] = useState(
+    () => window.matchMedia(collapseQuery).matches,
+  );
+  useEffect(() => {
+    const query = window.matchMedia(collapseQuery);
+    const resize = () => setNarrow(query.matches);
+    resize();
+    query.addEventListener("change", resize);
+    return () => query.removeEventListener("change", resize);
+  }, [collapseQuery]);
+  const [wideCollapsed, setWideCollapsed] = useState(false);
+  const [compactCollapsed, setCompactCollapsed] = useState(true);
+  const compactSession = narrow && page === "studio";
+  const collapsed = compactSession ? compactCollapsed : wideCollapsed;
+  const setCollapsed = compactSession ? setCompactCollapsed : setWideCollapsed;
+  const [treeSearch, setTreeSearch] = useState("");
+  const [palette, setPalette] = useState(false);
+  const [openingProject, setOpeningProject] = useState(false);
+  const node = useQuery({ ...queries.node(), enabled: hubReady });
+  const health = useQuery({ ...studioQueries.health(), enabled: studioReady });
+  useEventSync();
+  useStudioEventSync();
   const [network, setNetwork] = useState<NetworkCenter | null>(null);
-  const [networkLoaded, setNetworkLoaded] = useState(false);
   const [pendingNavigation, setPendingNavigation] =
     useState<Destination | null>(null);
   const showNetwork = (center: NetworkCenter) => {
-    setNetworkLoaded(true);
-    setNetwork(center);
+    requestNavigation({ page: "network", select: () => setNetwork(center) });
   };
   const go = (destination: Destination) => {
     if (destination.taskId) openTask(destination.taskId);
     else navigate(destination.page);
-    window.scrollTo({ top: 0 });
+    destination.select?.();
+    document.getElementById("main-content")?.scrollTo?.({ top: 0 });
   };
   const requestNavigation = (destination: Destination) => {
-    if (destination.page === page && !destination.taskId) return;
+    if (destination.page === page && !destination.taskId && !destination.select)
+      return;
     if (settingsDirty) setPendingNavigation(destination);
     else go(destination);
   };
-  useEffect(() => {
-    const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (useWorkspace.getState().settingsDirty) event.preventDefault();
-    };
-    const pointer = () => {
-      document.documentElement.dataset.input = "pointer";
-    };
-    const keyboard = (event: KeyboardEvent) => {
-      if (
-        event.key === "Tab" ||
-        event.key === "Enter" ||
-        event.key === "Escape"
-      )
-        document.documentElement.dataset.input = "keyboard";
-    };
-    window.addEventListener("beforeunload", beforeUnload);
-    window.addEventListener("pointerdown", pointer);
-    window.addEventListener("keydown", keyboard);
-    return () => {
-      window.removeEventListener("beforeunload", beforeUnload);
-      window.removeEventListener("pointerdown", pointer);
-      window.removeEventListener("keydown", keyboard);
-    };
-  }, []);
+  useWorkspaceShortcuts(setPalette, setCollapsed);
+  const selectSession = (projectID: string, roomID = "") => {
+    requestNavigation({
+      page: "studio",
+      select: () => {
+        const state = useStudioWorkspace.getState();
+        if (state.projectID !== projectID) state.selectProject(projectID);
+        if (roomID) state.selectRoom(roomID);
+      },
+    });
+  };
+  const beginCreate = (projectID?: string) => {
+    const chosen =
+      projectID ||
+      useStudioWorkspace.getState().projectID ||
+      projectList[0]?.id;
+    requestNavigation({
+      page: "studio",
+      select: () => useStudioWorkspace.getState().startRoom(chosen ?? ""),
+    });
+  };
+  const commands: WorkspaceCommand[] = [
+    { id: "new", label: "新建会话", run: () => beginCreate() },
+    { id: "open", label: "添加项目", run: () => setOpeningProject(true) },
+    ...workspaceEntries.map(({ page: target, label }) => ({
+      id: target,
+      label,
+      run: () => requestNavigation({ page: target }),
+    })),
+    ...projectList.flatMap((project, index) =>
+      (projectRooms[index]?.data?.rooms ?? []).map((room) => ({
+        id: room.id,
+        label: room.title,
+        hint: project.name,
+        run: () => selectSession(project.id, room.id),
+      })),
+    ),
+  ];
+  const localPage = ["studio", "agents", "monitor"].includes(page);
+  const requiredService = localPage
+    ? services.state.studio
+    : services.state.hub;
   return (
     <Tooltip.Provider delay={500}>
-      <div className="app-shell">
+      <div className="app-shell v3-shell">
         <a className="skip-link" href="#main-content">
           跳转到内容
         </a>
-        <header className="app-header surface">
-          <button
-            className="brand"
-            type="button"
-            onClick={() => requestNavigation({ page: "tasks" })}
-            aria-label="RelayA 任务主页"
-          >
-            <Sparkles size={29} strokeWidth={1.9} />
-            <span>RelayA</span>
-          </button>
-          <nav className="main-navigation" aria-label="主导航">
-            {navigation.map((item) => (
-              <button
-                key={item.page}
-                type="button"
-                className={page === item.page ? "active" : ""}
-                aria-current={page === item.page ? "page" : undefined}
-                onClick={() => requestNavigation({ page: item.page })}
-              >
-                {item.label}
-              </button>
-            ))}
-          </nav>
-          <div className="header-account">
-            <span
-              className="service-status"
-              title={
-                node.isError
-                  ? "本机连接异常"
-                  : isLiveSync
-                    ? "实时同步"
-                    : "轮询同步"
+        <div className="v3-workspace">
+          {!collapsed && (
+            <WorkspaceSidebar
+              page={page}
+              hub={
+                services.state.hub.status === "failed" || node.isError
+                  ? "failed"
+                  : hubReady && node.data
+                    ? "ready"
+                    : "connecting"
               }
+              studio={
+                services.state.studio.status === "failed" || health.isError
+                  ? "failed"
+                  : studioReady && health.data
+                    ? "ready"
+                    : "connecting"
+              }
+              onNavigate={(target) => requestNavigation({ page: target })}
+              onNew={() => beginCreate()}
+              onOpen={() => setOpeningProject(true)}
+              onPalette={() => setPalette(true)}
+              search={treeSearch}
+              onSearch={setTreeSearch}
             >
-              <Badge
-                tone={node.isError ? "red" : node.data ? "green" : "neutral"}
-              >
-                {node.isError ? "连接异常" : node.data ? "本机在线" : "连接中"}
-              </Badge>
-            </span>
-            <Menu.Root>
-              <Menu.Trigger className="profile-trigger" aria-label="账户菜单">
-                <Avatar
-                  name={node.data?.person.display_name ?? ""}
-                  src={node.data?.person.avatar_url}
-                  size="small"
-                />
-              </Menu.Trigger>
-              <Menu.Portal>
-                <Menu.Positioner
-                  sideOffset={12}
-                  align="end"
-                  className="menu-positioner"
+              <ProjectSidebar
+                projects={projectList}
+                onSelect={selectSession}
+                search={treeSearch.trim().toLocaleLowerCase()}
+              />
+              {projects.isError && (
+                <button
+                  type="button"
+                  className="v3-nav-item"
+                  onClick={() => void projects.refetch()}
                 >
-                  <Menu.Popup className="menu account-menu">
-                    <div className="menu-profile">
-                      <strong>
-                        {node.data?.person.display_name || "本机身份"}
-                      </strong>
-                      <small>{node.data?.device.name || "RelayA"}</small>
-                    </div>
-                    <Menu.Item
-                      className="menu-item"
-                      disabled={!node.data?.person.person_id}
-                      onClick={() => {
-                        if (node.data)
-                          showNetwork({
-                            kind: "person",
-                            id: node.data.person.person_id,
-                          });
-                      }}
-                    >
-                      <Network size={17} />
-                      我的协作网络
-                    </Menu.Item>
-                    <Menu.Item
-                      className="menu-item"
-                      onClick={() => requestNavigation({ page: "settings" })}
-                    >
-                      <Settings size={17} />
-                      设置
-                    </Menu.Item>
-                  </Menu.Popup>
-                </Menu.Positioner>
-              </Menu.Portal>
-            </Menu.Root>
-          </div>
-        </header>
-        <main id="main-content" className="main-content">
-          <AppBoundary>
-            <Suspense fallback={<Loading />}>
-              {page === "tasks" ? (
-                <TasksPage onNetwork={showNetwork} />
-              ) : page === "team" ? (
-                <TeamPage onNetwork={showNetwork} />
-              ) : page === "agents" ? (
-                <AgentsPage />
-              ) : (
-                <SettingsPage
-                  onNavigate={(page) => requestNavigation({ page })}
-                />
+                  项目列表加载失败，重试
+                </button>
               )}
-            </Suspense>
-          </AppBoundary>
-        </main>
-        {networkLoaded && (
-          <Suspense fallback={<Loading label="正在打开协作网络" />}>
-            <NetworkDialog
-              center={network}
-              onClose={() => setNetwork(null)}
-              onOpenTask={(taskId) =>
-                requestNavigation({ page: "tasks", taskId })
+            </WorkspaceSidebar>
+          )}
+          <div className="v3-content">
+            <AppHeader
+              collapsed={collapsed}
+              toggleSidebar={() => setCollapsed(!collapsed)}
+              center={
+                page === "studio" && studioReady ? (
+                  <StudioHeaderTitle />
+                ) : (
+                  (workspaceEntries.find(({ page: target }) => target === page)
+                    ?.label ?? (localPage ? "工作台" : "跨机协作"))
+                )
+              }
+              actions={
+                page === "studio" && studioReady ? (
+                  <StudioHeaderActions />
+                ) : undefined
               }
             />
-          </Suspense>
+            {services.state.hub.status === "failed" && localPage && (
+              <ServiceBanner
+                service={services.state.hub}
+                name="Hub"
+                restart={() => services.restart("hub")}
+              />
+            )}
+            {services.state.studio.status === "failed" && !localPage && (
+              <ServiceBanner
+                service={services.state.studio}
+                name="Studio"
+                restart={() => services.restart("studio")}
+              />
+            )}
+            <main
+              id="main-content"
+              className={`main-content ${localPage ? "studio-main-content" : ""}`}
+            >
+              <WorkspaceContent
+                page={page}
+                service={requiredService}
+                desktopServices={services}
+                localPage={localPage}
+                restart={() => services.restart(localPage ? "studio" : "hub")}
+                onNetwork={showNetwork}
+                networkCenter={network}
+                onOpenTask={(taskId) =>
+                  requestNavigation({ page: "tasks", taskId })
+                }
+                onOpenProject={() => setOpeningProject(true)}
+                onNavigate={(page) =>
+                  requestNavigation({
+                    page,
+                    select:
+                      page === "network" ? () => setNetwork(null) : undefined,
+                  })
+                }
+              />
+            </main>
+          </div>
+        </div>
+        {palette && (
+          <CommandPalette commands={commands} close={() => setPalette(false)} />
+        )}
+        {openingProject && (
+          <LoadProjectDialog
+            onClose={() => setOpeningProject(false)}
+            onCreated={(project) => {
+              if (useStudioWorkspace.getState().newProject !== null)
+                beginCreate(project.id);
+              else selectSession(project.id);
+            }}
+          />
         )}
         <Confirm
           open={pendingNavigation !== null}
@@ -247,37 +269,18 @@ export function App() {
             }
           }}
         />
-        <Toaster
-          position="bottom-center"
-          closeButton
-          toastOptions={{ className: "app-toast", duration: 4000 }}
-        />
+        <WorkspaceToaster />
       </div>
     </Tooltip.Provider>
   );
 }
 
-class AppBoundary extends Component<
-  { children: ReactNode },
-  { error: boolean }
-> {
-  state = { error: false };
-  static getDerivedStateFromError() {
-    return { error: true };
-  }
-  componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error("RelayA rendering failed", error, info.componentStack);
-  }
-  render() {
-    return this.state.error ? (
-      <EmptyState
-        title="页面暂时无法显示"
-        action={
-          <Button onClick={() => window.location.reload()}>重新加载</Button>
-        }
-      />
-    ) : (
-      this.props.children
-    );
-  }
+function WorkspaceToaster() {
+  return (
+    <Toaster
+      position="bottom-center"
+      closeButton
+      toastOptions={{ className: "app-toast", duration: 4000 }}
+    />
+  );
 }

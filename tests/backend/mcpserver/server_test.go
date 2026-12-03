@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/relaya/relaya/src/backend/mcpserver"
+	"github.com/suxuan/suxuan/src/backend/mcpserver"
 )
 
 type recordingHub struct {
@@ -21,7 +21,7 @@ func (h *recordingHub) Call(_ context.Context, method string, _ any, result any)
 	h.mu.Lock()
 	h.methods = append(h.methods, method)
 	h.mu.Unlock()
-	return json.Unmarshal([]byte(`{"person":{"person_id":"person-local"},"device":{"device_id":"device-local"},"relaya":{"hub_id":"hub-local"}}`), result)
+	return json.Unmarshal([]byte(`{"person":{"person_id":"person-local"},"device":{"device_id":"device-local"},"suxuan":{"hub_id":"hub-local"}}`), result)
 }
 
 func (h *recordingHub) called(method string) bool {

@@ -3,8 +3,8 @@ package restapi
 import (
 	"context"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
 )
 
 // DesktopFacade is the narrow application boundary required by the Desktop
@@ -18,6 +18,7 @@ type DesktopFacade interface {
 	Task(context.Context, string, bool) (application.TaskDetailView, error)
 	DecideTask(context.Context, identity.TaskID, application.TaskDecision) (application.TaskDetailView, error)
 	ExecuteTask(context.Context, identity.TaskID, identity.AgentID, string, uint64) (application.TaskDetailView, error)
+	AcceptAndExecuteTask(context.Context, identity.TaskID, identity.AgentID, string, uint64) (application.TaskDetailView, error)
 	CancelTask(context.Context, identity.TaskID) (application.TaskDetailView, error)
 	LocalAgents(context.Context, string, bool) ([]application.LocalAgentView, error)
 	LocalAgent(context.Context, string) (application.LocalAgentView, error)

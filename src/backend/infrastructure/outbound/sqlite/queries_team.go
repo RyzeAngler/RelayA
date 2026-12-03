@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
 )
 
 func (s *Store) ListTeamMembers(ctx context.Context, filter application.TeamMemberFilter) (application.TeamMemberPage, error) {
@@ -153,7 +153,7 @@ func (s *Store) GetTeamMember(ctx context.Context, personID identity.PersonID) (
 		value.Devices = append(value.Devices, device)
 	}
 	sort.SliceStable(value.Devices, func(i, j int) bool {
-		return value.Devices[i].RelayA != nil && value.Devices[i].RelayA.Status == "online" && (value.Devices[j].RelayA == nil || value.Devices[j].RelayA.Status != "online")
+		return value.Devices[i].Suxuan != nil && value.Devices[i].Suxuan.Status == "online" && (value.Devices[j].Suxuan == nil || value.Devices[j].Suxuan.Status != "online")
 	})
 	if len(value.Devices) > 0 {
 		value.CurrentDevice = &value.Devices[0]
@@ -182,28 +182,28 @@ func (s *Store) getTeamDevice(ctx context.Context, deviceID string) (application
 		return value, err
 	}
 	if hubID.Valid {
-		value.RelayAVersion = appVersion.String
-		value.RelayA = &application.RelayAState{HubID: hubID.String, Name: hubName.String, Status: status.String, NetworkStatus: networkStatus.String, LatencyMS: int(latency.Int64), ListenAddress: joinAddress(address.String, int(port.Int64)), AppVersion: appVersion.String, ProtocolVersion: protocolVersion.String}
+		value.SuxuanVersion = appVersion.String
+		value.Suxuan = &application.SuxuanState{HubID: hubID.String, Name: hubName.String, Status: status.String, NetworkStatus: networkStatus.String, LatencyMS: int(latency.Int64), ListenAddress: joinAddress(address.String, int(port.Int64)), AppVersion: appVersion.String, ProtocolVersion: protocolVersion.String}
 		if lastSeen.Valid {
 			seen := parseTime(lastSeen.String)
 			value.LastSeenAt = &seen
-			value.RelayA.LastSeenAt = &seen
+			value.Suxuan.LastSeenAt = &seen
 		}
 	}
 	return value, nil
 }
 
 func applyPresence(member *application.TeamMemberView, device application.TeamDeviceView) {
-	if device.RelayA == nil || device.RelayA.Status != "online" {
+	if device.Suxuan == nil || device.Suxuan.Status != "online" {
 		setMemberOffline(member, "offline")
 		return
 	}
 	member.PresenceStatus = "online"
-	member.LatencyMS = new(device.RelayA.LatencyMS)
-	member.CanReceiveTasks = device.RelayA.NetworkStatus == "connected" && device.RelayA.ProtocolVersion == "1" && device.HasSupportedAgent
+	member.LatencyMS = new(device.Suxuan.LatencyMS)
+	member.CanReceiveTasks = device.Suxuan.NetworkStatus == "connected" && device.Suxuan.ProtocolVersion == "1" && device.HasSupportedAgent
 	if !member.CanReceiveTasks {
 		reason := "protocol_incompatible"
-		if device.RelayA.NetworkStatus != "connected" {
+		if device.Suxuan.NetworkStatus != "connected" {
 			reason = "receive_disabled"
 		} else if !device.HasSupportedAgent {
 			reason = "no_supported_agent"

@@ -1,16 +1,24 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, MenuItem } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, shell, Menu, MenuItem } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
-const { buildProviderEnvironment } = require("./provider-environment.cjs");
+const { buildProviderEnvironment, createProviderEnvironmentResolver } = require("./provider-environment.cjs");
 const {
   createCodexRunner,
   installCodexPlugin,
   resolveCodexExecutable,
 } = require("./codex-plugin.cjs");
-const { createHubProcessManager } = require("./hub-process.cjs");
+const { developmentAddress, installShutdownHandlers } = require("./runtime-policy.cjs");
+const { createDesktopServices } = require("./desktop-services.cjs");
+const { createUiServer } = require("./ui-server.cjs");
 const { createWindowManager } = require("./window-manager.cjs");
 
-app.setName("RelayA");
+app.setName("Suxuan");
+const userDataDirectory = app.commandLine.getSwitchValue("user-data-dir");
+if (userDataDirectory) {
+  if (!path.isAbsolute(userDataDirectory)) throw new Error("--user-data-dir must be an absolute path");
+  fs.mkdirSync(userDataDirectory, { recursive: true });
+  app.setPath("userData", userDataDirectory);
+}
 
 const hasSingleInstance = app.requestSingleInstanceLock();
 if (!hasSingleInstance) {
@@ -26,18 +34,25 @@ if (!hasSingleInstance) {
     return path.join(root, ...parts);
   }
 
-  const hubManager = createHubProcessManager({
+  const providerEnvironment = createProviderEnvironmentResolver(buildProviderEnvironment);
+  const services = createDesktopServices({
     app,
     resourcePath,
-    buildProviderEnvironment,
+    buildProviderEnvironment: providerEnvironment,
     isQuitting: () => isQuitting,
   });
 
+  const uiServer = createUiServer({ rootDirectory: resourcePath("frontend") });
+
+  const iconPath = resourcePath("icons", "icon.png");
   const windowManager = createWindowManager({
     BrowserWindow,
     dialog,
+    iconPath,
     ipcMain,
+    shell, userDataDir: app.getPath("userData"),
     preloadPath: path.join(__dirname, "preload.cjs"),
+    services,
   });
 
   async function installIntoCodex() {
@@ -46,14 +61,14 @@ if (!hasSingleInstance) {
     let executable;
     let codexHome;
     try {
-      const environment = buildProviderEnvironment();
+      const environment = await providerEnvironment();
       // An explicit Desktop launch profile takes precedence over shell startup files.
-      for (const key of ["CODEX_HOME", "RELAYA_CODEX_PATH"]) {
+      for (const key of ["CODEX_HOME", "SUXUAN_CODEX_PATH"]) {
         if (process.env[key]) environment[key] = process.env[key];
       }
       if (environment.CODEX_HOME && !path.isAbsolute(environment.CODEX_HOME)) {
         throw new Error(
-          "CODEX_HOME 必须是绝对路径。请在启动 RelayA 时指定目标 Codex 配置目录的完整路径。",
+          "CODEX_HOME 必须是绝对路径。请在启动 Suxuan 时指定目标 Codex 配置目录的完整路径。",
         );
       }
       codexHome =
@@ -66,22 +81,22 @@ if (!hasSingleInstance) {
         )
       ) {
         throw new Error(
-          "找不到已构建的 RelayA Codex 插件。源码开发请先运行 make codex-plugin，并按插件 README 安装；桌面发布包请重新安装 RelayA。",
+          "找不到已构建的 Suxuan Codex 插件。源码开发请先运行 make codex-plugin，并按插件 README 安装；桌面发布包请重新安装 Suxuan。",
         );
       }
       const run = createCodexRunner({ executable, environment });
       await installCodexPlugin({ marketplaceRoot, run });
       await dialog.showMessageBox(windowManager.getWindow(), {
         type: "info",
-        title: "RelayA Codex 插件",
-        message: "RelayA 插件已安装并启用",
-        detail: `重启或重新加载使用该配置的 Codex，便可使用 RelayA Skill 和 MCP。\n\nCodex CLI\n${executable}\n\n配置目录\n${codexHome}`,
+        title: "Suxuan Codex 插件",
+        message: "Suxuan 插件已安装并启用",
+        detail: `重启或重新加载使用该配置的 Codex，便可使用 Suxuan Skill 和 MCP。\n\nCodex CLI\n${executable}\n\n配置目录\n${codexHome}`,
       });
     } catch (error) {
       await dialog.showMessageBox(windowManager.getWindow(), {
         type: "error",
         title: "Codex 插件安装失败",
-        message: "RelayA 插件安装未完成",
+        message: "Suxuan 插件安装未完成",
         detail: `${error instanceof Error ? error.message : String(error)}\n\nCodex CLI\n${executable || "未找到"}\n\n配置目录\n${codexHome || "未解析"}`,
       });
     } finally {
@@ -93,7 +108,7 @@ if (!hasSingleInstance) {
     const menu = Menu.buildFromTemplate([
       {
         role: process.platform === "darwin" ? "appMenu" : "fileMenu",
-        label: "RelayA",
+        label: "Suxuan",
       },
       { role: "editMenu" },
       { role: "viewMenu" },
@@ -102,33 +117,30 @@ if (!hasSingleInstance) {
     menu.items[0].submenu.insert(
       1,
       new MenuItem({
-        label: "安装 RelayA 到 Codex…",
+        label: "安装 Suxuan 到 Codex…",
         click: () => void installIntoCodex(),
       }),
     );
     Menu.setApplicationMenu(menu);
   }
 
-  async function launchWindow() {
-    const devUrl =
-      process.env.RELAYA_DEV_URL && process.env.RELAYA_DEV_URL.trim();
-    if (devUrl) {
-      const devToken =
-        process.env.RELAYA_DEV_API_TOKEN &&
-        process.env.RELAYA_DEV_API_TOKEN.trim();
-      if (!devToken) {
-        throw new Error(
-          "RELAYA_DEV_API_TOKEN is required when RELAYA_DEV_URL is set",
-        );
+  let launchingWindow;
+  function launchWindow() {
+    if (!launchingWindow) launchingWindow = openWindow().finally(() => { launchingWindow = undefined; });
+    return launchingWindow;
+  }
+  async function openWindow() {
+    if (isQuitting) return;
+    const development = developmentAddress({ isPackaged: app.isPackaged });
+    const address = development?.address || await uiServer.start();
+    if (isQuitting) return;
+    // Backend failures publish independent service states; the window has its own host.
+    void services.start(address.origin, development?.externalHub).then((results) => {
+      for (const result of results) {
+        if (result.status === "rejected") console.error("Suxuan service startup failed", result.reason);
       }
-      await windowManager.open({ url: devUrl, apiToken: devToken });
-      return;
-    }
-    const { port, apiToken } = await hubManager.start();
-    await windowManager.open({
-      url: `http://127.0.0.1:${port}/`,
-      apiToken,
-    });
+    }).catch((error) => console.error("Suxuan service orchestration failed", error));
+    await windowManager.open({ url: address.url });
   }
 
   windowManager.registerIpcHandlers();
@@ -137,38 +149,30 @@ if (!hasSingleInstance) {
 
   app.whenReady().then(async () => {
     try {
+      if (!app.isPackaged && process.platform === "darwin" && fs.existsSync(iconPath)) {
+        app.dock?.setIcon(iconPath);
+      }
       installApplicationMenu();
       await launchWindow();
     } catch (error) {
       console.error(error);
       const message = error instanceof Error ? error.message : String(error);
-      const isSchemaMismatch = message.includes("incompatible sqlite schema");
-      const dataDirectory = path.join(app.getPath("userData"), "data");
       await dialog.showMessageBox({
         type: "error",
-        title: "RelayA 启动失败",
-        message: isSchemaMismatch
-          ? "本地数据版本与当前 RelayA 不一致"
-          : message,
-        detail: isSchemaMismatch
-          ? `当前首版不迁移旧数据库。请先退出 RelayA，备份后将数据目录移走，再重新启动应用：${dataDirectory}\n\n详细错误：${message}`
-          : "请重启 RelayA；如果问题持续，请检查本机安全软件是否拦截了应用。",
+        title: "Suxuan 启动失败",
+        message,
+        detail: "请重启 Suxuan；如果问题持续，请检查本机安全软件是否拦截了应用。",
       });
       app.quit();
     }
   });
 
-  app.on("before-quit", (event) => {
-    if (isQuitting) return;
-    event.preventDefault();
-    isQuitting = true;
-    void hubManager.stop().finally(() => app.quit());
-  });
+  installShutdownHandlers({ app, services, uiServer, onQuitting: () => { isQuitting = true; } });
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") app.quit();
   });
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
+    if (!isQuitting && BrowserWindow.getAllWindows().length === 0) {
       launchWindow().catch(console.error);
     }
   });

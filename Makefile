@@ -1,39 +1,53 @@
 GO ?= go
 GOPROXY ?= https://goproxy.cn,direct
 
-RELAYA_DB ?= ./var/relaya.db
-RELAYA_IPC ?= ./var/relaya.sock
-RELAYA_DATA_DIR ?= ./var/data
-RELAYA_FILE_DIR ?= ./var/files
-RELAYA_HTTP ?= 127.0.0.1:9090
-RELAYA_API_TOKEN ?= relaya-development-token
-RELAYA_ALLOWED_ORIGIN ?= http://localhost:5173
-RELAYA_NAME ?= RelayA
-RELAYA_EXTRA_ARGS ?=
-RELAYA_MAC_ARCHES ?= arm64,x64
-RELAYA_WINDOWS_ARCH ?= x64
+SUXUAN_DB ?= ./var/hub.db
+SUXUAN_IPC ?= ./var/hub.sock
+SUXUAN_DATA_DIR ?= ./var/data
+SUXUAN_FILE_DIR ?= ./var/files
+SUXUAN_HTTP ?= 127.0.0.1:9090
+SUXUAN_API_TOKEN ?= suxuan-development-token
+SUXUAN_ALLOWED_ORIGIN ?= http://localhost:5173
+SUXUAN_STUDIO_DB ?= ./var/studio.db
+SUXUAN_STUDIO_IPC ?= ./var/studio.sock
+SUXUAN_STUDIO_HTTP ?= 127.0.0.1:9091
+SUXUAN_STUDIO_API_TOKEN ?= suxuan-studio-development-token
+SUXUAN_NAME ?= Suxuan
+SUXUAN_EXTRA_ARGS ?=
+SUXUAN_MAC_ARCHES ?= arm64,x64
+SUXUAN_WINDOWS_ARCH ?= x64
 NPM ?= npm
 NODE ?= node
 
-.PHONY: deps backend mcp test test-go test-frontend test-desktop test-scripts fmt-check lint build frontend-deps desktop-deps package-mac package-windows package codex-plugin
+.PHONY: deps backend studio mcp studio-mcp test test-go test-frontend test-desktop test-scripts fmt-check lint build frontend-deps desktop-deps package-mac package-windows package codex-plugin
 
 deps:
 	GOPROXY="$(GOPROXY)" $(GO) mod download
 
 backend:
-	mkdir -p "$(RELAYA_DATA_DIR)" "$(RELAYA_FILE_DIR)"
-	GOPROXY="$(GOPROXY)" $(GO) run ./src/backend/cmd/relay-hub \
-		-db "$(RELAYA_DB)" \
-		-ipc "$(RELAYA_IPC)" \
-		-data-dir "$(RELAYA_DATA_DIR)" \
-		-file-dir "$(RELAYA_FILE_DIR)" \
-		-http "$(RELAYA_HTTP)" \
-		-api-token "$(RELAYA_API_TOKEN)" \
-		-allowed-origin "$(RELAYA_ALLOWED_ORIGIN)" \
-		-name "$(RELAYA_NAME)" $(RELAYA_EXTRA_ARGS)
+	mkdir -p "$(SUXUAN_DATA_DIR)" "$(SUXUAN_FILE_DIR)"
+	SUXUAN_API_TOKEN="$(SUXUAN_API_TOKEN)" GOPROXY="$(GOPROXY)" $(GO) run ./src/backend/cmd/suxuan-hub \
+		-db "$(SUXUAN_DB)" \
+		-ipc "$(SUXUAN_IPC)" \
+		-data-dir "$(SUXUAN_DATA_DIR)" \
+		-file-dir "$(SUXUAN_FILE_DIR)" \
+		-http "$(SUXUAN_HTTP)" \
+		-allowed-origin "$(SUXUAN_ALLOWED_ORIGIN)" \
+		-name "$(SUXUAN_NAME)" $(SUXUAN_EXTRA_ARGS)
+
+studio:
+	mkdir -p ./var
+	SUXUAN_STUDIO_API_TOKEN="$(SUXUAN_STUDIO_API_TOKEN)" GOPROXY="$(GOPROXY)" $(GO) run ./src/backend/cmd/suxuan-studio \
+		-db "$(SUXUAN_STUDIO_DB)" \
+		-ipc "$(SUXUAN_STUDIO_IPC)" \
+		-http "$(SUXUAN_STUDIO_HTTP)" \
+		-allowed-origin "$(SUXUAN_ALLOWED_ORIGIN)"
 
 mcp:
-	GOPROXY="$(GOPROXY)" $(GO) run ./src/backend/cmd/relay-mcp -ipc "$(RELAYA_IPC)"
+	GOPROXY="$(GOPROXY)" $(GO) run ./src/backend/cmd/suxuan-mcp -ipc "$(SUXUAN_IPC)"
+
+studio-mcp:
+	GOPROXY="$(GOPROXY)" $(GO) run ./src/backend/cmd/suxuan-studio-mcp -ipc "$(abspath $(SUXUAN_STUDIO_IPC))"
 
 test-go:
 	GOPROXY="$(GOPROXY)" $(GO) test -race ./... -count=1
@@ -69,8 +83,10 @@ lint: fmt-check
 
 build:
 	mkdir -p ./bin
-	GOPROXY="$(GOPROXY)" $(GO) build -o ./bin/relay-hub ./src/backend/cmd/relay-hub
-	GOPROXY="$(GOPROXY)" $(GO) build -o ./bin/relay-mcp ./src/backend/cmd/relay-mcp
+	GOPROXY="$(GOPROXY)" $(GO) build -o ./bin/suxuan-hub ./src/backend/cmd/suxuan-hub
+	GOPROXY="$(GOPROXY)" $(GO) build -o ./bin/suxuan-mcp ./src/backend/cmd/suxuan-mcp
+	GOPROXY="$(GOPROXY)" $(GO) build -o ./bin/suxuan-studio ./src/backend/cmd/suxuan-studio
+	GOPROXY="$(GOPROXY)" $(GO) build -o ./bin/suxuan-studio-mcp ./src/backend/cmd/suxuan-studio-mcp
 
 frontend-deps:
 	$(NPM) --prefix src/frontend ci
@@ -79,10 +95,10 @@ desktop-deps:
 	$(NPM) --prefix desktop ci
 
 package-mac: frontend-deps desktop-deps
-	$(NPM) --prefix desktop run package -- --platform mac --arch "$(RELAYA_MAC_ARCHES)"
+	$(NPM) --prefix desktop run package -- --platform mac --arch "$(SUXUAN_MAC_ARCHES)"
 
 package-windows: frontend-deps desktop-deps
-	$(NPM) --prefix desktop run package -- --platform windows --arch "$(RELAYA_WINDOWS_ARCH)"
+	$(NPM) --prefix desktop run package -- --platform windows --arch "$(SUXUAN_WINDOWS_ARCH)"
 
 package: package-mac
 

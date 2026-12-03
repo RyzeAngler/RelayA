@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/domain/agent"
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/infrastructure/outbound/provider"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/domain/agent"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/outbound/provider"
 )
 
 func TestCommandRunnerCapturesCodexThreadAndFinalResult(t *testing.T) {
@@ -43,6 +43,33 @@ printf '%s\n' '{"type":"turn.completed"}'
 	}
 	if providerSessionID != "codex-thread-test" || summary != "implementation complete" {
 		t.Fatalf("session=%q summary=%q", providerSessionID, summary)
+	}
+}
+
+func TestCommandRunnerDoesNotLeakManagementTokensToProvider(t *testing.T) {
+	t.Setenv("SUXUAN_API_TOKEN", "hub-secret")
+	t.Setenv("SUXUAN_STUDIO_API_TOKEN", "studio-secret")
+	t.Setenv("SUXUAN_PROVIDER_NATIVE", "preserved")
+	script := executableScript(t, `#!/bin/sh
+[ -z "$SUXUAN_API_TOKEN" ] && [ -z "$SUXUAN_STUDIO_API_TOKEN" ] && [ "$SUXUAN_PROVIDER_NATIVE" = preserved ] || exit 42
+printf '%s\n' '{"type":"thread.started","thread_id":"safe-environment"}'
+printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"credentials isolated"}}'
+printf '%s\n' '{"type":"turn.completed"}'
+`)
+	runner := provider.NewCommandRunner()
+	_, events, err := runner.Start(t.Context(), application.ExecutionJob{Provider: agent.ProviderCodex, Command: script, Prompt: "work", Timeout: 5 * time.Second}, identity.NewSessionID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	completed := false
+	for event := range events {
+		if event.Type == application.ProviderFailed {
+			t.Fatalf("provider environment boundary failed: %s", event.Message)
+		}
+		completed = completed || event.Type == application.ProviderCompleted
+	}
+	if !completed {
+		t.Fatal("provider did not prove isolated native environment")
 	}
 }
 

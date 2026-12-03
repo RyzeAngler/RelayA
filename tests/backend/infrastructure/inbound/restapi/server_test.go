@@ -15,19 +15,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/domain/agent"
-	"github.com/relaya/relaya/src/backend/domain/artifact"
-	"github.com/relaya/relaya/src/backend/domain/contextbundle"
-	"github.com/relaya/relaya/src/backend/domain/event"
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/domain/profile"
-	"github.com/relaya/relaya/src/backend/domain/result"
-	"github.com/relaya/relaya/src/backend/domain/task"
-	"github.com/relaya/relaya/src/backend/infrastructure/inbound/restapi"
-	"github.com/relaya/relaya/src/backend/infrastructure/outbound/filestore"
-	"github.com/relaya/relaya/src/backend/infrastructure/outbound/sqlite"
-	"github.com/relaya/relaya/src/backend/platform/eventbus"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/domain/agent"
+	"github.com/suxuan/suxuan/src/backend/domain/artifact"
+	"github.com/suxuan/suxuan/src/backend/domain/contextbundle"
+	"github.com/suxuan/suxuan/src/backend/domain/event"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/profile"
+	"github.com/suxuan/suxuan/src/backend/domain/result"
+	"github.com/suxuan/suxuan/src/backend/domain/task"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/inbound/restapi"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/outbound/filestore"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/outbound/sqlite"
+	"github.com/suxuan/suxuan/src/backend/platform/eventbus"
 )
 
 const testToken = "desktop-test-token"
@@ -234,21 +234,21 @@ func TestDesktopRESTResourcesAndMutations(t *testing.T) {
 
 func TestDesktopRESTServesStaticApplicationBeforeAPIAuthentication(t *testing.T) {
 	staticDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(staticDir, "index.html"), []byte("<!doctype html><title>RelayA</title>"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(staticDir, "index.html"), []byte("<!doctype html><title>Suxuan</title>"), 0o644); err != nil {
 		t.Fatalf("write index: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(staticDir, "assets.js"), []byte("console.log('RelayA')"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(staticDir, "assets.js"), []byte("console.log('Suxuan')"), 0o644); err != nil {
 		t.Fatalf("write asset: %v", err)
 	}
 
 	server := restapi.New(restapi.Config{Token: testToken, StaticDir: staticDir, AppVersion: "test", ProtocolVersion: "1"}, nil, nil, nil)
 
 	index := doRequest(t, server.Handler(), http.MethodGet, "/", nil, nil)
-	if index.Code != http.StatusOK || index.Body.String() != "<!doctype html><title>RelayA</title>" {
+	if index.Code != http.StatusOK || index.Body.String() != "<!doctype html><title>Suxuan</title>" {
 		t.Fatalf("static index response = status %d body %q", index.Code, index.Body.String())
 	}
 	asset := doRequest(t, server.Handler(), http.MethodGet, "/assets.js", nil, nil)
-	if asset.Code != http.StatusOK || asset.Body.String() != "console.log('RelayA')" {
+	if asset.Code != http.StatusOK || asset.Body.String() != "console.log('Suxuan')" {
 		t.Fatalf("static asset response = status %d body %q", asset.Code, asset.Body.String())
 	}
 
@@ -321,9 +321,14 @@ func TestDesktopRESTValidatesWriteContracts(t *testing.T) {
 
 func newFixture(t *testing.T) testFixture {
 	t.Helper()
+	return newFixtureWithOrigin(t, "http://127.0.0.1:9090")
+}
+
+func newFixtureWithOrigin(t *testing.T, allowedOrigin string) testFixture {
+	t.Helper()
 	ctx := context.Background()
 	root := t.TempDir()
-	store, err := sqlite.Open(filepath.Join(root, "relaya.db"))
+	store, err := sqlite.Open(filepath.Join(root, "hub.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -341,7 +346,7 @@ func newFixture(t *testing.T) testFixture {
 	}
 	if err := store.EnsureLocalNode(ctx, sqlite.BootstrapConfig{
 		DisplayName: "Local User", Timezone: "Asia/Shanghai", DeviceName: "Local Mac", Hostname: "local",
-		OS: "darwin", Arch: "arm64", RelayAName: "Local RelayA", ListenAddress: "127.0.0.1", Port: 9090,
+		OS: "darwin", Arch: "arm64", SuxuanName: "Local Suxuan", ListenAddress: "127.0.0.1", Port: 9090,
 		AppVersion: "test", ProtocolVersion: "1", DataDirectory: dataDir, FileDirectory: fileDir,
 	}, now); err != nil {
 		t.Fatalf("bootstrap: %v", err)
@@ -367,7 +372,7 @@ func newFixture(t *testing.T) testFixture {
 	if err := store.UpsertDevice(ctx, profile.Device{ID: remoteDevice, PersonID: remotePerson, Name: "Remote Mac", Hostname: "remote", OS: "darwin", Arch: "arm64", CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatalf("upsert remote device: %v", err)
 	}
-	if err := store.UpsertHub(ctx, profile.Hub{ID: remoteHub, DeviceID: remoteDevice, Name: "Remote RelayA", Address: "10.0.0.2", Port: 9090, AppVersion: "test", ProtocolVersion: "1", Status: "online", NetworkStatus: "connected", LatencyMS: 12, LastSeenAt: &now, UpdatedAt: now}); err != nil {
+	if err := store.UpsertHub(ctx, profile.Hub{ID: remoteHub, DeviceID: remoteDevice, Name: "Remote Suxuan", Address: "10.0.0.2", Port: 9090, AppVersion: "test", ProtocolVersion: "1", Status: "online", NetworkStatus: "connected", LatencyMS: 12, LastSeenAt: &now, UpdatedAt: now}); err != nil {
 		t.Fatalf("upsert remote hub: %v", err)
 	}
 	if err := store.UpsertAgent(ctx, agent.Endpoint{ID: remoteAgent, DeviceID: remoteDevice, Provider: agent.ProviderCodex, DisplayName: "Remote Codex", Command: "codex", Version: "test", Status: "online", Shared: true, Capabilities: agent.Capabilities{Start: true}, LastHeartbeatAt: &now, CreatedAt: now, UpdatedAt: now}); err != nil {
@@ -413,7 +418,7 @@ func newFixture(t *testing.T) testFixture {
 		t.Fatalf("NewDesktopService: %v", err)
 	}
 	server := restapi.New(restapi.Config{Token: testToken, AppVersion: "test", ProtocolVersion: "1"}, desktop, store, bus)
-	secureServer := restapi.New(restapi.Config{Address: "127.0.0.1:9090", Token: testToken, AllowedOrigin: "http://127.0.0.1:9090", AppVersion: "test", ProtocolVersion: "1"}, desktop, store, bus)
+	secureServer := restapi.New(restapi.Config{Address: "127.0.0.1:9090", Token: testToken, AllowedOrigin: allowedOrigin, AppVersion: "test", ProtocolVersion: "1"}, desktop, store, bus)
 	return testFixture{handler: server.Handler(), secureHandler: secureServer.Handler(), store: store, taskID: created.ID, localPerson: localPerson, agentID: localAgent, remote: remotePerson, workspace: t.TempDir()}
 }
 
@@ -518,4 +523,36 @@ func decodeData(t *testing.T, envelope apiEnvelope, target any) {
 
 func uintString(value uint64) string {
 	return strconv.FormatUint(value, 10)
+}
+
+func TestDesktopRESTIndependentUICORS(t *testing.T) {
+	const origin = "http://127.0.0.1:34567"
+	fixture := newFixtureWithOrigin(t, origin)
+	for _, method := range []string{http.MethodGet, http.MethodOptions} {
+		t.Run(method, func(t *testing.T) {
+			r := httptest.NewRequest(method, "/api/v1/local-node", nil)
+			r.Host = "127.0.0.1:9090"
+			r.Header.Set("Origin", origin)
+			if method == http.MethodGet {
+				r.Header.Set("Authorization", "Bearer "+testToken)
+			}
+			r.Header.Set("Access-Control-Request-Method", "GET")
+			r.Header.Set("Access-Control-Request-Headers", "Authorization, Last-Event-ID")
+			w := httptest.NewRecorder()
+			fixture.secureHandler.ServeHTTP(w, r)
+			want := http.StatusOK
+			if method == http.MethodOptions {
+				want = http.StatusNoContent
+			}
+			if w.Code != want || w.Header().Get("Access-Control-Allow-Origin") != origin {
+				t.Fatalf("status=%d CORS=%q", w.Code, w.Header().Get("Access-Control-Allow-Origin"))
+			}
+		})
+	}
+	r := httptest.NewRequest(http.MethodOptions, "/api/v1/local-node", nil)
+	r.Host = "attacker.example"
+	r.Header.Set("Origin", origin)
+	w := httptest.NewRecorder()
+	fixture.secureHandler.ServeHTTP(w, r)
+	assertEnvelopeCode(t, w, http.StatusForbidden, 10004)
 }

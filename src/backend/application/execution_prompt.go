@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/relaya/relaya/src/backend/domain/contextbundle"
-	"github.com/relaya/relaya/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/contextbundle"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
 )
 
 // BuildExecutionPrompt assembles the provider execution prompt from task fields,

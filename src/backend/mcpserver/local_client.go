@@ -5,8 +5,8 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
-	"github.com/relaya/relaya/src/backend/pkg/localapi"
-	"github.com/relaya/relaya/src/backend/pkg/localrpc"
+	"github.com/suxuan/suxuan/src/backend/pkg/localapi"
+	"github.com/suxuan/suxuan/src/backend/pkg/localrpc"
 )
 
 // LocalClient forwards call-scoped host metadata over the private Hub endpoint.
@@ -29,7 +29,7 @@ func (c LocalClient) Call(ctx context.Context, method string, params, result any
 		return err
 	}
 	if health.ProtocolVersion != localapi.Version {
-		return fmt.Errorf("RelayA local API mismatch: bridge %s, Hub %s", localapi.Version, health.ProtocolVersion)
+		return fmt.Errorf("Suxuan local API mismatch: bridge %s, Hub %s", localapi.Version, health.ProtocolVersion)
 	}
 	request.Caller = localapi.CallerFromContext(ctx)
 	return client.Call(ctx, request, result)

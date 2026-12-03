@@ -1,4 +1,4 @@
-// Package codexreturn submits fixed RelayA notifications to an explicitly
+// Package codexreturn submits fixed Suxuan notifications to an explicitly
 // registered original Codex App Server. It never starts an App Server.
 package codexreturn
 

@@ -67,7 +67,7 @@ func (a *Adapter) connect(ctx context.Context, threadID, profileRef string) (*rp
 	err = client.call(ctx, "initialize", map[string]any{
 		// 0.154.0 explicitly exempts codex-backend background connections from
 		// mutating process-global originator and user-agent suffix metadata.
-		"clientInfo":   map[string]string{"name": "codex-backend", "title": "RelayA return", "version": "1.0.0"},
+		"clientInfo":   map[string]string{"name": "codex-backend", "title": "Suxuan return", "version": "1.0.0"},
 		"capabilities": map[string]bool{"experimentalApi": true},
 	}, &initialized)
 	if err != nil {
@@ -128,7 +128,7 @@ func (c *rpcClient) call(ctx context.Context, method string, params, result any)
 			if len(message.ID) > 0 {
 				// This notification client never grants approvals or services tools.
 				if err := c.write(ctx, map[string]any{"id": message.ID, "error": RPCError{
-					Code: -32601, Message: "RelayA return client does not handle server requests",
+					Code: -32601, Message: "Suxuan return client does not handle server requests",
 				}}); err != nil {
 					return err
 				}

@@ -7,17 +7,40 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sync"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/domain/profile"
-	"github.com/relaya/relaya/src/backend/domain/wire"
-	"github.com/relaya/relaya/src/backend/pkg/hubprotocol"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/profile"
+	"github.com/suxuan/suxuan/src/backend/domain/wire"
+	"github.com/suxuan/suxuan/src/backend/pkg/hubprotocol"
 )
 
 // ServeSession runs the handshake and authenticated session loop over conn.
 func (m *Manager) ServeSession(ctx context.Context, conn net.Conn, outbound bool, remote *Beacon) {
-	defer conn.Close()
+	if !m.beginSession(conn) {
+		return
+	}
+	m.serveSession(ctx, conn, outbound, remote)
+}
+func (m *Manager) serveSession(parent context.Context, conn net.Conn, outbound bool, remote *Beacon) {
+	defer m.endSession(conn)
+	ctx, cancel := context.WithCancel(parent)
+	watcherDone := make(chan struct{})
+	finished := make(chan struct{})
+	go func() {
+		defer close(watcherDone)
+		select {
+		case <-ctx.Done():
+			m.closeResource(conn)
+		case <-m.lifetime.Done():
+			cancel()
+			m.closeResource(conn)
+		case <-finished:
+		}
+	}()
+	defer func() { cancel(); m.closeResource(conn); close(finished); <-watcherDone }()
+
 	if outbound && remote != nil {
 		defer func() {
 			m.mu.Lock()
@@ -47,6 +70,9 @@ func (m *Manager) ServeSession(ctx context.Context, conn net.Conn, outbound bool
 }
 
 func (m *Manager) runAuthenticatedSession(ctx context.Context, conn net.Conn, reader *bufio.Reader, hs *handshakeResult) {
+	ctx, cancel := context.WithCancel(ctx)
+	var children sync.WaitGroup
+	defer func() { cancel(); m.closeResource(conn); children.Wait() }()
 	peerHubID := hs.peerHello.HubID
 	view := PeerView{
 		HubID:           peerHubID,
@@ -61,11 +87,12 @@ func (m *Manager) runAuthenticatedSession(ctx context.Context, conn net.Conn, re
 	}
 	session := &peerSession{conn: conn, secure: hs.secure}
 	m.mu.Lock()
-	if old := m.sessions[peerHubID]; old != nil && old.conn != conn {
-		_ = old.conn.Close()
-	}
+	old := m.sessions[peerHubID]
 	m.sessions[peerHubID] = session
 	m.mu.Unlock()
+	if old != nil && old.conn != conn {
+		m.closeResource(old.conn)
+	}
 	defer func() {
 		m.mu.Lock()
 		if m.sessions[peerHubID] == session {
@@ -75,7 +102,9 @@ func (m *Manager) runAuthenticatedSession(ctx context.Context, conn net.Conn, re
 	}()
 
 	snapshotDone := make(chan error, 1)
+	children.Add(1)
 	go func() {
+		defer children.Done()
 		snapshotDone <- m.sendPeerSnapshot(ctx, hs.secure, identity.HubID(peerHubID))
 	}()
 
@@ -90,7 +119,8 @@ func (m *Manager) runAuthenticatedSession(ctx context.Context, conn net.Conn, re
 		view.NetworkStatus = "connected"
 		view.ConnectionState = StateAuthenticated
 		m.setPeerView(view)
-		go m.writeHeartbeats(ctx, hs.secure)
+		children.Add(1)
+		go func() { defer children.Done(); m.writeHeartbeats(ctx, hs.secure) }()
 		heartbeatsStarted = true
 	}
 
@@ -114,7 +144,7 @@ func (m *Manager) runAuthenticatedSession(ctx context.Context, conn net.Conn, re
 			return
 		}
 		if message.Type == "heartbeat" && message.HubID == peerHubID {
-			if view.ConnectionState != StateAuthenticated || message.Magic != "RelayA" || message.Version != m.config.ProtocolVersion {
+			if view.ConnectionState != StateAuthenticated || message.Magic != "Suxuan" || message.Version != m.config.ProtocolVersion {
 				return
 			}
 			view.LastSeenAt = new(time.Now().UTC())
@@ -124,7 +154,7 @@ func (m *Manager) runAuthenticatedSession(ctx context.Context, conn net.Conn, re
 			}
 			continue
 		}
-		if message.Magic != "RelayA" || message.Version != m.config.ProtocolVersion || message.Type != "envelope" || message.HubID != peerHubID || len(message.Payload) == 0 {
+		if message.Magic != "Suxuan" || message.Version != m.config.ProtocolVersion || message.Type != "envelope" || message.HubID != peerHubID || len(message.Payload) == 0 {
 			return
 		}
 		var envelope wire.Envelope
@@ -166,7 +196,7 @@ func (m *Manager) handlePeerSnapshotFrame(ctx context.Context, hs *handshakeResu
 	authenticatedView.DeviceName = snapshot.Device.Name
 	applied, err := m.config.Peers.ApplyPeerSnapshot(ctx, snapshot, authenticatedView)
 	if err != nil {
-		m.reportError(fmt.Errorf("persist peer snapshot for %s: %w", peerHubID, err))
+		m.reportSessionError(ctx, fmt.Errorf("persist peer snapshot for %s: %w", peerHubID, err))
 		m.markOfflineAndReport(ctx, peerHubID)
 		return view, false
 	}
@@ -189,11 +219,15 @@ func (m *Manager) handlePeerSnapshotFrame(ctx context.Context, hs *handshakeResu
 func (m *Manager) sendPeerSnapshot(ctx context.Context, secure *SecureCodec, peerHubID identity.HubID) error {
 	snapshot, err := m.config.Snapshot.LocalPeerSnapshot(ctx)
 	if err != nil {
-		return fmt.Errorf("build local peer snapshot: %w", err)
+		failure := fmt.Errorf("build local peer snapshot: %w", err)
+		m.reportSessionError(ctx, failure)
+		return failure
 	}
 	revision, err := m.config.KeyStore.NextSnapshotRevision(ctx, identity.HubID(m.config.HubID))
 	if err != nil {
-		return fmt.Errorf("advance local peer snapshot revision: %w", err)
+		failure := fmt.Errorf("advance local peer snapshot revision: %w", err)
+		m.reportSessionError(ctx, failure)
+		return failure
 	}
 	snapshot.SnapshotRevision = revision
 	snapshot.HubID = identity.HubID(m.config.HubID)
@@ -208,7 +242,7 @@ func (m *Manager) sendPeerSnapshot(ctx context.Context, secure *SecureCodec, pee
 	if err != nil {
 		return fmt.Errorf("marshal peer snapshot envelope: %w", err)
 	}
-	if err := secure.Write(Frame{Magic: "RelayA", Version: m.config.ProtocolVersion, Type: "envelope", HubID: m.config.HubID, SentAt: time.Now().UTC().Format(time.RFC3339Nano), Payload: payload}); err != nil {
+	if err := secure.Write(Frame{Magic: "Suxuan", Version: m.config.ProtocolVersion, Type: "envelope", HubID: m.config.HubID, SentAt: time.Now().UTC().Format(time.RFC3339Nano), Payload: payload}); err != nil {
 		return fmt.Errorf("send peer snapshot: %w", err)
 	}
 	return nil
@@ -259,7 +293,7 @@ func (m *Manager) Send(ctx context.Context, hubID identity.HubID, envelope wire.
 		}
 		defer func() { _ = session.conn.SetWriteDeadline(time.Time{}) }()
 	}
-	return session.secure.Write(Frame{Magic: "RelayA", Version: m.config.ProtocolVersion, Type: "envelope", HubID: m.config.HubID, SentAt: time.Now().UTC().Format(time.RFC3339Nano), Payload: payload})
+	return session.secure.Write(Frame{Magic: "Suxuan", Version: m.config.ProtocolVersion, Type: "envelope", HubID: m.config.HubID, SentAt: time.Now().UTC().Format(time.RFC3339Nano), Payload: payload})
 }
 
 func (m *Manager) writeHeartbeats(ctx context.Context, secure *SecureCodec) {
@@ -270,7 +304,7 @@ func (m *Manager) writeHeartbeats(ctx context.Context, secure *SecureCodec) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			message := Frame{Magic: "RelayA", Version: m.config.ProtocolVersion, Type: "heartbeat", HubID: m.config.HubID, SentAt: time.Now().UTC().Format(time.RFC3339Nano)}
+			message := Frame{Magic: "Suxuan", Version: m.config.ProtocolVersion, Type: "heartbeat", HubID: m.config.HubID, SentAt: time.Now().UTC().Format(time.RFC3339Nano)}
 			if err := secure.Write(message); err != nil {
 				return
 			}

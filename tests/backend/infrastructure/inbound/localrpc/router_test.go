@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/relaya/relaya/src/backend/infrastructure/inbound/localrpc"
-	"github.com/relaya/relaya/src/backend/pkg/localapi"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/inbound/localrpc"
+	"github.com/suxuan/suxuan/src/backend/pkg/localapi"
 )
 
 func TestRouterValidatesAndDispatchesMethods(t *testing.T) {

@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/domain/profile"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/profile"
 )
 
 // ConnectionKey returns the locally persisted LAN namespace key. It is only
@@ -79,7 +79,7 @@ func (s *Store) TrustedPeerIdentity(ctx context.Context, hubID string) ([]byte, 
 	return append([]byte(nil), publicKey...), true, nil
 }
 
-func (s *Store) TrustPeerIdentity(ctx context.Context, hubID string, publicKey []byte) error {
+func (s *Store) TrustPeerIdentity(ctx context.Context, hubID string, publicKey []byte) (err error) {
 	if hubID == "" {
 		return errors.New("peer Hub ID is required")
 	}
@@ -90,7 +90,7 @@ func (s *Store) TrustPeerIdentity(ctx context.Context, hubID string, publicKey [
 	if err != nil {
 		return fmt.Errorf("begin peer identity transaction: %w", err)
 	}
-	defer tx.Rollback()
+	defer func() { err = rollbackError(tx, err) }()
 	now := formatTime(time.Now().UTC())
 	if _, err := tx.ExecContext(ctx, `INSERT INTO peer_identities (hub_id, public_key, created_at, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(hub_id) DO NOTHING`, hubID, publicKey, now, now); err != nil {
 		return fmt.Errorf("trust peer identity %s: %w", hubID, err)
@@ -108,7 +108,7 @@ func (s *Store) TrustPeerIdentity(ctx context.Context, hubID string, publicKey [
 	return tx.Commit()
 }
 
-func (s *Store) NextSnapshotRevision(ctx context.Context, hubID identity.HubID) (uint64, error) {
+func (s *Store) NextSnapshotRevision(ctx context.Context, hubID identity.HubID) (_ uint64, err error) {
 	if hubID == "" {
 		return 0, errors.New("Hub ID is required for snapshot revision")
 	}
@@ -116,7 +116,7 @@ func (s *Store) NextSnapshotRevision(ctx context.Context, hubID identity.HubID) 
 	if err != nil {
 		return 0, fmt.Errorf("begin snapshot revision transaction: %w", err)
 	}
-	defer tx.Rollback()
+	defer func() { err = rollbackError(tx, err) }()
 	now := formatTime(time.Now().UTC())
 	if _, err := tx.ExecContext(ctx, `INSERT INTO local_snapshot_revisions (hub_id, revision, updated_at) VALUES (?, 1, ?) ON CONFLICT(hub_id) DO UPDATE SET revision=revision+1, updated_at=excluded.updated_at`, string(hubID), now); err != nil {
 		return 0, fmt.Errorf("advance snapshot revision for %s: %w", hubID, err)
@@ -132,8 +132,8 @@ func (s *Store) NextSnapshotRevision(ctx context.Context, hubID identity.HubID) 
 }
 
 // UpsertDiscoveredPeer projects a verified LAN peer into the existing
-// Person→Device→RelayA registry used by Team and task routing.
-func (s *Store) UpsertDiscoveredPeer(ctx context.Context, value application.ConnectionPeerView) error {
+// Person→Device→Suxuan registry used by Team and task routing.
+func (s *Store) UpsertDiscoveredPeer(ctx context.Context, value application.ConnectionPeerView) (err error) {
 	now := time.Now().UTC()
 	if value.ConnectionState == "" {
 		value.ConnectionState = "discovered"
@@ -146,14 +146,14 @@ func (s *Store) UpsertDiscoveredPeer(ctx context.Context, value application.Conn
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { err = rollbackError(tx, err) }()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO persons (id, display_name, avatar_uri, timezone, created_at, updated_at) VALUES (?, ?, '', 'UTC', ?, ?) ON CONFLICT(id) DO UPDATE SET display_name=excluded.display_name, updated_at=excluded.updated_at`, value.PersonID, value.DisplayName, formatTime(now), formatTime(now)); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO devices (id, person_id, name, hostname, os, arch, created_at, updated_at) VALUES (?, ?, ?, ?, '', '', ?, ?) ON CONFLICT(id) DO UPDATE SET person_id=excluded.person_id, name=excluded.name, updated_at=excluded.updated_at`, deviceID, value.PersonID, value.DeviceName, value.Address, formatTime(now), formatTime(now)); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO hubs (id, device_id, name, address, port, app_version, protocol_version, status, network_status, latency_ms, last_seen_at, updated_at) VALUES (?, ?, 'RelayA', ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET device_id=excluded.device_id, address=excluded.address, port=excluded.port, app_version=excluded.app_version, protocol_version=excluded.protocol_version, status=excluded.status, network_status=excluded.network_status, latency_ms=excluded.latency_ms, last_seen_at=excluded.last_seen_at, updated_at=excluded.updated_at`, value.HubID, deviceID, value.Address, value.Port, value.AppVersion, value.ProtocolVersion, value.Status, value.NetworkStatus, value.LatencyMS, optionalTime(value.LastSeenAt), formatTime(now)); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO hubs (id, device_id, name, address, port, app_version, protocol_version, status, network_status, latency_ms, last_seen_at, updated_at) VALUES (?, ?, 'Suxuan', ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET device_id=excluded.device_id, address=excluded.address, port=excluded.port, app_version=excluded.app_version, protocol_version=excluded.protocol_version, status=excluded.status, network_status=excluded.network_status, latency_ms=excluded.latency_ms, last_seen_at=excluded.last_seen_at, updated_at=excluded.updated_at`, value.HubID, deviceID, value.Address, value.Port, value.AppVersion, value.ProtocolVersion, value.Status, value.NetworkStatus, value.LatencyMS, optionalTime(value.LastSeenAt), formatTime(now)); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -211,7 +211,7 @@ func (s *Store) LocalPeerSnapshot(ctx context.Context) (profile.PeerSnapshot, er
 // ApplyPeerSnapshot atomically applies an authenticated peer's identity and
 // shared Agent projection. The caller has already verified the TCP session;
 // this method still checks the snapshot identities before mutating SQLite.
-func (s *Store) ApplyPeerSnapshot(ctx context.Context, snapshot profile.PeerSnapshot, peer application.ConnectionPeerView) (bool, error) {
+func (s *Store) ApplyPeerSnapshot(ctx context.Context, snapshot profile.PeerSnapshot, peer application.ConnectionPeerView) (_ bool, err error) {
 	if snapshot.SnapshotRevision == 0 {
 		return false, errors.New("peer snapshot revision must be positive")
 	}
@@ -223,7 +223,7 @@ func (s *Store) ApplyPeerSnapshot(ctx context.Context, snapshot profile.PeerSnap
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback()
+	defer func() { err = rollbackError(tx, err) }()
 	var currentRevision uint64
 	err = tx.QueryRowContext(ctx, `SELECT revision FROM peer_snapshot_revisions WHERE hub_id=?`, string(snapshot.HubID)).Scan(&currentRevision)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -244,7 +244,7 @@ func (s *Store) ApplyPeerSnapshot(ctx context.Context, snapshot profile.PeerSnap
 	if _, err := tx.ExecContext(ctx, `INSERT INTO devices (id, person_id, name, hostname, os, arch, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET person_id=excluded.person_id, name=excluded.name, hostname=excluded.hostname, os=excluded.os, arch=excluded.arch, updated_at=excluded.updated_at`, string(snapshot.Device.ID), string(snapshot.Person.ID), snapshot.Device.Name, snapshot.Device.Hostname, snapshot.Device.OS, snapshot.Device.Arch, formatTime(now), formatTime(now)); err != nil {
 		return false, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO hubs (id, device_id, name, address, port, app_version, protocol_version, status, network_status, latency_ms, last_seen_at, updated_at) VALUES (?, ?, 'RelayA', ?, ?, ?, ?, 'online', 'connected', ?, ?, ?) ON CONFLICT(id) DO UPDATE SET device_id=excluded.device_id, address=excluded.address, port=excluded.port, app_version=excluded.app_version, protocol_version=excluded.protocol_version, status='online', network_status='connected', latency_ms=excluded.latency_ms, last_seen_at=excluded.last_seen_at, updated_at=excluded.updated_at`, string(snapshot.HubID), string(snapshot.Device.ID), peer.Address, peer.Port, snapshot.Device.AppVersion, peer.ProtocolVersion, peer.LatencyMS, optionalTime(peer.LastSeenAt), formatTime(now)); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO hubs (id, device_id, name, address, port, app_version, protocol_version, status, network_status, latency_ms, last_seen_at, updated_at) VALUES (?, ?, 'Suxuan', ?, ?, ?, ?, 'online', 'connected', ?, ?, ?) ON CONFLICT(id) DO UPDATE SET device_id=excluded.device_id, address=excluded.address, port=excluded.port, app_version=excluded.app_version, protocol_version=excluded.protocol_version, status='online', network_status='connected', latency_ms=excluded.latency_ms, last_seen_at=excluded.last_seen_at, updated_at=excluded.updated_at`, string(snapshot.HubID), string(snapshot.Device.ID), peer.Address, peer.Port, snapshot.Device.AppVersion, peer.ProtocolVersion, peer.LatencyMS, optionalTime(peer.LastSeenAt), formatTime(now)); err != nil {
 		return false, err
 	}
 	seenAgents := make([]string, 0, len(snapshot.Agents))
@@ -287,13 +287,13 @@ func (s *Store) ApplyPeerSnapshot(ctx context.Context, snapshot profile.PeerSnap
 
 // MarkDiscoveredPeerOffline keeps the peer in Team history while removing it
 // from online routing candidates after a channel closes.
-func (s *Store) MarkDiscoveredPeerOffline(ctx context.Context, hubID string) error {
+func (s *Store) MarkDiscoveredPeerOffline(ctx context.Context, hubID string) (err error) {
 	now := formatTime(time.Now().UTC())
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { err = rollbackError(tx, err) }()
 	if _, err := tx.ExecContext(ctx, `UPDATE hubs SET status='offline', network_status='disconnected', updated_at=? WHERE id=?`, now, hubID); err != nil {
 		return err
 	}

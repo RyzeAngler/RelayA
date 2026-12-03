@@ -1,6 +1,6 @@
 package application
 
-import "github.com/relaya/relaya/src/backend/domain/contextbundle"
+import "github.com/suxuan/suxuan/src/backend/domain/contextbundle"
 
 // MCPMembersInput is the deliberately small, read-only team directory query
 // exposed to MCP clients.

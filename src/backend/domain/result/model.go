@@ -4,7 +4,7 @@ package result
 import (
 	"time"
 
-	"github.com/relaya/relaya/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
 )
 
 // ItemKind identifies the semantic type of one result item.

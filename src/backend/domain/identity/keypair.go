@@ -9,7 +9,7 @@ import (
 )
 
 // KeyPair is the persistent Ed25519 installation identity used by an
-// authenticated RelayA Hub session.
+// authenticated Suxuan Hub session.
 type KeyPair struct {
 	PrivateKey []byte
 	PublicKey  []byte

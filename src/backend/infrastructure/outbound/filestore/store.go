@@ -13,7 +13,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/relaya/relaya/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/application"
 )
 
 // Store implements application.DirectoryValidator, application.ArtifactFileStore,

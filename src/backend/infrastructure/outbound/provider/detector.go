@@ -9,8 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/domain/agent"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/domain/agent"
+	"github.com/suxuan/suxuan/src/backend/pkg/processenv"
 )
 
 type CommandDetector struct {
@@ -65,7 +66,9 @@ func (d CommandDetector) Detect(ctx context.Context, agentTypes []string) ([]app
 			continue
 		}
 		probeCtx, cancel := context.WithTimeout(ctx, timeout)
-		output, probeErr := exec.CommandContext(probeCtx, path, "--version").CombinedOutput()
+		command := exec.CommandContext(probeCtx, path, "--version")
+		command.Env = processenv.WithoutManagementTokens(nil)
+		output, probeErr := runProbe(probeCtx, command)
 		cancel()
 		latency := int(time.Since(started).Milliseconds())
 		if probeErr != nil {

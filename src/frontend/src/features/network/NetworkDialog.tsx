@@ -1,189 +1,85 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import {
-  Background,
-  Controls,
-  MarkerType,
-  ReactFlow,
-  useNodesState,
-  type ReactFlowInstance,
-} from "@xyflow/react";
-import { ArrowLeft, ArrowUpRight, Focus, List } from "lucide-react";
+import { Background, Controls, MarkerType, ReactFlow } from "@xyflow/react";
+import { ArrowLeft, Focus, List } from "lucide-react";
 import { queries } from "../../api/queries";
-import {
-  Button,
-  IconButton,
-  Loading,
-  Modal,
-  QueryError,
-} from "../../components/ui";
-import { isTaskTerminal } from "../../lib/format";
+import { IconButton, Loading, QueryError } from "../../components/ui";
 import { type NetworkCenter } from "../../state/workspace";
-import { buildNetwork, centerKey, type NetworkNode } from "./model";
+import { type NetworkNode } from "./model";
 import { networkEdgeTypes, networkNodeTypes } from "./NetworkGraphElements";
+import { NetworkFooter } from "./NetworkFooter";
 import { NetworkListView } from "./NetworkListView";
 import "@xyflow/react/dist/style.css";
 
-export function NetworkDialog({
+import { useNetworkGraph } from "./useNetworkGraph";
+import { useResolvedAppearance } from "../../state/appearance";
+
+export function NetworkPage({
   center,
-  onClose,
   onOpenTask,
 }: {
   center: NetworkCenter | null;
-  onClose: () => void;
   onOpenTask: (id: string) => void;
 }) {
-  const [current, setCurrent] = useState<NetworkCenter | null>(center);
-  const [history, setHistory] = useState<NetworkCenter[]>([]);
-  const [limit, setLimit] = useState(12);
-  const [depth, setDepth] = useState(center?.kind === "task" ? 1 : 2);
-  const [hovered, setHovered] = useState<string | null>(null);
-  const [selection, setSelection] = useState<string | null>(null);
-  const [isListView, setIsListView] = useState(false);
-  const [search, setSearch] = useState("");
-  const [scope, setScope] = useState("all");
-  const instance = useRef<ReactFlowInstance<NetworkNode> | null>(null);
-  const lastCenter = useRef("");
-  const tasks = useQuery({ ...queries.tasks(), enabled: Boolean(center) });
   const local = useQuery(queries.node());
-  const member = useQuery({
-    ...queries.member(current?.id ?? ""),
-    enabled: Boolean(
-      center &&
-        current?.kind === "person" &&
-        current.id !== local.data?.person.person_id,
-    ),
-  });
-
-  function resetView(next: NetworkCenter) {
-    setCurrent(next);
-    setDepth(next.kind === "task" ? 1 : 2);
-    setIsListView(false);
-    setScope("all");
-    setLimit(12);
-    setSelection(null);
-    setHovered(null);
-    setSearch("");
-  }
-
-  useEffect(() => {
-    if (center) {
-      resetView(center);
-      setHistory([]);
-    }
-  }, [center]);
-
-  const identity =
-    current?.kind === "person"
-      ? current.id === local.data?.person.person_id
-        ? local.data.person
-        : member.data
-      : undefined;
-
-  const graph = useMemo(
-    () =>
-      current
-        ? buildNetwork(
-            (tasks.data ?? []).filter((task) => {
-              if (current.kind === "task" || scope === "all") return true;
-              const isEnded = isTaskTerminal(task.status);
-              return scope === "closed" ? isEnded : !isEnded;
-            }),
-            current,
-            limit,
-            depth,
-            identity,
-          )
-        : { nodes: [], edges: [], total: 0, shown: 0 },
-    [tasks.data, current, limit, depth, identity, scope],
+  const personID = local.data?.person.person_id;
+  const resolved = useMemo<NetworkCenter | null>(
+    () => center ?? (personID ? { kind: "person", id: personID } : null),
+    [center, personID],
   );
-
-  useEffect(() => {
-    if (!graph.nodes.some((node) => node.id === selection)) setSelection(null);
-    if (!graph.nodes.some((node) => node.id === hovered)) setHovered(null);
-  }, [graph.nodes, selection, hovered]);
-
-  const activeNode = [hovered, selection].find((id) =>
-    graph.nodes.some((node) => node.id === id),
-  );
-  const highlightedTasks = new Set(
-    graph.edges
-      .filter(
-        (edge) => edge.source === activeNode || edge.target === activeNode,
-      )
-      .flatMap((edge) => [edge.source, edge.target])
-      .filter((id) => id.startsWith("task:")),
-  );
-  const edges = graph.edges.map((edge) => ({
-    ...edge,
-    className: activeNode
-      ? highlightedTasks.has(edge.source) || highlightedTasks.has(edge.target)
-        ? "highlighted-edge"
-        : "dimmed-edge"
-      : "",
-  }));
-
-  const [nodes, setNodes, onNodesChange] = useNodesState<NetworkNode>([]);
-  useEffect(() => {
-    if (!current) return;
-    const key = centerKey(current);
-    const hasChanged = lastCenter.current !== key;
-    setNodes((old) =>
-      graph.nodes.map((node) => ({
-        ...node,
-        selected: node.id === selection,
-        position: hasChanged
-          ? node.position
-          : (old.find((item) => item.id === node.id)?.position ??
-            node.position),
-      })),
+  if (local.isError && !resolved)
+    return (
+      <QueryError error={local.error} retry={() => void local.refetch()} />
     );
-    lastCenter.current = key;
-  }, [graph.nodes, current, selection, setNodes]);
+  if (!resolved) return <Loading />;
+  return <NetworkGraph center={resolved} onOpenTask={onOpenTask} />;
+}
 
-  const currentKey = current ? centerKey(current) : "";
-  const visibleNodeIds = graph.nodes
-    .map((node) => node.id)
-    .sort()
-    .join(",");
-  useEffect(() => {
-    if (!currentKey) return;
-    const timer = setTimeout(
-      () => void instance.current?.fitView({ padding: 0.18 }),
-      60,
-    );
-    return () => clearTimeout(timer);
-  }, [currentKey, visibleNodeIds]);
-
-  const focused =
-    graph.nodes.find((node) => node.id === selection) ??
-    graph.nodes.find((node) => node.data.central);
-  const matches = graph.nodes.filter((node) =>
-    node.data.title
-      .toLocaleLowerCase()
-      .includes(search.trim().toLocaleLowerCase()),
-  );
-  const describeNode = (node: NetworkNode) =>
-    node.data.task
-      ? `${node.data.task.sender.display_name} 发起 · ${node.data.task.recipient.display_name} 执行`
-      : `${graph.edges.filter((edge) => edge.source === node.id || edge.target === node.id).length} 条关联`;
-  const recenter = (next: NetworkCenter) => {
-    if (current && centerKey(current) === centerKey(next)) return;
-    if (current) setHistory((items) => [...items, current]);
-    resetView(next);
-  };
-
+function NetworkGraph({
+  center,
+  onOpenTask,
+}: {
+  center: NetworkCenter;
+  onOpenTask: (id: string) => void;
+}) {
+  const appearance = useResolvedAppearance();
+  const {
+    current,
+    history,
+    setHistory,
+    limit,
+    setLimit,
+    depth,
+    setDepth,
+    setHovered,
+    selection,
+    setSelection,
+    isListView,
+    setIsListView,
+    search,
+    setSearch,
+    scope,
+    setScope,
+    instance,
+    tasks,
+    local,
+    graph,
+    edges,
+    nodes,
+    onNodesChange,
+    focused,
+    matches,
+    describeNode,
+    recenter,
+    resetView,
+  } = useNetworkGraph(center);
   return (
-    <Modal
-      open={Boolean(center)}
-      onClose={onClose}
-      title={
-        center?.kind === "person" && center.id === local.data?.person.person_id
+    <section className="page network-dialog">
+      <h1>
+        {center.kind === "person" && center.id === local.data?.person.person_id
           ? "我的协作网络"
-          : "协作关系"
-      }
-      className="network-dialog"
-    >
+          : "协作网络"}
+      </h1>
       <div className="network-toolbar">
         <div className="button-row">
           {current?.kind === "person" && (
@@ -317,6 +213,7 @@ export function NetworkDialog({
                 if (id) setSelection(id);
               }
             }}
+            colorMode={appearance}
             fitView
             fitViewOptions={{ padding: 0.18 }}
             nodeOrigin={[0.5, 0.5]}
@@ -328,70 +225,26 @@ export function NetworkDialog({
                 type: MarkerType.ArrowClosed,
                 width: 15,
                 height: 15,
-                color: "#a6a3aa",
+                color: "var(--network-edge)",
               },
             }}
             deleteKeyCode={null}
           >
-            <Background gap={24} size={1} color="#b7b3ba" />
+            <Background gap={24} size={1} color="var(--network-dots)" />
             <Controls showInteractive={false} />
           </ReactFlow>
         </div>
       )}
-      <footer className="network-footer">
-        <div>
-          {focused && (current?.kind === "person" || !focused.data.central) && (
-            <strong>{focused.data.title}</strong>
-          )}
-          <span className="muted">
-            {focused && `${describeNode(focused)} · `}
-            {graph.shown} / {graph.total} 个任务
-          </span>
-        </div>
-        <div className="button-row">
-          {limit > 12 && (
-            <Button variant="ghost" onClick={() => setLimit(12)}>
-              收起扩展
-            </Button>
-          )}
-          {graph.shown < graph.total && (
-            <Button
-              onClick={() => {
-                setLimit((value) => value + 12);
-              }}
-            >
-              展开更多
-            </Button>
-          )}
-          {focused && !focused.data.central && (
-            <Button
-              onClick={() =>
-                recenter({
-                  kind: focused.data.kind,
-                  id:
-                    focused.data.task?.task_id ??
-                    focused.data.person!.person_id,
-                })
-              }
-            >
-              <Focus size={16} />
-              以此为中心
-            </Button>
-          )}
-          {focused?.data.task && (
-            <Button
-              variant="primary"
-              onClick={() => {
-                onOpenTask(focused.data.task!.task_id);
-                onClose();
-              }}
-            >
-              打开任务
-              <ArrowUpRight size={16} />
-            </Button>
-          )}
-        </div>
-      </footer>
-    </Modal>
+      <NetworkFooter
+        graph={graph}
+        focused={focused}
+        current={current}
+        limit={limit}
+        setLimit={setLimit}
+        describeNode={describeNode}
+        recenter={recenter}
+        onOpenTask={onOpenTask}
+      />
+    </section>
   );
 }

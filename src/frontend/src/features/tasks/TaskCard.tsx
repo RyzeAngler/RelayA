@@ -1,30 +1,23 @@
 import { useState, type CSSProperties } from "react";
 import { Collapsible } from "@base-ui/react/collapsible";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, Paperclip, X } from "lucide-react";
+import { X } from "lucide-react";
 import { toast } from "sonner";
 import { desktopApi } from "../../api/desktopApi";
 import { queries } from "../../api/queries";
 import {
-  Avatar,
   Badge,
   Button,
   Confirm,
   Loading,
   QueryError,
-  TaskBadge,
 } from "../../components/ui";
-import {
-  formatFileAvailability,
-  formatFileSize,
-  formatRelativeTime,
-  isTaskTerminal,
-  taskLabels,
-} from "../../lib/format";
+import { isTaskTerminal, taskLabels } from "../../lib/format";
 import { useWorkspace } from "../../state/workspace";
 import type { TaskDetail, TaskSummary } from "../../types/api";
 import { TaskCardHeader } from "./TaskCardHeader";
 import { TaskExecutionForm } from "./TaskExecutionForm";
+import { TaskRequestDetails } from "./TaskRequestDetails";
 import { TaskOutcomeSection } from "./TaskOutcome";
 
 export function TaskCard({
@@ -98,7 +91,7 @@ export function TaskCard({
   );
 }
 
-type TaskAction = "accept" | "reject" | "execute" | "cancel";
+type TaskAction = "accept-and-execute" | "reject" | "execute" | "cancel";
 
 function TaskContent({ detail }: { detail: TaskDetail }) {
   const client = useQueryClient();
@@ -118,9 +111,11 @@ function TaskContent({ detail }: { detail: TaskDetail }) {
   const agentId = draft?.agentId || defaultAgent?.agent_id || "";
   const directory = draft?.directory ?? "";
   const selectedAgent = agents.find((agent) => agent.agent_id === agentId);
+  const mustAccept = detail.status === "pending_acceptance";
   const canExecute =
-    detail.permissions.can_execute &&
-    detail.status === "accepted" &&
+    (mustAccept
+      ? detail.permissions.can_accept
+      : detail.permissions.can_execute && detail.status === "accepted") &&
     !detail.cancel_requested_at;
   const canCancel =
     node.data?.person.person_id === detail.sender.person_id &&
@@ -129,8 +124,12 @@ function TaskContent({ detail }: { detail: TaskDetail }) {
   const action = useMutation({
     mutationFn: (kind: TaskAction) => {
       if (kind === "cancel") return desktopApi.cancelTask(detail.task_id);
-      if (kind === "execute") {
-        return desktopApi.startTask(
+      if (kind === "execute" || kind === "accept-and-execute") {
+        const execute =
+          kind === "execute"
+            ? desktopApi.startTask
+            : desktopApi.acceptAndExecuteTask;
+        return execute(
           detail.task_id,
           agentId,
           directory.trim(),
@@ -139,7 +138,7 @@ function TaskContent({ detail }: { detail: TaskDetail }) {
       }
       return desktopApi.decideTask(
         detail.task_id,
-        { status: kind === "accept" ? "accepted" : "rejected" },
+        { status: "rejected" },
         detail.revision,
       );
     },
@@ -150,7 +149,7 @@ function TaskContent({ detail }: { detail: TaskDetail }) {
       setPendingConfirm(null);
       toast.success(
         {
-          accept: "任务已接受",
+          "accept-and-execute": "任务已接受并提交执行",
           reject: "任务已拒绝",
           execute: "任务已提交执行",
           cancel: result.status === "cancelled" ? "任务已取消" : "已请求取消",
@@ -163,109 +162,19 @@ function TaskContent({ detail }: { detail: TaskDetail }) {
       });
     },
   });
-  const picker = useMutation({
-    mutationFn: desktopApi.selectProjectDirectory,
-    onSuccess: (selectedDirectory) => {
-      if (selectedDirectory) {
-        setDraft(detail.task_id, { directory: selectedDirectory });
-      }
-    },
-  });
   return (
     <>
-      <div className="task-participants">
-        <div
-          className={`participant ${detail.sender.person_id === node.data?.person.person_id ? "mine" : ""}`}
-        >
-          <Avatar
-            name={detail.sender.display_name}
-            src={detail.sender.avatar_url}
-            size="small"
-          />
-          <strong>{detail.sender.display_name}</strong>
-          <span className="muted">发起人</span>
-          <span className="participant-end muted">
-            {formatRelativeTime(detail.created_at)}
-          </span>
-        </div>
-        <div
-          className={`participant ${detail.recipient.person_id === node.data?.person.person_id ? "mine" : ""}`}
-        >
-          <Avatar
-            name={detail.recipient.display_name}
-            src={detail.recipient.avatar_url}
-            size="small"
-          />
-          <strong>
-            {detail.recipient.person_id === node.data?.person.person_id
-              ? "我"
-              : detail.recipient.display_name}
-          </strong>
-          <span className="muted">执行人</span>
-          <span className="participant-end">
-            <TaskBadge
-              status={detail.status}
-              cancelling={
-                Boolean(detail.cancel_requested_at) &&
-                !isTaskTerminal(detail.status)
-              }
-            />
-          </span>
-        </div>
-      </div>
-      {!!detail.payload.input_files.length && (
-        <div className="file-chips">
-          {detail.payload.input_files.map((file) => (
-            <span className="file-chip" key={file.file_id}>
-              <Paperclip size={16} />
-              <span>{file.name}</span>
-              <small>
-                {file.availability === "ready"
-                  ? formatFileSize(file.size_bytes)
-                  : formatFileAvailability(file.availability)}
-              </small>
-            </span>
-          ))}
-        </div>
-      )}
-      {(detail.payload.description ||
-        detail.payload.expected_result ||
-        detail.payload.context_items.length > 0) && (
-        <details className="task-context">
-          <summary>
-            任务详情
-            <ChevronDown size={15} />
-          </summary>
-          <div>
-            {detail.payload.description && (
-              <section>
-                <h3>任务说明</h3>
-                <p className="text-content">{detail.payload.description}</p>
-              </section>
-            )}
-            {detail.payload.expected_result && (
-              <section>
-                <h3>期望结果</h3>
-                <p className="text-content">{detail.payload.expected_result}</p>
-              </section>
-            )}
-            {detail.payload.context_items.map((item, index) => (
-              <section key={`${item.kind}-${index}`}>
-                <h3>{item.title || item.kind}</h3>
-                {item.text && <p className="text-content">{item.text}</p>}
-                {item.uri && <code className="wrap-text">{item.uri}</code>}
-              </section>
-            ))}
-          </div>
-        </details>
-      )}
+      <TaskRequestDetails
+        detail={detail}
+        localPersonID={node.data?.person.person_id}
+      />
       {detail.cancel_requested_at && !isTaskTerminal(detail.status) && (
         <p className="inline-notice">
           <Badge tone="amber">取消中</Badge>等待执行端确认停止
         </p>
       )}
       {detail.outcome && <TaskOutcomeSection outcome={detail.outcome} />}
-      {(detail.permissions.can_accept || detail.permissions.can_reject) &&
+      {detail.permissions.can_reject &&
         detail.status === "pending_acceptance" && (
           <footer className="task-footer">
             <span className="muted">{detail.recipient.display_name}</span>
@@ -279,27 +188,17 @@ function TaskContent({ detail }: { detail: TaskDetail }) {
                   拒绝
                 </Button>
               )}
-              {detail.permissions.can_accept && (
-                <Button
-                  variant="primary"
-                  busy={action.isPending}
-                  onClick={() => action.mutate("accept")}
-                >
-                  <Check size={17} />
-                  接受任务
-                </Button>
-              )}
             </div>
           </footer>
         )}
       {canExecute && (
         <TaskExecutionForm
+          mustAccept={mustAccept}
           directory={directory}
           agentId={agentId}
           agents={agents}
           selectedAgent={selectedAgent}
           isActionPending={action.isPending}
-          isPickerPending={picker.isPending}
           hasUnavailableFiles={detail.payload.input_files.some(
             (file) => file.availability !== "ready",
           )}
@@ -309,8 +208,9 @@ function TaskContent({ detail }: { detail: TaskDetail }) {
           onAgentChange={(nextAgentId) =>
             setDraft(detail.task_id, { agentId: nextAgentId })
           }
-          onPickDirectory={() => picker.mutate()}
-          onExecute={() => action.mutate("execute")}
+          onExecute={() =>
+            action.mutate(mustAccept ? "accept-and-execute" : "execute")
+          }
         />
       )}
       {canCancel && (

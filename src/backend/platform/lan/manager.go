@@ -14,9 +14,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/domain/event"
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/domain/wire"
+	"github.com/suxuan/suxuan/src/backend/domain/event"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/wire"
 )
 
 // Manager owns discovery, authenticated peer sessions and the in-memory
@@ -38,6 +38,14 @@ type Manager struct {
 	instanceNonce string
 	localIdentity identity.KeyPair
 	started       bool
+	starting      bool
+	closing       bool
+	lifetime      context.Context
+	cancel        context.CancelFunc
+	owned         sync.WaitGroup
+	connections   map[net.Conn]struct{}
+	stopOnce      sync.Once
+	failure       error
 }
 
 // New constructs a stopped LAN manager.
@@ -69,8 +77,10 @@ func New(config Config) (*Manager, error) {
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, fmt.Errorf("generate LAN instance nonce: %w", err)
 	}
+	lifetime, cancel := context.WithCancel(context.Background())
 	return &Manager{
-		config:        config,
+		config:   config,
+		lifetime: lifetime, cancel: cancel, connections: make(map[net.Conn]struct{}),
 		peers:         make(map[string]*peerEntry),
 		sessions:      make(map[string]*peerSession),
 		dialing:       make(map[string]struct{}),
@@ -96,80 +106,6 @@ func (m *Manager) ActiveSessionCount() int {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return len(m.sessions)
-}
-
-// Start begins the TCP peer listener and UDP multicast subscription.
-func (m *Manager) Start(ctx context.Context) error {
-	if m.config.KeyStore == nil || m.config.Peers == nil || m.config.Snapshot == nil {
-		return errors.New("LAN key store, peer store and snapshot provider are required")
-	}
-	key, revision, err := m.config.KeyStore.ConnectionKey(ctx)
-	if err != nil {
-		return fmt.Errorf("load LAN connection key: %w", err)
-	}
-	if key != "" {
-		if err := ValidateNetworkSecret(key); err != nil {
-			return fmt.Errorf("load LAN connection key: %w", err)
-		}
-	}
-	localIdentity, err := m.config.KeyStore.LocalIdentity(ctx)
-	if err != nil {
-		return fmt.Errorf("load LAN installation identity: %w", err)
-	}
-	if err := validateIdentity(localIdentity); err != nil {
-		return fmt.Errorf("load LAN installation identity: %w", err)
-	}
-	listener, err := net.Listen("tcp", m.config.PeerAddress)
-	if err != nil {
-		return fmt.Errorf("listen LAN peer endpoint: %w", err)
-	}
-	if key != "" {
-		if _, err := m.advertisedHost(); err != nil {
-			_ = listener.Close()
-			return fmt.Errorf("resolve LAN advertised host: %w", err)
-		}
-		if _, err := splitListenerPort(listener.Addr().String()); err != nil {
-			_ = listener.Close()
-			return err
-		}
-	}
-	udp, err := net.ListenMulticastUDP("udp4", nil, &net.UDPAddr{IP: net.ParseIP(m.config.DiscoveryGroup), Port: m.config.DiscoveryPort})
-	if err != nil {
-		_ = listener.Close()
-		return fmt.Errorf("listen LAN discovery: %w", err)
-	}
-	m.mu.Lock()
-	m.key, m.keyRevision, m.listener, m.udp, m.listenAddr, m.localIdentity, m.started = key, revision, listener, udp, listener.Addr().String(), localIdentity, true
-	m.mu.Unlock()
-	go m.acceptLoop(ctx, listener)
-	go m.discoveryLoop(ctx, udp)
-	go m.beaconLoop(ctx)
-	go func() {
-		<-ctx.Done()
-		m.mu.Lock()
-		for hubID, session := range m.sessions {
-			_ = session.conn.Close()
-			delete(m.sessions, hubID)
-		}
-		m.started = false
-		m.mu.Unlock()
-	}()
-	return nil
-}
-
-func (m *Manager) acceptLoop(ctx context.Context, listener net.Listener) {
-	go func() { <-ctx.Done(); _ = listener.Close() }()
-	for {
-		conn, err := listener.Accept()
-		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			m.reportError(fmt.Errorf("accept LAN peer connection: %w", err))
-			return
-		}
-		go m.ServeSession(ctx, conn, false, nil)
-	}
 }
 
 func (m *Manager) setPeerView(value PeerView) {
@@ -248,6 +184,9 @@ func (m *Manager) reportError(err error) {
 	if err == nil {
 		return
 	}
+	m.mu.Lock()
+	m.failure = errors.Join(m.failure, err)
+	m.mu.Unlock()
 	m.errorOnce.Do(func() { m.errors <- err })
 }
 
@@ -300,12 +239,16 @@ func (m *Manager) resetNamespace(ctx context.Context, nextKey string) (Connectio
 	for hubID := range m.peers {
 		oldPeers = append(oldPeers, hubID)
 	}
+	connections := make([]net.Conn, 0, len(m.sessions))
 	for hubID, session := range m.sessions {
-		_ = session.conn.Close()
+		connections = append(connections, session.conn)
 		delete(m.sessions, hubID)
 	}
 	m.peers = make(map[string]*peerEntry)
 	m.mu.Unlock()
+	for _, conn := range connections {
+		m.closeResource(conn)
+	}
 	if err := m.markPeersOffline(ctx, oldPeers); err != nil {
 		return ConnectionInfo{}, err
 	}

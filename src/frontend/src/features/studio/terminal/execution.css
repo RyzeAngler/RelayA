@@ -1,0 +1,90 @@
+.execution-mode {
+  font-size: 11px;
+  color: #b4bac6;
+  white-space: nowrap;
+}
+.execution-log {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 14px;
+  color: var(--term-text);
+  font: 12px/1.6 var(--font-mono, monospace);
+  overflow-wrap: anywhere;
+}
+.execution-log header {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+}
+.execution-log header,
+.execution-log aside {
+  margin-bottom: 10px;
+}
+.execution-log time,
+.execution-log summary {
+  color: #b4bac6;
+}
+.execution-log summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.execution-log pre {
+  margin: 4px 0 10px;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: inherit;
+  background: transparent;
+}
+.execution-step {
+  padding-block: 6px;
+  border-top: 1px solid var(--term-line);
+}
+.execution-step code {
+  display: block;
+}
+.execution-log aside {
+  border-top: 1px solid var(--term-line);
+  padding-top: 8px;
+}
+.v3-terminal-dot[data-phase="running"] {
+  background: #46bb80;
+}
+.execution-turn + .execution-turn {
+  margin-top: 18px;
+}
+.execution-log .execution-prompt {
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  background: var(--term-line);
+  border-inline-start: 2px solid #969ca8;
+}
+.agy-tool {
+  border-inline-start: 2px solid var(--term-line);
+  margin: 8px 0 12px;
+  padding-inline-start: 10px;
+}
+.agy-tool-label {
+  color: #adb7c7;
+  font-size: 11px;
+}
+.agy-tool pre {
+  margin: 2px 0;
+}
+.agy-tool-input {
+  font-weight: 600;
+}
+.execution-log .message-content {
+  --muted: #adb7c7;
+  --surface-2: var(--term-line);
+  --line-strong: var(--term-line);
+  --line: var(--term-line);
+  --code-bg: #ffffff08;
+  margin-block: 8px;
+}
+.execution-log .message-content pre {
+  padding: 8px;
+  overflow-x: auto;
+  white-space: pre;
+}

@@ -7,12 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/infrastructure/inbound/localrpc"
-	"github.com/relaya/relaya/src/backend/pkg/localapi"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/inbound/localrpc"
+	"github.com/suxuan/suxuan/src/backend/pkg/localapi"
 )
 
-// Service is the narrow application facade exposed to relay-mcp over local IPC.
+// Service is the narrow application facade exposed to suxuan-mcp over local IPC.
 type Service interface {
 	Profile(context.Context) (application.LocalNodeView, error)
 	Members(context.Context, application.MCPMembersInput) (application.TeamMemberPage, error)
@@ -60,7 +60,7 @@ func Register(router *localrpc.Router, service Service) error {
 func rpcHandler[In any, Out any](call func(context.Context, In) (Out, error)) localrpc.MethodHandler {
 	return func(ctx context.Context, request localapi.Request) (any, *localapi.Error) {
 		if request.ProtocolVersion != localapi.Version {
-			return nil, &localapi.Error{Code: "INCOMPATIBLE_LOCAL_API", Message: "RelayA bridge and Hub local API versions must match"}
+			return nil, &localapi.Error{Code: "INCOMPATIBLE_LOCAL_API", Message: "Suxuan bridge and Hub local API versions must match"}
 		}
 		ctx = localapi.WithCaller(ctx, request.Caller)
 		input, err := decodeParams[In](request.Params)

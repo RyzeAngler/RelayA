@@ -11,7 +11,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/relaya/relaya/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/application"
 )
 
 //go:embed schema.sql
@@ -23,7 +23,7 @@ type Store struct {
 }
 
 // ErrIncompatibleSchema means that an existing database was created with a
-// different RelayA schema. The first-version product deliberately rejects it
+// different Suxuan schema. The first-version product deliberately rejects it
 // instead of changing or guessing the user's data.
 var ErrIncompatibleSchema = errors.New("incompatible sqlite schema")
 
@@ -145,10 +145,7 @@ func (s *Store) WithinTx(ctx context.Context, fn func(application.Repositories) 
 		return fmt.Errorf("begin sqlite transaction: %w", err)
 	}
 	if err := fn(repositories(tx)); err != nil {
-		if rollbackErr := tx.Rollback(); rollbackErr != nil {
-			return errors.Join(err, fmt.Errorf("rollback sqlite transaction: %w", rollbackErr))
-		}
-		return err
+		return rollbackError(tx, err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit sqlite transaction: %w", err)

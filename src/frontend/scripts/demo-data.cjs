@@ -35,7 +35,7 @@ function createDemoData() {
       display_name,
       presence_status: online ? "online" : "offline",
       current_device: online
-        ? { device_id, name, relaya_version: "0.1.0" }
+        ? { device_id, name, suxuan_version: "0.2.0" }
         : null,
       current_device_id: online ? device_id : null,
       can_receive_tasks: online,
@@ -50,9 +50,9 @@ function createDemoData() {
         hostname: `demo-${index + 1}`,
         os: index % 3 === 0 ? "macOS" : "Windows",
         arch: index % 3 === 0 ? "arm64" : "x64",
-        relaya: {
+        suxuan: {
           status: member.presence_status,
-          app_version: "0.1.0",
+          app_version: "0.2.0",
           protocol_version: "1",
           last_seen_at: member.last_seen_at,
         },
@@ -63,7 +63,7 @@ function createDemoData() {
         ...structuredClone(member.devices[0]),
         device_id: "demo-device-secondary",
         name: "Mac mini",
-        relaya: { ...member.devices[0].relaya, status: "offline" },
+        suxuan: { ...member.devices[0].suxuan, status: "offline" },
       });
     return member;
   });
@@ -81,8 +81,8 @@ function createDemoData() {
       last_seen_at: ago(0),
     }));
   fixture.settings.storage = {
-    data_directory: path.join(os.tmpdir(), "relaya-demo", "data"),
-    file_directory: path.join(os.tmpdir(), "relaya-demo", "files"),
+    data_directory: path.join(os.tmpdir(), "suxuan-demo", "data"),
+    file_directory: path.join(os.tmpdir(), "suxuan-demo", "files"),
   };
   fixture.settings.last_saved_at = ago(5);
   fixture.agents.items.forEach((agent) => {

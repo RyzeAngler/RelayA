@@ -1,11 +1,13 @@
-const { spawnSync } = require("node:child_process");
+const { execFile } = require("node:child_process");
+const { promisify } = require("node:util");
+const execute = promisify(execFile);
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
 const shellEnvironmentTimeoutMs = 5000;
 
-function buildProviderEnvironment(environment = process.env, platform = process.platform, homeDirectory = os.homedir(), options = {}) {
+async function buildProviderEnvironment(environment = process.env, platform = process.platform, homeDirectory = os.homedir(), options = {}) {
   const pathKey = platform === "win32"
     ? Object.keys(environment).find((key) => key.toLowerCase() === "path") || "Path"
     : "PATH";
@@ -13,7 +15,7 @@ function buildProviderEnvironment(environment = process.env, platform = process.
     ? options.shellEnvironment
     : options.resolveShellEnvironment === false
       ? {}
-      : resolveShellEnvironment(environment, platform, options);
+      : await resolveShellEnvironment(environment, platform, options);
   const result = mergeEnvironments(environment, shellEnvironment, pathKey);
   result[pathKey] = buildProviderPath({
     currentPath: result[pathKey] || "",
@@ -21,18 +23,18 @@ function buildProviderEnvironment(environment = process.env, platform = process.
     homeDirectory,
     platform,
   });
-  return result;
+  return withoutManagementTokens(result);
 }
 
-function resolveShellEnvironment(environment, platform, options = {}) {
+async function resolveShellEnvironment(environment, platform, options = {}) {
   if (platform === "win32") {
     const command = environment.ComSpec || environment.COMSPEC || "cmd.exe";
-    const result = runShellEnvironment(options.spawnSync || spawnSync, command, ["/d", "/s", "/c", "set"], environment, options);
+    const result = await runShellEnvironment(options.execFile || execute, command, ["/d", "/s", "/c", "set"], environment, options);
     return result === null ? {} : parseEnvironmentOutput(result, platform);
   }
 
   const command = environment.SHELL || defaultUnixShell(platform);
-  const result = runShellEnvironment(options.spawnSync || spawnSync, command, ["-ilc", "env -0"], environment, options);
+  const result = await runShellEnvironment(options.execFile || execute, command, ["-ilc", "env -0"], environment, options);
   return result === null ? {} : parseEnvironmentOutput(result, platform);
 }
 
@@ -48,16 +50,31 @@ function defaultUnixShell(platform) {
   return "/bin/sh";
 }
 
-function runShellEnvironment(run, command, args, environment, options) {
-  const result = run(command, args, {
-    env: { ...environment },
-    encoding: "utf8",
-    timeout: options.shellEnvironmentTimeoutMs || shellEnvironmentTimeoutMs,
-    maxBuffer: 1024 * 1024,
-    windowsHide: true,
-  });
-  if (!result || result.error || result.status !== 0) return null;
-  return result.stdout;
+async function runShellEnvironment(run, command, args, environment, options) {
+  try {
+    const result = await run(command, args, {
+      env: withoutManagementTokens(environment), encoding: "utf8",
+      timeout: options.shellEnvironmentTimeoutMs || shellEnvironmentTimeoutMs,
+      maxBuffer: 1024 * 1024, windowsHide: true,
+    });
+    return result.stdout;
+  } catch { return null; }
+}
+
+function withoutManagementTokens(environment) {
+  return Object.fromEntries(Object.entries(environment).filter(([key]) =>
+    !/^(?:VITE_)?SUXUAN_(?:.*_)?API_TOKEN$/i.test(key)));
+}
+
+function createProviderEnvironmentResolver(build = buildProviderEnvironment) {
+  let pending;
+  return async () => {
+    if (!pending) pending = Promise.resolve().then(build).then(withoutManagementTokens).catch((error) => {
+      pending = undefined;
+      throw error;
+    });
+    return { ...await pending };
+  };
 }
 
 function parseEnvironmentOutput(output, platform) {
@@ -165,4 +182,4 @@ function isDirectory(candidate, fileSystem) {
   }
 }
 
-module.exports = { buildProviderEnvironment, buildProviderPath, parseEnvironmentOutput, resolveShellEnvironment };
+module.exports = { createProviderEnvironmentResolver, withoutManagementTokens, buildProviderEnvironment, buildProviderPath, parseEnvironmentOutput, resolveShellEnvironment };

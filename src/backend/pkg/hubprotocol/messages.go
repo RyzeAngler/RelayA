@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/domain/wire"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/wire"
 )
 
-// Version is the first RelayA Hub protocol version.
+// Version is the first Suxuan Hub protocol version.
 const Version = "1"
 
 // MessageType identifies a Hub-to-Hub command or event.

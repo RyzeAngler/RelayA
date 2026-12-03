@@ -14,8 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/pkg/httpcors"
 )
 
 type EventSource interface {
@@ -63,25 +64,52 @@ func (s *Server) Serve(ctx context.Context) error {
 	if err != nil || host != "127.0.0.1" {
 		return errors.New("REST server must bind to 127.0.0.1")
 	}
+	if s.config.AllowedOrigin != "" {
+		if err := httpcors.ValidateOrigin(s.config.AllowedOrigin); err != nil {
+			return fmt.Errorf("REST allowed origin: %w", err)
+		}
+	}
+	listener, err := net.Listen("tcp", s.config.Address)
+	if err != nil {
+		return fmt.Errorf("listen Hub REST: %w", err)
+	}
+	return s.serveHTTP(ctx, listener)
+}
+
+func (s *Server) serveHTTP(ctx context.Context, listener net.Listener) (result error) {
+	requests := new(requestLifecycle)
+	defer requests.closeAndWait()
+	serveCtx, cancel := context.WithCancel(ctx)
 	httpServer := &http.Server{
-		Addr: s.config.Address, Handler: s.handler,
+		Handler:           requests.handler(s.handler),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second,
 		WriteTimeout: 0, IdleTimeout: 60 * time.Second,
+		BaseContext: func(net.Listener) context.Context { return serveCtx },
 	}
-	shutdownComplete := make(chan struct{})
-	go func() {
-		defer close(shutdownComplete)
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = httpServer.Shutdown(shutdownCtx)
-	}()
-	err = httpServer.ListenAndServe()
-	if errors.Is(err, http.ErrServerClosed) {
-		<-shutdownComplete
+	defer func() { requests.close(); cancel(); result = errors.Join(result, httpServer.Close()) }()
+	shutdownDone := make(chan error, 1)
+	stop := context.AfterFunc(serveCtx, func() {
+		requests.close()
+		shutdownCtx, stopShutdown := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer stopShutdown()
+		shutdownErr := httpServer.Shutdown(shutdownCtx)
+		if shutdownErr != nil {
+			shutdownErr = errors.Join(shutdownErr, httpServer.Close())
+		}
+		shutdownDone <- shutdownErr
+	})
+	serveErr := httpServer.Serve(listener)
+	requests.close()
+	cancel()
+	if !stop() {
+		if shutdownErr := <-shutdownDone; shutdownErr != nil {
+			return fmt.Errorf("shutdown Hub REST: %w", shutdownErr)
+		}
+	}
+	if errors.Is(serveErr, http.ErrServerClosed) {
 		return ctx.Err()
 	}
-	return err
+	return fmt.Errorf("serve Hub REST: %w", serveErr)
 }
 
 func (s *Server) routes() http.Handler {
@@ -94,6 +122,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/v1/tasks", s.tasks)
 	mux.HandleFunc("/api/v1/tasks/{task_id}", s.taskResource)
 	mux.HandleFunc("/api/v1/tasks/{task_id}/attempts", s.taskAttempts)
+	mux.HandleFunc("/api/v1/tasks/{task_id}/accept-and-execute", s.taskAcceptAndExecute)
 	mux.HandleFunc("/api/v1/tasks/{task_id}/cancel", s.cancelTask)
 	mux.HandleFunc("/api/v1/local-agents", s.localAgents)
 	mux.HandleFunc("/api/v1/local-agents/{agent_id}", s.localAgent)
@@ -109,7 +138,7 @@ func (s *Server) routes() http.Handler {
 	} else {
 		mux.HandleFunc("/", s.staticFile)
 	}
-	return s.recoverMiddleware(s.requestIDMiddleware(s.authMiddleware(mux)))
+	return s.recoverMiddleware(s.requestIDMiddleware(s.corsMiddleware(s.authMiddleware(mux))))
 }
 
 // staticFile serves the packaged React application and falls back to

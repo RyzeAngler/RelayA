@@ -9,8 +9,8 @@
       "device_id": "d_wang",
       "name": "MacBook Pro"
     },
-    "relaya": {
-      "name": "RelayA",
+    "suxuan": {
+      "name": "Suxuan",
       "status": "online",
       "network_status": "connected",
       "latency_ms": 12,
@@ -25,8 +25,8 @@
       "display_name": "王宁",
       "avatar_url": null
     },
-    "relaya": {
-      "name": "RelayA",
+    "suxuan": {
+      "name": "Suxuan",
       "status": "online",
       "network_status": "connected",
       "latency_ms": 12,
@@ -37,8 +37,8 @@
     "default_agent_id": "a_codex",
     "default_agent_type": "codex",
     "storage": {
-      "data_directory": "/Users/w/RelayA/data",
-      "file_directory": "/Users/w/RelayA/files"
+      "data_directory": "/tmp/suxuan-demo/data",
+      "file_directory": "/tmp/suxuan-demo/files"
     },
     "notifications": {
       "task_received": true,
@@ -422,7 +422,7 @@
       "current_device": {
         "device_id": "d_p_lin",
         "name": "MacBook Pro",
-        "relaya_version": "0.1.0"
+        "suxuan_version": "0.2.0"
       },
       "latency_ms": 12,
       "can_receive_tasks": true,
@@ -437,7 +437,7 @@
           "hostname": "local",
           "os": "macOS",
           "arch": "arm64",
-          "relaya": {
+          "suxuan": {
             "status": "online",
             "app_version": "0.1.0",
             "protocol_version": "1",
@@ -454,7 +454,7 @@
       "current_device": {
         "device_id": "d_p_chen",
         "name": "Windows PC",
-        "relaya_version": "0.1.0"
+        "suxuan_version": "0.2.0"
       },
       "latency_ms": 18,
       "can_receive_tasks": true,
@@ -469,7 +469,7 @@
           "hostname": "local",
           "os": "Windows",
           "arch": "arm64",
-          "relaya": {
+          "suxuan": {
             "status": "online",
             "app_version": "0.1.0",
             "protocol_version": "1",

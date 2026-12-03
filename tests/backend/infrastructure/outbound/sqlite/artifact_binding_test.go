@@ -8,21 +8,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/domain/agent"
-	"github.com/relaya/relaya/src/backend/domain/artifact"
-	"github.com/relaya/relaya/src/backend/domain/contextbundle"
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/infrastructure/outbound/filestore"
-	"github.com/relaya/relaya/src/backend/infrastructure/outbound/sqlite"
-	"github.com/relaya/relaya/src/backend/platform/eventbus"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/domain/agent"
+	"github.com/suxuan/suxuan/src/backend/domain/artifact"
+	"github.com/suxuan/suxuan/src/backend/domain/contextbundle"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/outbound/filestore"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/outbound/sqlite"
+	"github.com/suxuan/suxuan/src/backend/platform/eventbus"
 )
 
 func TestTaskCreateBindsContextArtifactToCreatedTask(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, time.August, 31, 11, 0, 0, 0, time.UTC)
 	root := t.TempDir()
-	store, err := sqlite.Open(filepath.Join(root, "relaya.db"))
+	store, err := sqlite.Open(filepath.Join(root, "hub.db"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestDeleteLocalRemovesOnlyUnboundArtifactMetadata(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, time.August, 31, 12, 0, 0, 0, time.UTC)
 	root := t.TempDir()
-	store, err := sqlite.Open(filepath.Join(root, "relaya.db"))
+	store, err := sqlite.Open(filepath.Join(root, "hub.db"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

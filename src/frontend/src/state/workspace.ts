@@ -1,6 +1,14 @@
 import { create } from "zustand";
 
-export type Page = "tasks" | "team" | "agents" | "settings";
+export type Page =
+  | "studio"
+  | "monitor"
+  | "tasks"
+  | "team"
+  | "network"
+  | "agents"
+  | "hub-agents"
+  | "settings";
 export type Scope = "all" | "inbox" | "sent";
 export type TaskFilter = "all" | "pending" | "ready" | "active" | "closed";
 export type TaskSort = "created" | "updated";
@@ -39,7 +47,7 @@ interface Workspace {
 }
 
 export const useWorkspace = create<Workspace>((set) => ({
-  page: "tasks",
+  page: "studio",
   expandedTask: null,
   revealTask: null,
   scope: "all",

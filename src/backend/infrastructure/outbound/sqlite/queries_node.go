@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
 )
 
 type scanner interface{ Scan(...any) error }
@@ -37,16 +37,16 @@ func (s *Store) GetLocalNode(ctx context.Context) (application.LocalNodeView, er
 	var address string
 	var port int
 	if err := row.Scan(&value.Person.PersonID, &value.Person.DisplayName, &avatar,
-		&value.Device.DeviceID, &value.Device.Name, &value.RelayA.HubID, &value.RelayA.Name,
-		&value.RelayA.Status, &value.RelayA.NetworkStatus, &value.RelayA.LatencyMS,
-		&address, &port, &value.RelayA.AppVersion, &value.RelayA.ProtocolVersion); err != nil {
+		&value.Device.DeviceID, &value.Device.Name, &value.Suxuan.HubID, &value.Suxuan.Name,
+		&value.Suxuan.Status, &value.Suxuan.NetworkStatus, &value.Suxuan.LatencyMS,
+		&address, &port, &value.Suxuan.AppVersion, &value.Suxuan.ProtocolVersion); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return value, application.ErrNotFound
 		}
 		return value, err
 	}
 	value.Person.AvatarURL = application.FormatMediaURL(avatar)
-	value.RelayA.ListenAddress = joinAddress(address, port)
+	value.Suxuan.ListenAddress = joinAddress(address, port)
 	return value, nil
 }
 
@@ -96,7 +96,7 @@ func (s *Store) GetOverview(ctx context.Context, personID identity.PersonID, rec
 		return application.OverviewView{}, err
 	}
 	return application.OverviewView{
-		RelayA: local.RelayA, TaskCounts: counts, RecentTasks: recent,
+		Suxuan: local.Suxuan, TaskCounts: counts, RecentTasks: recent,
 		OnlineMembers: application.OnlineMembersView{Total: totalOnline, Items: online},
 		LocalAgents:   agents, GeneratedAt: now.UTC(),
 	}, nil

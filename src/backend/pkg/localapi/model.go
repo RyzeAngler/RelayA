@@ -1,4 +1,4 @@
-// Package localapi defines the JSON-RPC contract between Desktop, relay-mcp, and relay-hub.
+// Package localapi defines the JSON-RPC contract between Desktop, suxuan-mcp, and suxuan-hub.
 package localapi
 
 import "encoding/json"

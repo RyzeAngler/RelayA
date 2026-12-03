@@ -198,13 +198,13 @@ export function TeamPage({
                 <div>
                   <strong>{device.name}</strong>
                   <small>
-                    {device.os} · {device.arch} · {device.relaya.app_version}
+                    {device.os} · {device.arch} · {device.suxuan.app_version}
                   </small>
                 </div>
                 <Badge
-                  tone={device.relaya.status === "online" ? "green" : "neutral"}
+                  tone={device.suxuan.status === "online" ? "green" : "neutral"}
                 >
-                  {device.relaya.status === "online" ? "在线" : "离线"}
+                  {device.suxuan.status === "online" ? "在线" : "离线"}
                 </Badge>
               </div>
             ))}

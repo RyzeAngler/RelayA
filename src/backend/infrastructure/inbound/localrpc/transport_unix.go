@@ -13,8 +13,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/pkg/localapi"
-	pkglocalrpc "github.com/relaya/relaya/src/backend/pkg/localrpc"
+	"github.com/suxuan/suxuan/src/backend/pkg/localapi"
+	pkglocalrpc "github.com/suxuan/suxuan/src/backend/pkg/localrpc"
 )
 
 type unixEndpointListener struct {

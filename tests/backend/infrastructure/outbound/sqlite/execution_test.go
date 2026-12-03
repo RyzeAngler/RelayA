@@ -6,18 +6,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/domain/agent"
-	"github.com/relaya/relaya/src/backend/domain/contextbundle"
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/infrastructure/outbound/filestore"
-	"github.com/relaya/relaya/src/backend/infrastructure/outbound/sqlite"
-	"github.com/relaya/relaya/src/backend/platform/eventbus"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/domain/agent"
+	"github.com/suxuan/suxuan/src/backend/domain/contextbundle"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/outbound/filestore"
+	"github.com/suxuan/suxuan/src/backend/infrastructure/outbound/sqlite"
+	"github.com/suxuan/suxuan/src/backend/platform/eventbus"
 )
 
 func TestExecutionLeasePreventsDuplicateAttemptAndAllowsExpiredRecovery(t *testing.T) {
 	ctx := context.Background()
-	store, err := sqlite.Open("file:relaya-execution-lease-test?mode=memory&cache=shared")
+	store, err := sqlite.Open("file:suxuan-execution-lease-test?mode=memory&cache=shared")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

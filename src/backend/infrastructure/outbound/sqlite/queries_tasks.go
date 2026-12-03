@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/domain/artifact"
-	"github.com/relaya/relaya/src/backend/domain/contextbundle"
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/domain/task"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/domain/artifact"
+	"github.com/suxuan/suxuan/src/backend/domain/contextbundle"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/task"
 )
 
 const taskSummarySelect = `SELECT t.id, t.title,
@@ -263,39 +263,12 @@ func inputFiles(bundle contextbundle.Bundle) ([]application.TaskInputFileView, e
 }
 
 func (s *Store) TaskInputFilesReady(ctx context.Context, taskID identity.TaskID) (bool, error) {
-	value, err := s.Repositories().Tasks.Get(ctx, taskID)
+	repositories := s.Repositories()
+	value, err := repositories.Tasks.Get(ctx, taskID)
 	if err != nil {
 		return false, err
 	}
-	bundle, err := s.Repositories().Contexts.Get(ctx, value.ContextBundleID)
-	if err != nil {
-		return false, err
-	}
-	files, err := inputFiles(bundle)
-	if err != nil {
-		return false, err
-	}
-	for _, file := range files {
-		if file.Availability != "ready" {
-			return false, nil
-		}
-	}
-	for _, item := range bundle.Items {
-		if item.ArtifactID == nil {
-			continue
-		}
-		stored, artifactErr := s.Repositories().Artifacts.Get(ctx, *item.ArtifactID)
-		if artifactErr != nil {
-			if errors.Is(artifactErr, application.ErrNotFound) {
-				return false, nil
-			}
-			return false, fmt.Errorf("load input artifact %s: %w", *item.ArtifactID, artifactErr)
-		}
-		if stored.Status != artifact.StatusReady {
-			return false, nil
-		}
-	}
-	return true, nil
+	return application.TaskInputsReady(ctx, repositories, value.ContextBundleID)
 }
 
 func (s *Store) GetVisibleArtifact(ctx context.Context, artifactID identity.ArtifactID, personID identity.PersonID) (application.VisibleArtifact, error) {

@@ -13,10 +13,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/relaya/relaya/src/backend/application"
-	"github.com/relaya/relaya/src/backend/domain/agent"
-	"github.com/relaya/relaya/src/backend/domain/identity"
-	"github.com/relaya/relaya/src/backend/domain/result"
+	"github.com/suxuan/suxuan/src/backend/application"
+	"github.com/suxuan/suxuan/src/backend/domain/agent"
+	"github.com/suxuan/suxuan/src/backend/domain/identity"
+	"github.com/suxuan/suxuan/src/backend/domain/result"
+	"github.com/suxuan/suxuan/src/backend/pkg/processcmd"
+	"github.com/suxuan/suxuan/src/backend/pkg/processenv"
 )
 
 // CommandRunner adapts registered provider CLIs to the normalized provider
@@ -223,17 +225,22 @@ func (r *CommandRunner) launch(ctx context.Context, driver Driver, job applicati
 	providerType := driver.ExternalType()
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	command := exec.CommandContext(runCtx, job.Command, invocation.Args...)
+	command.Env = processenv.WithoutManagementTokens(nil)
 	// The process-tree monitor owns cancellation to avoid racing a parent-only kill.
 	command.Cancel = nil
+	if job.WorkingDir != "" {
+		command.Dir = job.WorkingDir
+	}
+	if err := processcmd.Prepare(command); err != nil {
+		cancel()
+		return application.ProviderSessionHandle{}, nil, err
+	}
 	tree, err := newProcessTree(command)
 	if err != nil {
 		cancel()
 		return application.ProviderSessionHandle{}, nil, fmt.Errorf("prepare %s process tree: %w", providerType, err)
 	}
 	command.Stdin = strings.NewReader(prompt)
-	if job.WorkingDir != "" {
-		command.Dir = job.WorkingDir
-	}
 	stdout, err := command.StdoutPipe()
 	if err != nil {
 		cancel()
@@ -251,12 +258,9 @@ func (r *CommandRunner) launch(ctx context.Context, driver Driver, job applicati
 		closeErr := tree.Close()
 		return application.ProviderSessionHandle{}, nil, errors.Join(fmt.Errorf("start %s: %w", providerType, err), closeErr)
 	}
-	if err := tree.Attach(command); err != nil {
+	if err := attachStartedProcess(command, tree); err != nil {
 		cancel()
-		killErr := tree.Kill()
-		waitErr := command.Wait()
-		closeErr := tree.Close()
-		return application.ProviderSessionHandle{}, nil, errors.Join(fmt.Errorf("attach %s process tree: %w", providerType, err), killErr, waitErr, closeErr)
+		return application.ProviderSessionHandle{}, nil, fmt.Errorf("attach %s process tree: %w", providerType, err)
 	}
 	events := make(chan application.ProviderEvent, 128)
 	handle := application.ProviderSessionHandle{ProviderSessionID: invocation.ProviderSessionID, PID: command.Process.Pid}
