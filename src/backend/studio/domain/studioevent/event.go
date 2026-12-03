@@ -2,6 +2,8 @@
 package studioevent
 
 import (
+	"slices"
+
 	"github.com/suxuan/suxuan/src/backend/studio/domain/agentruntime"
 	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
 )
@@ -21,6 +23,20 @@ func (e Event) Clone() Event {
 			v.StartedAt = &stamp
 		}
 		e.Service = &v
+	}
+	if e.Plan != nil {
+		plan := *e.Plan
+		plan.Nodes = slices.Clone(e.Plan.Nodes)
+		for index := range plan.Nodes {
+			node := &plan.Nodes[index]
+			node.DependsOn = slices.Clone(node.DependsOn)
+			node.InputFiles = slices.Clone(node.InputFiles)
+			if node.OnNeedsFix != nil {
+				policy := *node.OnNeedsFix
+				node.OnNeedsFix = &policy
+			}
+		}
+		e.Plan = &plan
 	}
 	if e.Agent != nil {
 		v := *e.Agent

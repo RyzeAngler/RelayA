@@ -14,6 +14,12 @@ import (
 )
 
 func describeCommand(ctx context.Context, config CommandConfig, entry agentruntime.CatalogEntry) (agentruntime.CatalogEntry, error) {
+	entry.Source, entry.Protocol = agentruntime.Builtin, "builtin"
+	entry.Capabilities = agentruntime.AdapterCapabilities{
+		StudioChat: true, ReadOnly: entry.AgentType != agentruntime.DeepSeekHarness,
+		HubTask:         entry.AgentType == agentruntime.Codex || entry.AgentType == agentruntime.Claude,
+		ProjectRegister: entry.AgentType == agentruntime.Codex, ListModels: entry.AgentType != agentruntime.Claude,
+	}
 	if metadata, ok := agentruntime.AgentInfo(entry.AgentType); ok {
 		entry.DisplayName = metadata.DisplayName
 	}

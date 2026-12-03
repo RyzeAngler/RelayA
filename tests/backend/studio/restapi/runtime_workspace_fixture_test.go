@@ -3,6 +3,7 @@ package restapi_test
 import (
 	"context"
 	"database/sql"
+	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/planfiles"
 	"io"
 	"log/slog"
 	"os"
@@ -69,10 +70,14 @@ func completeRuntimeFixture(t *testing.T, db *sql.DB, runtime restapi.Runtime, r
 		t.Fatal(err)
 	}
 
+	composer, err := application.NewContextComposer(projects, rooms, messages, consensus, rollover)
+	if err != nil {
+		t.Fatal(err)
+	}
 	gate := application.NewRoomAgentGate()
 	git := gitinspect.New()
 	registrar := projectregister.NewWithConfigPath(filepath.Join(directory, "codex", "config.toml"))
-	turns, err := application.NewRoomOrchestrator(application.RoomOrchestratorConfig{Projects: projects, Rooms: rooms, Messages: messages, Gate: gate, Drivers: registry, Git: git, Registrar: registrar, Events: events, Observer: monitor, Clock: realClock{}, Logger: logger})
+	turns, err := application.NewRoomOrchestrator(application.RoomOrchestratorConfig{ContextComposer: composer, WorkspaceLock: application.NewWorkspaceLock(), Projects: projects, Rooms: rooms, Messages: messages, Gate: gate, Drivers: registry, Git: git, Registrar: registrar, Events: events, Observer: monitor, Clock: realClock{}, Logger: logger})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,10 +104,13 @@ func completeRuntimeFixture(t *testing.T, db *sql.DB, runtime restapi.Runtime, r
 	if err != nil {
 		t.Fatal(err)
 	}
-	reader, err := application.NewStudioReader(projects, rooms, messages, consensus, git)
+	planRepo, err := repo.NewPlansRepository(db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime.Workspace, runtime.Usage, runtime.Reader = workspace, monitor, reader
+	scheduler := application.NewPlanScheduler(planRepo, turns, planfiles.Store{})
+	runtime.Planning = application.NewPlanService(planRepo, rooms, projects, messages, registry, events, scheduler)
+	runtime.Scheduler = scheduler
+	runtime.Workspace, runtime.Usage, runtime.Diffs = workspace, monitor, git
 	return runtime, gate
 }

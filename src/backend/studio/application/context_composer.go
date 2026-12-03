@@ -206,3 +206,53 @@ func (s *ContextComposer) appendParallel(ctx context.Context, prompt *strings.Bu
 	}
 	return nil
 }
+
+// composePlanTask is evaluated after acquiring the native session gate so a
+// queued turn sees the session binding committed by its predecessor.
+func composePlanTask(plan chatroom.ExecutionPlan, node chatroom.PlanNode, firstTurn bool) string {
+	var prompt strings.Builder
+	if firstTurn {
+		fmt.Fprintf(&prompt, "[Suxuan Studio Protocol · session_id: %s]\n协同目录 docs/.suxuan/%s/。成员交接交由 Studio 调度，禁止自行启动其他 Agent CLI。每轮按任务卡读取输入。可写时把结果写到输出路径，只读时把同样内容放在最终回复。以 YAML frontmatter 标明 session_id、plan_seq、node_id、agent、role、verdict（done、pass、needs_fix 或 blocked），随后给出结论和证据。\n\n", plan.SessionID, plan.SessionID)
+	}
+	fmt.Fprintf(&prompt, "[Task · plan-%02d / %s]\n角色：%s（%s）\n任务：%s\n", plan.PlanSeq, node.ID, node.Role, node.Mode, node.Task)
+	if len(node.InputFiles) > 0 {
+		fmt.Fprintf(&prompt, "输入文件：\n- %s\n", strings.Join(node.InputFiles, "\n- "))
+	}
+	fmt.Fprintf(&prompt, "输出路径：%s", node.OutputFile)
+	if node.Mode == chatroom.ModeReadOnly {
+		prompt.WriteString("\n本轮只读。优先用文件读取工具查看输入文件和项目资料，在最终回复中交付正文。")
+	}
+	if node.Role == "verifier" {
+		prompt.WriteString("\n回执格式：第一行用三个短横线开始 YAML，不要放进代码块。实际核验通过填 pass，需修订填 needs_fix，无法核验填 blocked。示例：\n---\nverdict: needs_fix\n---\n正文写本次核验结论和具体依据。")
+	}
+	for _, dep := range node.DependsOn {
+		if predecessor := planNode(&plan, dep); predecessor != nil && predecessor.Status == chatroom.NodeStatusSkipped {
+			fmt.Fprintf(&prompt, "\n已人工跳过 %s，其输出可能缺失。裁决说明：%s", predecessor.Title, predecessor.ErrorText)
+		}
+	}
+	return prompt.String()
+}
+
+// planContext reuses the project's pinned guidance and a member's rollover summary.
+func (s *ContextComposer) planContext(ctx context.Context, projectID string, agent chatroom.RoomAgent) (string, error) {
+	items, err := s.consensus.ListConsensus(ctx, projectID)
+	if err != nil {
+		return "", err
+	}
+	var prompt strings.Builder
+	var pinned []chatroom.ConsensusItem
+	for _, item := range items {
+		if item.Pinned {
+			pinned = append(pinned, item)
+		}
+	}
+	if len(pinned) > 0 {
+		text, _ := renderConsensus(pinned)
+		prompt.WriteString(text)
+		prompt.WriteByte('\n')
+	}
+	if err := s.appendCheckpoint(ctx, &prompt, agent); err != nil {
+		return "", err
+	}
+	return prompt.String(), nil
+}

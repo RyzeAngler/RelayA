@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -73,11 +74,11 @@ func TestStudioRESTDeleteDuringLongSummaryDoesNotBlockOtherProjectAgentMessages(
 	}
 	posted := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
-		posted <- runtimeResponse(handler, "POST", "/rooms/"+otherRoom.ID+"/messages", jsonBody(t, map[string]any{"content_markdown": "independent pending work", "agent_ids": []string{otherAgent.ID}}))
+		posted <- runtimeResponse(handler, "POST", "/rooms/"+otherRoom.ID+"/plans/draft", directDraftBody(t, otherRoom, otherAgent, "independent pending work"))
 	}()
 	select {
 	case response := <-posted:
-		if response.Code != 201 {
+		if response.Code != 200 {
 			t.Fatalf("other project blocked: %d %s", response.Code, response.Body.String())
 		}
 	case <-time.After(time.Second):
@@ -86,7 +87,7 @@ func TestStudioRESTDeleteDuringLongSummaryDoesNotBlockOtherProjectAgentMessages(
 	values := dataOf[struct {
 		Messages []chatroom.RoomMessage `json:"messages"`
 	}](t, requestRuntime(t, handler, "GET", "/rooms/"+otherRoom.ID+"/messages", "", 200))
-	if len(values.Messages) == 0 || values.Messages[0].ContentMarkdown != "independent pending work" {
+	if len(values.Messages) == 0 || !strings.HasSuffix(values.Messages[0].ContentMarkdown, "independent pending work") {
 		t.Fatal("independent message was not persisted while summary was blocked")
 	}
 	release.Do(func() { close(summary.release) })

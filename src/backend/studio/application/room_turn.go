@@ -22,6 +22,31 @@ func (o *RoomOrchestrator) run(job *roomJob) error {
 	if err != nil {
 		return o.finish(job, agent, false, err)
 	}
+	if job.planTurn != nil || o.config.WorkspaceLock != nil {
+		unlockWorkspace, err := o.workspaces.Acquire(job.context, job.project.RootPath, !job.noFileEdit)
+		if err != nil {
+			return o.finish(job, agent, false, err)
+		}
+		defer unlockWorkspace()
+	}
+	if turn := job.planTurn; turn != nil {
+		if err := turn.observer.OnNodeTurnStarted(job.context, turn.plan.ID, turn.node.ID, job.message.ID); err != nil {
+			if errors.Is(err, errPlanPaused) {
+				job.parked = true
+				err = context.Canceled
+			}
+			return o.finish(job, agent, false, err)
+		}
+		first := agent.ProviderSessionID == "" || agent.ProviderSessionID != agent.ProtocolSessionID
+		job.prompt = composePlanTask(turn.plan, turn.node, first)
+		if first && o.config.ContextComposer != nil {
+			contextPrompt, err := o.config.ContextComposer.planContext(job.context, job.project.ID, agent)
+			if err != nil {
+				return o.finish(job, agent, false, err)
+			}
+			job.prompt = contextPrompt + job.prompt
+		}
+	}
 	job.message.Status = "streaming"
 	if err := o.saveMessage(job.context, job, "message.updated", nil); err != nil {
 		return o.finish(job, agent, false, err)
@@ -158,6 +183,9 @@ func (o *RoomOrchestrator) finish(job *roomJob, agent chatroom.RoomAgent, comple
 	job.mu.Unlock()
 	var agentErr error
 	if agent.ID != "" {
+		if job.planTurn != nil && completed && cause == nil {
+			agent.ProtocolSessionID = agent.ProviderSessionID
+		}
 		agent.TurnStatus, agent.ActivePID = "idle", 0
 		if cause != nil && !onlyCancellation(cause) {
 			agent.TurnStatus, agent.LastError = "error", cause.Error()
@@ -167,6 +195,10 @@ func (o *RoomOrchestrator) finish(job *roomJob, agent chatroom.RoomAgent, comple
 		agentErr = o.saveAgent(ctx, job, agent)
 	}
 	persistenceErr := errors.Join(messageErr, agentErr)
+	if turn := job.planTurn; turn != nil && !job.parked {
+		hookErr := turn.observer.OnNodeTurnFinished(ctx, turn.plan.ID, turn.node.ID, job.project.RootPath, job.message, errors.Join(cause, persistenceErr))
+		persistenceErr = errors.Join(persistenceErr, hookErr)
+	}
 	o.rememberFault(job.message.ID, persistenceErr)
 	return errors.Join(cause, persistenceErr)
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +14,32 @@ import (
 	"github.com/suxuan/suxuan/src/backend/studio/domain/agentruntime"
 	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/drivers"
 )
+
+func TestAntigravityDeniedActionEndsTurnCleanly(t *testing.T) {
+	for _, mode := range []string{"denied_action", "denied_action_hang"} {
+		t.Run(mode, func(t *testing.T) {
+			config, _ := fixtureConfig(t, "antigravity", mode)
+			config.Environment = append(config.Environment, "GORACE=atexit_sleep_ms=0")
+			driver, err := drivers.NewAntigravity(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			var last agentruntime.NormalizedStreamEvent
+			err = driver.RunTurn(ctx, agentruntime.TurnRequest{WorkingDir: t.TempDir(), Prompt: "review", NoFileEditHint: true}, func(e agentruntime.NormalizedStreamEvent) error {
+				last = e
+				return nil
+			})
+			if ctx.Err() != nil || err == nil || !strings.Contains(err.Error(), "Bash 操作被拒绝") || last.Type != agentruntime.Failed {
+				t.Fatalf("denial result = %v, event = %v", err, last.Type)
+			}
+			if mode == "denied_action" && (strings.Contains(err.Error(), "studio driver exited") || strings.Contains(err.Error(), "permission setup advice")) {
+				t.Fatalf("spurious exit diagnostic: %v", err)
+			}
+		})
+	}
+}
 
 func TestCodexCancellationWaitsForEntireProcessTree(t *testing.T) {
 	t.Parallel()

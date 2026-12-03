@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"database/sql"
+	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/planfiles"
 	"log/slog"
 
 	"github.com/suxuan/suxuan/src/backend/studio/application"
@@ -10,7 +12,7 @@ import (
 	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/terminal"
 )
 
-func (s *runtimeServices) buildWorkspace(db *sql.DB, logger *slog.Logger) error {
+func (s *runtimeServices) buildWorkspace(ctx context.Context, db *sql.DB, logger *slog.Logger) error {
 	projects, err := servicesqlite.NewProjectsRepository(db)
 	if err != nil {
 		return err
@@ -32,9 +34,13 @@ func (s *runtimeServices) buildWorkspace(db *sql.DB, logger *slog.Logger) error 
 		return err
 	}
 
+	composer, err := application.NewContextComposer(projects, rooms, messages, consensus, rollovers)
+	if err != nil {
+		return err
+	}
 	gate := application.NewRoomAgentGate()
 	git := gitinspect.New()
-	s.turns, err = application.NewRoomOrchestrator(application.RoomOrchestratorConfig{Projects: projects, Rooms: rooms, Messages: messages, Gate: gate, Drivers: s.registry, Git: git, Registrar: s.registry, Events: s.events, Observer: s.usage, Clock: wallClock{}, Logger: logger})
+	s.turns, err = application.NewRoomOrchestrator(application.RoomOrchestratorConfig{ContextComposer: composer, WorkspaceLock: application.NewWorkspaceLock(), Projects: projects, Rooms: rooms, Messages: messages, Gate: gate, Drivers: s.registry, Git: git, Registrar: s.registry, Events: s.events, Observer: s.usage, Clock: wallClock{}, Logger: logger})
 	if err != nil {
 		return err
 	}
@@ -50,10 +56,15 @@ func (s *runtimeServices) buildWorkspace(db *sql.DB, logger *slog.Logger) error 
 	if err != nil {
 		return err
 	}
-	s.reader, err = application.NewStudioReader(projects, rooms, messages, consensus, git)
+	plans, err := servicesqlite.NewPlansRepository(db)
 	if err != nil {
 		return err
 	}
+	if err := plans.RecoverInterruptedPlans(ctx); err != nil {
+		return err
+	}
+	s.scheduler = application.NewPlanScheduler(plans, s.turns, planfiles.Store{})
+	s.planning = application.NewPlanService(plans, rooms, projects, messages, s.registry, s.events, s.scheduler)
 	s.terminals, err = application.NewTerminalSessionManager(s.turns, s.registry, terminal.Launcher{}, logger)
 	return err
 }

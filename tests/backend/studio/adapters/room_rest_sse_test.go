@@ -67,11 +67,25 @@ func submit(t *testing.T, server *daemon, ch room) message {
 }
 func submitText(t *testing.T, server *daemon, ch room, prompt string) message {
 	t.Helper()
-	msg := api[message](t, server, "POST", "/rooms/"+ch.id+"/messages", obj{"content_markdown": prompt, "agent_ids": []string{ch.member}, "client_submission_id": unique()}, 201)
-	if msg.ID == "" || msg.Seq < 1 {
-		t.Fatalf("bad submission: %+v", msg)
+	roomPath := "/rooms/" + ch.id
+	current := api[struct {
+		Room struct {
+			SessionID string `json:"active_session_id"`
+			NextSeq   int64  `json:"next_seq"`
+		}
+	}](t, server, "GET", roomPath, nil, 200).Room
+	plan := api[struct {
+		Source string `json:"source_msg_id"`
+	}](t, server, "POST", roomPath+"/plans/draft", obj{"room_id": ch.id, "session_id": current.SessionID, "encoded_text": "@{" + ch.member + ":Offline member} " + prompt, "client_submission_id": unique()}, 200)
+	// Use the persisted sequence of the submitted user message as the SSE cursor.
+	page := api[struct{ Messages []message }](t, server, "GET", fmt.Sprintf("%s/messages?after_seq=%d", roomPath, max(0, current.NextSeq-1)), nil, 200)
+	for _, msg := range page.Messages {
+		if msg.ID == plan.Source && msg.Seq > 0 {
+			return msg
+		}
 	}
-	return msg
+	t.Fatalf("plan missing source message %q", plan.Source)
+	return message{}
 }
 func result(t *testing.T, server *daemon, ch room, after int64, want string) message {
 	t.Helper()

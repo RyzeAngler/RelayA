@@ -23,6 +23,7 @@ import (
 	"github.com/suxuan/suxuan/src/backend/studio/application"
 	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/inbound/localrpc"
 	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/inbound/restapi"
+	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/gitinspect"
 	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/sqlite"
 )
 
@@ -109,13 +110,13 @@ func run(ctx context.Context, cfg config, logger *slog.Logger) (err error) {
 	rest, err := restapi.New(restapi.Config{
 		Address: cfg.httpAddress, Token: cfg.apiToken,
 		AllowedOrigin: cfg.allowedOrigin, Logger: logger,
-	}, health, restapi.Runtime{Catalog: services.registry, Models: services.registry, Terminals: services.terminals, Services: services.supervisor, Events: services.events, Workspace: services.workspace, Usage: services.usage, Reader: services.reader})
+	}, health, restapi.Runtime{Catalog: services.registry, Models: services.registry, Terminals: services.terminals, Services: services.supervisor, Events: services.events, Workspace: services.workspace, Usage: services.usage, Diffs: gitinspect.New(), Planning: services.planning, Scheduler: services.scheduler})
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	ipc, err := localrpc.NewReadOnly(cfg.ipcPath, health, services.reader, cancel, logger)
+	ipc, err := localrpc.New(cfg.ipcPath, health, cancel, logger)
 	if err != nil {
 		return err
 	}

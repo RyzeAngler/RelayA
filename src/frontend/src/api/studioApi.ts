@@ -5,7 +5,6 @@ import type {
   ConsensusInput,
   ConsensusItem,
   DiscoveredProcess,
-  MessageInput,
   ModelCatalog,
   RoomAgent,
   RoomAgentInput,
@@ -152,10 +151,10 @@ export const studioApi = {
       `/rooms/${id(roomID)}/messages`,
       { signal },
     ),
-  sendMessage: (roomID: string, input: MessageInput) =>
-    requestStudio<unknown>(`/rooms/${id(roomID)}/messages`, {
+  newRoomSession: (room: StudioRoom) =>
+    requestStudio<StudioRoom>(`/rooms/${id(room.id)}/new-session`, {
       method: "POST",
-      body: input,
+      body: { session_id: room.active_session_id },
     }),
   stopAgent: (_roomID: string, agentID: string) =>
     requestStudio<unknown>(`/room-agents/${id(agentID)}/stop-turn`, {

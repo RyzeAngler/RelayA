@@ -27,8 +27,8 @@ func TestOpenInitializesStudioSchemaWALAndForeignKeys(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`).Scan(&tables); err != nil {
 		t.Fatal(err)
 	}
-	if tables != 10 {
-		t.Fatalf("table count = %d, want all 10 approved tables", tables)
+	if tables != 12 {
+		t.Fatalf("table count = %d, want all 12 approved tables", tables)
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO rooms(id,project_id,title,created_at,updated_at) VALUES('r','missing','Room','now','now')`); err == nil {
 		t.Fatal("foreign key accepted a room without a project")

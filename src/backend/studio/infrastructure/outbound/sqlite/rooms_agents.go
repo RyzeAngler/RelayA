@@ -14,7 +14,7 @@ import (
 
 const roomAgentColumns = `id,room_id,agent_type,display_name,model_name,reasoning_effort,fast_mode,display_order,provider_session_id,native_storage_hint,
 COALESCE(active_checkpoint_id,''),last_synced_seq,last_cumulative_input_tokens,last_cumulative_output_tokens,
-turn_status,active_pid,context_limit_tokens,last_context_tokens,context_occupancy_status,last_error,updated_at`
+turn_status,active_pid,context_limit_tokens,last_context_tokens,context_occupancy_status,last_error,updated_at,protocol_session_id`
 
 func (r *RoomsRepository) ListRoomAgents(ctx context.Context, roomID string) (_ []chatroom.RoomAgent, err error) {
 	rows, err := r.db.QueryContext(ctx, "SELECT "+roomAgentColumns+" FROM room_agents WHERE room_id=? ORDER BY display_order,id", roomID)
@@ -67,11 +67,24 @@ func (r *RoomsRepository) UpdateRoomAgent(ctx context.Context, v chatroom.RoomAg
 	}
 	result, err := r.db.ExecContext(ctx, `UPDATE room_agents SET display_name=?,model_name=?,reasoning_effort=?,fast_mode=?,provider_session_id=?,native_storage_hint=?,
 active_checkpoint_id=?,last_synced_seq=?,last_cumulative_input_tokens=?,last_cumulative_output_tokens=?,turn_status=?,active_pid=?,
-context_limit_tokens=?,last_context_tokens=?,context_occupancy_status=?,last_error=?,updated_at=? WHERE id=? AND room_id=?`,
+context_limit_tokens=?,last_context_tokens=?,context_occupancy_status=?,last_error=?,updated_at=?,protocol_session_id=? WHERE id=? AND room_id=?
+AND (?='' OR NOT EXISTS(SELECT 1 FROM rooms WHERE id=? AND host_provider_session_id=?))`,
 		v.DisplayName, v.ModelName, v.ReasoningEffort, v.FastMode, v.ProviderSessionID, v.NativeStorageHint, nullableChatID(v.ActiveCheckpointID), v.LastSyncedSeq,
 		v.LastCumulativeInputTokens, v.LastCumulativeOutputTokens, v.TurnStatus, v.ActivePID, v.ContextLimitTokens, v.LastContextTokens,
-		v.ContextOccupancyStatus, v.LastError, chatTime(time.Now().UTC()), v.ID, v.RoomID)
-	return chatAffected(result, err)
+		v.ContextOccupancyStatus, v.LastError, chatTime(time.Now().UTC()), v.ProtocolSessionID, v.ID, v.RoomID, v.ProviderSessionID, v.RoomID, v.ProviderSessionID)
+	err = chatAffected(result, err)
+	if errors.Is(err, chatroom.ErrNotFound) && v.ProviderSessionID != "" {
+		// Distinguish a deleted member from a collision with the planner's binding.
+		var collision bool
+		checkErr := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM rooms WHERE id=? AND host_provider_session_id=?)`, v.RoomID, v.ProviderSessionID).Scan(&collision)
+		if checkErr != nil {
+			return checkErr
+		}
+		if collision {
+			return fmt.Errorf("%w: worker and host cannot share a native session", chatroom.ErrConflict)
+		}
+	}
+	return err
 }
 
 func nullableChatID(value string) any {
@@ -81,9 +94,24 @@ func nullableChatID(value string) any {
 	return value
 }
 
-func (r *RoomsRepository) DeleteRoomAgent(ctx context.Context, id string) error {
-	result, err := r.db.ExecContext(ctx, "DELETE FROM room_agents WHERE id=?", id)
-	return chatAffected(result, err)
+func (r *RoomsRepository) DeleteRoomAgent(ctx context.Context, id string) (err error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			err = rollbackError(tx, err)
+		}
+	}()
+	if _, err = tx.ExecContext(ctx, "UPDATE rooms SET host_agent_id='', host_provider_session_id='', always_use_host=0, updated_at=? WHERE host_agent_id=?", chatTime(time.Now()), id); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, "DELETE FROM room_agents WHERE id=?", id)
+	if err = chatAffected(result, err); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func scanRoomAgent(row rowScanner) (chatroom.RoomAgent, error) {
@@ -91,7 +119,7 @@ func scanRoomAgent(row rowScanner) (chatroom.RoomAgent, error) {
 	var updated string
 	err := row.Scan(&v.ID, &v.RoomID, &v.AgentType, &v.DisplayName, &v.ModelName, &v.ReasoningEffort, &v.FastMode, &v.DisplayOrder, &v.ProviderSessionID, &v.NativeStorageHint, &v.ActiveCheckpointID,
 		&v.LastSyncedSeq, &v.LastCumulativeInputTokens, &v.LastCumulativeOutputTokens, &v.TurnStatus, &v.ActivePID, &v.ContextLimitTokens,
-		&v.LastContextTokens, &v.ContextOccupancyStatus, &v.LastError, &updated)
+		&v.LastContextTokens, &v.ContextOccupancyStatus, &v.LastError, &updated, &v.ProtocolSessionID)
 	if err != nil {
 		return v, chatReadError(err)
 	}

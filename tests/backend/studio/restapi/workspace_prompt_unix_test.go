@@ -16,7 +16,7 @@ import (
 	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/drivers"
 )
 
-func TestRoomHTTPDeliversVerbatimBodyToCLIStdin(t *testing.T) {
+func TestDirectMemberTurnDeliversVerbatimBodyToCLIStdin(t *testing.T) {
 	dir := t.TempDir()
 	cli := filepath.Join(dir, "codex")
 	// This CLI exposes its actual stdin as a file and echoes only protocol events.
@@ -36,7 +36,10 @@ func TestRoomHTTPDeliversVerbatimBodyToCLIStdin(t *testing.T) {
 	agent := dataOf[chatroom.RoomAgent](t, requestRuntime(t, handler, "POST", "/rooms/"+room.ID+"/agents", `{"agent_type":"codex","display_name":"Agent"}`, 201))
 	for _, body := range []string{" @Agent  原始正文\r\n\t  结尾 \n", "\n  第二轮有引用 a@b.com\n\n"} {
 		request := application.PostMessageRequest{ContentMarkdown: body, AgentIDs: []string{agent.ID}}
-		message := dataOf[chatroom.RoomMessage](t, requestRuntime(t, handler, "POST", "/rooms/"+room.ID+"/messages", jsonBody(t, request), 201))
+		message, err := runtime.Workspace.PostMessage(t.Context(), room.ID, request)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if message.ContentMarkdown != body {
 			t.Fatalf("stored %q, want %q", message.ContentMarkdown, body)
 		}

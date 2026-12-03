@@ -1,0 +1,297 @@
+.plan-task-card {
+  --task-purple: light-dark(#70538c, #cfb5e5);
+  --task-purple-soft: light-dark(#f2edf7, #392f43);
+  --task-rule: color-mix(in srgb, var(--line) 70%, var(--surface));
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line-strong, var(--line));
+  border-radius: 13px;
+  text-align: start;
+  white-space: normal;
+  box-shadow: 0 3px 10px #1e263010;
+}
+.plan-task-card[data-status="running"] {
+  border-color: light-dark(#ae95c0, #a88dbb);
+  box-shadow:
+    0 0 0 2px #ab86c315,
+    0 4px 10px #1e263010;
+}
+.plan-task-heading {
+  padding: 12px 13px 11px;
+}
+.plan-task-identity,
+.plan-task-member,
+.plan-task-title,
+.plan-task-state,
+.plan-task-outcome,
+.plan-task-outcome span,
+.plan-file-link {
+  display: flex;
+  align-items: center;
+}
+.plan-task-identity {
+  flex-wrap: wrap;
+  gap: 5px;
+  justify-content: space-between;
+}
+.plan-task-member {
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 13px;
+}
+.plan-task-member strong {
+  overflow-wrap: anywhere;
+}
+.plan-task-state {
+  gap: 4px;
+  border-radius: 99px;
+  padding: 2px 7px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  line-height: 1.55;
+}
+.plan-task-state[data-tone="running"],
+.plan-task-state[data-tone="ready"] {
+  color: var(--task-purple);
+  background: var(--task-purple-soft);
+}
+.plan-task-state[data-tone="completed"] {
+  color: light-dark(#316953, #a2d9bd);
+  background: light-dark(#ecf5ef, #293c33);
+}
+.plan-task-state[data-tone="revise"] {
+  color: light-dark(#815522, #e2c696);
+  background: light-dark(#faf1e2, #453728);
+}
+.plan-task-state[data-tone="failed"],
+.plan-task-state[data-tone="blocked"] {
+  color: light-dark(#984352, #e9aab4);
+  background: light-dark(#f8ecee, #462b31);
+}
+.plan-task-title {
+  gap: 7px;
+  margin-top: 9px;
+  align-items: baseline;
+}
+.plan-step-index {
+  color: var(--muted);
+  font:
+    600 11px/1.4 ui-monospace,
+    monospace;
+}
+.plan-task-title h3 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+  font-weight: 660;
+  overflow-wrap: anywhere;
+}
+.plan-task-edit {
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  margin-left: auto;
+  align-self: center;
+  padding: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.plan-task-edit:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.plan-task-outcome {
+  margin-top: 5px;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+  flex-wrap: wrap;
+}
+.plan-task-outcome span {
+  gap: 3px;
+}
+.plan-port {
+  border-top: 1px solid var(--task-rule);
+}
+.plan-port-toggle {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-height: 33px;
+  padding: 6px 12px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.plan-port:last-child > .plan-port-toggle[aria-expanded="false"] {
+  border-radius: 0 0 12px 12px;
+}
+.plan-port-toggle:hover,
+.plan-port-toggle[aria-expanded="true"] {
+  background: var(--task-purple-soft);
+}
+.plan-port-toggle > svg {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.plan-port-toggle[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+.plan-port-toggle > span {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted);
+  text-align: end;
+}
+.plan-port-toggle strong {
+  font-weight: 580;
+}
+.plan-port-content:not([hidden]) {
+  display: grid;
+  gap: 6px;
+  padding: 9px 13px 12px;
+  border-top: 1px solid var(--task-rule);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.plan-port-content small,
+.plan-file-list small {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.plan-task-instruction {
+  white-space: pre-wrap;
+}
+.plan-origin {
+  min-width: 0;
+}
+.plan-origin summary {
+  color: var(--muted);
+  cursor: pointer;
+}
+.plan-origin .message-content {
+  margin: 6px 0;
+  padding-left: 9px;
+  border-left: 2px solid var(--line);
+}
+.plan-file-list {
+  padding: 0;
+  list-style: none;
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+.plan-file-list li {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+  justify-items: start;
+}
+.plan-file-link {
+  cursor: pointer;
+  gap: 5px;
+  width: fit-content;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 4px 7px;
+  background: var(--surface);
+  color: var(--task-purple);
+  text-align: start;
+  font:
+    11.5px/1.5 ui-monospace,
+    monospace;
+}
+.plan-file-link svg {
+  flex-shrink: 0;
+}
+.plan-file-link span,
+.plan-file-path {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.plan-file-link:hover {
+  background: var(--task-purple-soft);
+}
+.plan-file-path {
+  color: var(--muted);
+  font-family: ui-monospace, monospace;
+}
+.plan-artifact-excerpt {
+  max-height: 5em;
+  overflow: hidden;
+  color: var(--muted);
+}
+.plan-artifact-excerpt .message-content,
+.plan-port-content .message-content {
+  min-width: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+.plan-artifact-excerpt .message-content :is(h1, h2, h3, h4, h5, h6) {
+  font-size: inherit;
+  line-height: inherit;
+  margin: 0;
+}
+.plan-port-content .loading-state,
+.plan-port-content .error-state {
+  min-height: 0;
+  padding: 3px;
+  flex-wrap: wrap;
+}
+.plan-task-error {
+  color: var(--red);
+  padding: 8px 12px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.plan-artifact-preview .dialog-header,
+.plan-artifact-preview .message-content {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.plan-task-card :is(button, summary):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.plan-artifact-preview .dialog-header h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.plan-artifact-preview .dialog-header button {
+  flex-shrink: 0;
+}
+.plan-artifact-metadata {
+  margin-top: 16px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+}
+.plan-artifact-metadata summary {
+  cursor: pointer;
+}
+.plan-artifact-metadata pre {
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}

@@ -9,7 +9,11 @@ import (
 
 func TestMigrateRoomAgentsPreservesSessionsAndCheckpoints(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "studio.db")
+	// Reconstruct the actual predecessor without execution plans or session fields.
+	workspaceSchema, _, _ := strings.Cut(schema, "CREATE TABLE studio_execution_plans")
+	workspaceSchema = strings.Replace(workspaceSchema, tableDDL("rooms"), strings.Split(tableDDL("rooms"), ",\n    active_session_id")[0]+"\n)", 1)
 	previous := strings.NewReplacer(
+		"    protocol_session_id TEXT NOT NULL DEFAULT '',\n", "",
 		"    reply_to_message_id TEXT NOT NULL DEFAULT '',\n", "",
 		"    request_digest TEXT NOT NULL DEFAULT '',\n", "",
 		"'queued','streaming'", "'streaming'",
@@ -19,7 +23,7 @@ func TestMigrateRoomAgentsPreservesSessionsAndCheckpoints(t *testing.T) {
 		"    display_order INTEGER NOT NULL DEFAULT 0 CHECK (display_order >= 0),\n", "",
 		",\n    "+gitRepoColumn, "",
 		", 'tui_attached'", "",
-	).Replace(schema)
+	).Replace(workspaceSchema)
 	raw, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
@@ -46,6 +50,10 @@ INSERT INTO room_messages(id,room_id,seq,sender_kind,content_markdown,created_at
 			t.Error(err)
 		}
 	})
+	var activeSession string
+	if err := db.QueryRow("SELECT active_session_id FROM rooms WHERE id='room'").Scan(&activeSession); err != nil || !strings.HasPrefix(activeSession, "sess_") {
+		t.Fatalf("migrated room session = %q, err=%v", activeSession, err)
+	}
 	var body, reply, digest string
 	if err := db.QueryRow("SELECT content_markdown,reply_to_message_id,request_digest FROM room_messages WHERE id='history'").Scan(&body, &reply, &digest); err != nil || body != "existing conversation" || reply != "" || digest != "" {
 		t.Fatalf("migrated history: %q %q %q %v", body, reply, digest, err)

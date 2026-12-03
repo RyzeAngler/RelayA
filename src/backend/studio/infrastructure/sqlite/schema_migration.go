@@ -22,6 +22,18 @@ func ensureSchema(ctx context.Context, db *sql.DB, actual map[string]string) err
 		return nil
 	}
 	previous := maps.Clone(expected)
+	needsPlans := actual["table:rooms"] != expected["table:rooms"]
+	if needsPlans {
+		prefix, _, found := strings.Cut(previous["table:rooms"], ", active_session_id TEXT")
+		if !found {
+			return errors.New("invalid reference room schema")
+		}
+		previous["table:rooms"] = prefix + " )"
+		previous[roomAgentTable] = strings.Replace(previous[roomAgentTable], "protocol_session_id TEXT NOT NULL DEFAULT '', ", "", 1)
+		for _, key := range planSchemaObjects {
+			delete(previous, key)
+		}
+	}
 	const messagesTable = "table:room_messages"
 	const committedIndex = "index:idx_room_messages_committed"
 	needsMessages := actual[messagesTable] != expected[messagesTable]
@@ -35,21 +47,21 @@ func ensureSchema(ctx context.Context, db *sql.DB, actual map[string]string) err
 		previous[projectTable] = expected[projectTable]
 	}
 	if maps.Equal(actual, previous) {
-		return migrateWorkspace(ctx, db, expected, needsProjects, false, needsMessages)
+		return migrateWorkspace(ctx, db, expected, needsProjects, false, needsMessages, needsPlans)
 	}
 	previous[roomAgentTable] = strings.NewReplacer(
 		"reasoning_effort TEXT NOT NULL DEFAULT '', ", "",
 		"fast_mode INTEGER NOT NULL DEFAULT 0 CHECK (fast_mode IN (0, 1)), ", "",
 		"display_order INTEGER NOT NULL DEFAULT 0 CHECK (display_order >= 0), ", "",
 		", 'tui_attached'", "",
-	).Replace(expected[roomAgentTable])
+	).Replace(previous[roomAgentTable])
 	if !maps.Equal(actual, previous) {
 		return fmt.Errorf("%w: existing schema differs from current and supported predecessor", ErrIncompatibleSchema)
 	}
-	return migrateWorkspace(ctx, db, expected, needsProjects, true, needsMessages)
+	return migrateWorkspace(ctx, db, expected, needsProjects, true, needsMessages, needsPlans)
 }
 
-func migrateWorkspace(ctx context.Context, db *sql.DB, expected map[string]string, projects, agents, messages bool) (err error) {
+func migrateWorkspace(ctx context.Context, db *sql.DB, expected map[string]string, projects, agents, messages, plans bool) (err error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return err
@@ -75,8 +87,8 @@ func migrateWorkspace(ctx context.Context, db *sql.DB, expected map[string]strin
 			return fmt.Errorf("migrate Studio projects: %w", err)
 		}
 	}
-	if agents {
-		if err = rebuildRoomAgents(ctx, tx, expected); err != nil {
+	if agents || plans {
+		if err = rebuildRoomAgents(ctx, tx, expected, agents); err != nil {
 			return fmt.Errorf("migrate Studio room agents: %w", err)
 		}
 	}
@@ -91,23 +103,32 @@ func migrateWorkspace(ctx context.Context, db *sql.DB, expected map[string]strin
 			}
 		}
 	}
+	if plans {
+		if err = migratePlans(ctx, tx, expected); err != nil {
+			return fmt.Errorf("migrate Studio execution plans: %w", err)
+		}
+	}
 	if err = validateMigratedSchema(ctx, tx, expected); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func rebuildRoomAgents(ctx context.Context, tx *sql.Tx, expected map[string]string) error {
+func rebuildRoomAgents(ctx context.Context, tx *sql.Tx, expected map[string]string, legacySettings bool) error {
 	const existingColumns = `id,room_id,agent_type,display_name,model_name,provider_session_id,native_storage_hint,
 active_checkpoint_id,last_synced_seq,last_cumulative_input_tokens,last_cumulative_output_tokens,turn_status,active_pid,
 context_limit_tokens,last_context_tokens,context_occupancy_status,last_error,updated_at`
+	columns, sourceColumns := existingColumns+",reasoning_effort,fast_mode,display_order", existingColumns+",reasoning_effort,fast_mode,display_order"
+	if legacySettings {
+		columns = existingColumns + ",display_order"
+		sourceColumns = existingColumns + ",row_number() OVER (PARTITION BY room_id ORDER BY id)-1"
+	}
 	index := expected["index:idx_room_agents_room"]
 	ddl := []string{
 		"DROP INDEX idx_room_agents_room",
 		"ALTER TABLE room_agents RENAME TO room_agents_v2",
 		tableDDL("room_agents"),
-		"INSERT INTO room_agents (" + existingColumns + ",display_order) SELECT " + existingColumns +
-			",row_number() OVER (PARTITION BY room_id ORDER BY id)-1 FROM room_agents_v2",
+		"INSERT INTO room_agents (" + columns + ") SELECT " + sourceColumns + " FROM room_agents_v2",
 		"DROP TABLE room_agents_v2",
 		index,
 	}
@@ -142,4 +163,27 @@ func tableDDL(name string) string {
 	_, remainder, _ := strings.Cut(schema, prefix)
 	definition, _, _ := strings.Cut(remainder, "\n);")
 	return prefix + definition + "\n)"
+}
+
+var planSchemaObjects = []string{"table:studio_execution_plans", "table:studio_plan_nodes", "index:idx_studio_plan_nodes_state", "index:idx_studio_plan_artifact", "index:idx_rooms_active_session"}
+
+func migratePlans(ctx context.Context, tx *sql.Tx, expected map[string]string) error {
+	const roomColumns = "id,project_id,title,max_handoff_hops,next_seq,created_at,updated_at"
+	statements := []string{
+		"DROP INDEX idx_rooms_project_updated",
+		"ALTER TABLE rooms RENAME TO previous_rooms",
+		tableDDL("rooms"),
+		"INSERT INTO rooms (" + roomColumns + ",active_session_id) SELECT " + roomColumns + ",'sess_' || lower(hex(randomblob(16))) FROM previous_rooms",
+		"DROP TABLE previous_rooms",
+		expected["index:idx_rooms_project_updated"],
+	}
+	for _, object := range planSchemaObjects {
+		statements = append(statements, expected[object])
+	}
+	for _, statement := range statements {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return err
+		}
+	}
+	return nil
 }

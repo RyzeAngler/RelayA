@@ -1,13 +1,21 @@
 import {
   queryOptions,
+  skipToken,
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
 import { mergeRoomMessages, type RoomMessages } from "./roomMessageSnapshots";
+import { studioPlans } from "./studioPlans";
 import { studioApi } from "./studioApi";
 import type { StudioAgentType } from "../types/studio";
 
 export const studioQueries = {
+  planning: (sessionID: string, submissionID: string) =>
+    queryOptions<string>({
+      queryKey: ["studio", "planning", sessionID, submissionID],
+      queryFn: skipToken,
+      gcTime: 30_000,
+    }),
   models: (provider: StudioAgentType) =>
     queryOptions({
       queryKey: ["studio", "models", provider],
@@ -44,9 +52,15 @@ export const studioQueries = {
       enabled: Boolean(roomID),
       refetchInterval: 3000,
     }),
-  messages: (roomID: string) =>
+  plans: (roomID: string, sessionID: string) =>
     queryOptions({
-      queryKey: ["studio", "messages", roomID],
+      queryKey: ["studio", "plans", roomID, sessionID],
+      queryFn: ({ signal }) => studioPlans.list(roomID, signal),
+      enabled: Boolean(roomID && sessionID),
+    }),
+  messages: (roomID: string, sessionID: string) =>
+    queryOptions({
+      queryKey: ["studio", "messages", roomID, sessionID],
       queryFn: ({ signal }) => studioApi.messages(roomID, signal),
       structuralSharing: (previous, incoming) =>
         mergeRoomMessages(

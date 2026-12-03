@@ -61,12 +61,10 @@ export function packageDesktop({ argv = process.argv.slice(2), environment = pro
   for (const arch of arches) {
     const env = { ...environment, GOOS: target.goos, GOARCH: arch === "x64" ? "amd64" : arch, CGO_ENABLED: "0" };
     const outputs = {};
-    for (const binary of ["suxuan-hub", "suxuan-mcp", "suxuan-studio", "suxuan-studio-mcp"]) {
-      const directory = join(resources, binary === "suxuan-studio-mcp" ? "suxuan-studio" : binary);
-      if (binary !== "suxuan-studio-mcp") {
-        rmSync(directory, { recursive: true, force: true });
-        mkdirSync(directory, { recursive: true });
-      }
+    for (const binary of ["suxuan-hub", "suxuan-mcp", "suxuan-studio"]) {
+      const directory = join(resources, binary);
+      rmSync(directory, { recursive: true, force: true });
+      mkdirSync(directory, { recursive: true });
       const output = join(directory, `${binary}${target.extension}`);
       run(environment.GO?.trim() || "go", ["build", "-trimpath", "-ldflags=-s -w", "-o", output, `./src/backend/cmd/${binary}`], { env });
       if (!existsSync(output)) throw new Error(`Go build did not produce ${output}`);

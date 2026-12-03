@@ -19,9 +19,11 @@ type AgentSlots = [string, string];
 
 export function TerminalWorkspace({
   agents,
+  sessionID,
   onClose,
 }: {
   agents: RoomAgent[];
+  sessionID: string;
   onClose: () => void;
 }) {
   const [slots, setSlots] = useState<AgentSlots>(["", ""]);
@@ -47,6 +49,7 @@ export function TerminalWorkspace({
         {first ? (
           <TerminalPane
             key={first.id}
+            sessionID={sessionID}
             index={1}
             agent={first}
             agents={agents.filter((item) => item.id !== second?.id)}
@@ -79,6 +82,7 @@ export function TerminalWorkspace({
         {second && (
           <TerminalPane
             key={second.id}
+            sessionID={sessionID}
             index={2}
             agent={second}
             agents={remainder}
@@ -94,6 +98,7 @@ export function TerminalWorkspace({
 function TerminalPane({
   agent,
   agents,
+  sessionID,
   index,
   choose,
   onSplit,
@@ -101,6 +106,7 @@ function TerminalPane({
 }: {
   agent: RoomAgent;
   agents: RoomAgent[];
+  sessionID: string;
   index: number;
   choose: (id: string) => void;
   onSplit?: () => void;
@@ -176,7 +182,7 @@ function TerminalPane({
           agentID={agent.id}
         />
       ) : (
-        <ExecutionLog agent={agent} />
+        <ExecutionLog sessionID={sessionID} agent={agent} />
       )}
     </article>
   );

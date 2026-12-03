@@ -1,6 +1,7 @@
 package drivers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -87,11 +88,15 @@ type antigravityEvent struct {
 	ConversationID string          `json:"conversation_id"`
 	Step           antigravityStep `json:"step_update"`
 	Result         struct {
-		ConversationID string          `json:"conversation_id"`
-		Status         string          `json:"status"`
-		Response       string          `json:"response"`
-		Error          json.RawMessage `json:"error"`
-		Usage          json.RawMessage `json:"usage"`
+		ConversationID string `json:"conversation_id"`
+		Status         string `json:"status"`
+		Response       string `json:"response"`
+		DeniedActions  []struct {
+			Action      string `json:"action"`
+			DisplayName string `json:"display_name"`
+		} `json:"denied_actions"`
+		Error json.RawMessage `json:"error"`
+		Usage json.RawMessage `json:"usage"`
 	} `json:"result"`
 }
 
@@ -116,6 +121,12 @@ func parseAntigravity(raw json.RawMessage, stream *turnStream) error {
 		stream.terminalRaw = raw
 		if event.Result.Status != "SUCCESS" {
 			return fmt.Errorf("Antigravity turn failed (%s): %s", event.Result.Status, event.Result.Error)
+		}
+		if denied := event.Result.DeniedActions; len(denied) > 0 && strings.TrimSpace(event.Result.Response) == "" && strings.TrimSpace(stream.texts["agy_response"]) == "" {
+			name := cmp.Or(strings.TrimSpace(denied[0].DisplayName), strings.TrimSpace(denied[0].Action), "工具")
+			stream.terminal = true
+			stream.terminalErr = fmt.Errorf("Antigravity 的 %s 操作被拒绝，此轮未返回正文", name)
+			return nil
 		}
 		if err := publishAntigravityResult(event.Result.Response, raw, stream); err != nil {
 			return err

@@ -87,7 +87,7 @@ async function input(selector, value) {
   );
   await pause(120);
 }
-async function screenshot(name) {
+async function screenshot(name, bounds) {
   await until(
     `!document.querySelector('[data-sonner-toast]')`,
     "transient notifications cleared",
@@ -97,7 +97,7 @@ async function screenshot(name) {
     "window.scrollTo(0,0);document.getElementById('main-content')?.scrollTo(0,0)",
   );
   await pause(200);
-  const capture = await win.webContents.capturePage();
+  const capture = await win.webContents.capturePage(bounds);
   assert.ok(!capture.isEmpty(), `empty Electron capture: ${name}`);
   fs.writeFileSync(path.join(output, `${name}.png`), capture.toPNG());
   captures.push({ name, ...capture.getSize() });

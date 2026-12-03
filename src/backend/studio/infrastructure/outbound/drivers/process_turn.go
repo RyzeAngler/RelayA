@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/suxuan/suxuan/src/backend/studio/domain/agentruntime"
@@ -18,6 +19,7 @@ type turnStream struct {
 	seenSession bool
 	terminal    bool
 	terminalRaw json.RawMessage
+	terminalErr error // A provider-reported failure in a well-formed terminal frame.
 	nativeHint  string
 	texts       map[string]string
 	emit        func(agentruntime.NormalizedStreamEvent) error
@@ -63,12 +65,25 @@ func runStructuredTurn(ctx context.Context, request agentruntime.TurnRequest, co
 		sessionID: request.ProviderSessionID, nativeHint: nativeHint,
 		texts: make(map[string]string), emit: emit,
 	}
-	err := runProcess(ctx, command, func(raw json.RawMessage) error {
+	processCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	var exitTimer *time.Timer
+	err := runProcess(processCtx, command, func(raw json.RawMessage) error {
 		if stream.terminal {
 			return errors.New("studio driver emitted an event after its terminal result")
 		}
-		return parse(raw, stream)
+		err := parse(raw, stream)
+		if err == nil && stream.terminalErr != nil {
+			// Let the CLI close stdout normally after reporting the failure.
+			// Keep process-tree cleanup bounded if it never exits.
+			exitTimer = time.AfterFunc(time.Second, stop)
+		}
+		return err
 	})
+	if exitTimer != nil {
+		exitTimer.Stop()
+	}
+	err = errors.Join(stream.terminalErr, err)
 	if err == nil && (!stream.seenSession || !stream.terminal) {
 		err = errors.New("studio driver stream ended without a confirmed session and terminal result")
 	}

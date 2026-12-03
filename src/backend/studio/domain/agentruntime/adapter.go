@@ -26,6 +26,7 @@ func ValidateAgentType(kind AgentType) error {
 }
 
 type AdapterCapabilities struct {
+	ReadOnly        bool `json:"read_only"`
 	StudioChat      bool `json:"studio_chat"`
 	NativeTUI       bool `json:"native_tui"`
 	HubTask         bool `json:"hub_task"`

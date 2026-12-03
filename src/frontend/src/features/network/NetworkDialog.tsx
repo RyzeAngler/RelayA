@@ -1,12 +1,16 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Background, Controls, MarkerType, ReactFlow } from "@xyflow/react";
+import { MarkerType, ReactFlow } from "@xyflow/react";
 import { ArrowLeft, Focus, List } from "lucide-react";
 import { queries } from "../../api/queries";
+import {
+  RelationshipCanvasTools,
+  relationshipEdgeTypes,
+} from "../../components/RelationshipGraph";
 import { IconButton, Loading, QueryError } from "../../components/ui";
 import { type NetworkCenter } from "../../state/workspace";
 import { type NetworkNode } from "./model";
-import { networkEdgeTypes, networkNodeTypes } from "./NetworkGraphElements";
+import { networkNodeTypes } from "./NetworkGraphElements";
 import { NetworkFooter } from "./NetworkFooter";
 import { NetworkListView } from "./NetworkListView";
 import "@xyflow/react/dist/style.css";
@@ -176,12 +180,12 @@ function NetworkGraph({
           onSelect={setSelection}
         />
       ) : (
-        <div className="network-canvas">
+        <div className="network-canvas relationship-canvas">
           <ReactFlow<NetworkNode>
             nodes={nodes}
             edges={edges}
             nodeTypes={networkNodeTypes}
-            edgeTypes={networkEdgeTypes}
+            edgeTypes={relationshipEdgeTypes}
             onNodesChange={onNodesChange}
             onInit={(value) => {
               instance.current = value;
@@ -230,8 +234,7 @@ function NetworkGraph({
             }}
             deleteKeyCode={null}
           >
-            <Background gap={24} size={1} color="var(--network-dots)" />
-            <Controls showInteractive={false} />
+            <RelationshipCanvasTools />
           </ReactFlow>
         </div>
       )}

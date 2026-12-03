@@ -72,7 +72,12 @@ func appendMessage(ctx context.Context, tx *sql.Tx, v chatroom.RoomMessage) (cha
 	if err != nil {
 		return v, err
 	}
-	err = tx.QueryRowContext(ctx, `UPDATE rooms SET next_seq=next_seq+1,updated_at=? WHERE id=? RETURNING next_seq-1`, chatTime(v.CreatedAt), v.RoomID).Scan(&v.Seq)
+	var title string
+	if v.SenderKind == "user" {
+		title = chatroom.TitleFromMessage(v.ContentMarkdown)
+	}
+	err = tx.QueryRowContext(ctx, `UPDATE rooms SET next_seq=next_seq+1,updated_at=?,
+title=CASE WHEN title='' THEN ? ELSE title END WHERE id=? RETURNING next_seq-1`, chatTime(v.CreatedAt), title, v.RoomID).Scan(&v.Seq)
 	if err != nil {
 		return v, chatReadError(err)
 	}
@@ -139,7 +144,7 @@ func (r *MessagesRepository) MessagesAfter(ctx context.Context, roomID string, a
 	if after < 0 {
 		return nil, fmt.Errorf("%w: negative message cursor", chatroom.ErrInvalidArgument)
 	}
-	return queryMessages(ctx, r.db, "SELECT "+messageColumns+" FROM room_messages WHERE room_id=? AND seq>? ORDER BY seq", roomID, after)
+	return queryMessages(ctx, r.db, "SELECT "+messageColumns+" FROM room_messages WHERE room_id=? AND seq>max(?,(SELECT session_start_seq FROM rooms WHERE id=room_id)) ORDER BY seq", roomID, after)
 }
 
 func (r *MessagesRepository) MaxMessageSeq(ctx context.Context, roomID string) (int64, error) {

@@ -90,8 +90,14 @@ function TurnLog({ message }: { message: RoomMessage }) {
   );
 }
 
-export function ExecutionLog({ agent }: { agent: RoomAgent }) {
-  const query = useQuery(studioQueries.messages(agent.room_id));
+export function ExecutionLog({
+  agent,
+  sessionID,
+}: {
+  agent: RoomAgent;
+  sessionID: string;
+}) {
+  const query = useQuery(studioQueries.messages(agent.room_id, sessionID));
   const messages = query.data?.messages ?? [];
   const replies = messages.filter(
     (m) => m.sender_agent_id === agent.id && m.sender_kind === "agent",

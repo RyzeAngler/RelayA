@@ -1,92 +1,90 @@
-import type { RoomAgent, MessageInput } from "../../types/studio";
+import type { RoomAgent } from "../../types/studio";
+import type { MentionToken } from "../../types/studioPlans";
 
-export type AddressMember = Pick<
+export type MentionMember = Pick<
   RoomAgent,
   "id" | "display_name" | "agent_type"
 >;
+export const encodeMention = (member: MentionMember) =>
+  `@{${member.id}:${member.display_name.replace(/\}/gu, "｝").replace(/[\r\n]+/gu, " ")}}`;
 
-const addressBoundary = /^[\s\p{Script=Han}]/u;
-
-function splitAddress(content: string, members: AddressMember[]) {
-  const addresses = [
-    { id: null, name: "全部" },
-    ...members.flatMap((member) =>
-      [
-        member.display_name,
-        member.agent_type,
-        ...(member.agent_type === "deepseek-harness" ? ["DeepSeek"] : []),
-      ]
-        .filter(Boolean)
-        .map((name) => ({ id: member.id, name })),
-    ),
-  ].sort((a, b) => b.name.length - a.name.length);
-  function match(text: string) {
-    if (!text.startsWith("@")) return;
-    return addresses.find(({ name }) => {
-      const end = 1 + name.length;
-      return (
-        text.slice(1, end).toLowerCase() === name.toLowerCase() &&
-        (text.length === end || addressBoundary.test(text.slice(end)))
-      );
-    });
-  }
-  const ids = new Set<string>();
-  let all = false;
-  let body = content;
-  let address = match(body);
-  while (address) {
-    if (address.id === null) all = true;
-    else ids.add(address.id);
-    const tail = body.slice(1 + address.name.length);
-    // Only addresses on the same line can extend the routing prefix.
-    const gap = /^[ \t]+(?=@)/u.exec(tail);
-    address = gap ? match(tail.slice(gap[0].length)) : undefined;
-    body =
-      address && gap
-        ? tail.slice(gap[0].length)
-        : tail.replace(/^(?:\r\n|\s)/u, "");
-  }
-  return {
-    body,
-    agent_ids: all ? [] : [...ids],
-    mention_all: all || !ids.size,
-  };
+function updateFence(line: string, fence: string) {
+  const marker = /^ *(`{3,}|~{3,})([\s\S]*)$/u.exec(line);
+  if (!marker) return fence;
+  if (!fence) return marker[1];
+  return marker[1].startsWith(fence) && !marker[2].trim() ? "" : fence;
 }
 
-export function chatDraft(
-  content: string,
-  members: AddressMember[],
-): MessageInput {
-  const { body, agent_ids, mention_all } = splitAddress(content, members);
-  return {
-    content_markdown: /^@\s*$/u.test(body) ? "" : body,
-    agent_ids,
-    mention_all,
-    no_file_edit_requested: false,
-  };
+// JavaScript string offsets count UTF-16 code units, matching the wire contract.
+export function scanMentions(content: string): MentionToken[] {
+  const mentions: MentionToken[] = [];
+  let fence = "";
+  let offset = 0;
+  let prefixEnd = 0;
+  for (const line of content.split("\n")) {
+    const nextFence = updateFence(line, fence);
+    if (!fence && !nextFence) {
+      for (const match of line.matchAll(
+        /@\{([a-zA-Z0-9_-]+):([^}\r\n]+)\}/gu,
+      )) {
+        const start = offset + match.index;
+        const end = start + match[0].length;
+        const leading = /^[ \t]*$/u.test(content.slice(prefixEnd, start));
+        mentions.push({
+          agent_id: match[1],
+          display_name: match[2],
+          start,
+          end,
+          in_leading_prefix: leading,
+        });
+        if (leading) prefixEnd = end;
+      }
+    }
+    fence = nextFence;
+    offset += line.length + 1;
+  }
+  return mentions;
 }
 
-export function addressCompletion(
-  content: string,
-  cursor: number,
-  members: AddressMember[],
-) {
-  const before = content.slice(0, cursor);
-  const start = before.lastIndexOf("@");
-  if (
-    start < 0 ||
-    /[\r\n]/u.test(before) ||
-    (content[cursor] && !addressBoundary.test(content.slice(cursor)))
-  )
-    return null;
-  if (start > 0) {
-    const prefix = before.slice(0, start);
-    if (
-      !prefix.trimEnd() ||
-      !/[ \t]$/u.test(prefix) ||
-      splitAddress(prefix.trimEnd(), members).body !== ""
-    )
-      return null;
+export function messageTask(content: string, mentions = scanMentions(content)) {
+  let task = content;
+  for (const mention of mentions.slice().reverse())
+    task = task.slice(0, mention.start) + task.slice(mention.end);
+  return task.trim();
+}
+
+export function mentionCompletion(prefix: string) {
+  let fence = "";
+  for (const line of prefix.split("\n")) fence = updateFence(line, fence);
+  if (fence) return null;
+  const match = /(?:^|[^\w@])@([^@{}\s]*)$/u.exec(prefix);
+  return match ? match[1] : null;
+}
+
+export function displayMentions(content: string): string {
+  let result = content;
+  for (const mention of scanMentions(content).reverse()) {
+    const label = mention.display_name.replace(
+      /[^\p{Letter}\p{Number}\s]/gu,
+      "\\$&",
+    );
+    result =
+      result.slice(0, mention.start) + "@" + label + result.slice(mention.end);
   }
-  return { start, query: before.slice(start + 1) };
+  return result;
+}
+
+export function remapMemberIDs(content: string, members: RoomAgent[]): string {
+  let result = content;
+  for (const mention of scanMentions(content).reverse()) {
+    const member = members.find(
+      (candidate) => candidate.agent_type === mention.agent_id,
+    );
+    if (!member) throw new Error("首条消息中提及的成员不可用");
+    result =
+      result.slice(0, mention.start) +
+      encodeMention(member) +
+      result.slice(mention.end);
+  }
+  return result;
 }

@@ -23,6 +23,11 @@ func (s *WorkspaceService) CreateRoomWithAgents(ctx context.Context, room chatro
 		if err := s.validateRoomAgentSettings(ctx, agent); err != nil {
 			return room, err
 		}
+		if room.HostAgentID != "" && agent.ID == room.HostAgentID {
+			if _, err := resolveHostDriver(ctx, s.turns.config.Drivers, agent.AgentType); err != nil {
+				return room, fmt.Errorf("%w: %s 无法担任默认主持人: %w", chatroom.ErrInvalidArgument, agent.DisplayName, err)
+			}
+		}
 	}
 	if err := s.turns.validateRecipientsAvailable(agents); err != nil {
 		return room, err

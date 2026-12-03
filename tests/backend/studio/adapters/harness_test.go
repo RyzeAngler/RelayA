@@ -286,7 +286,7 @@ func api[T any](t *testing.T, server *daemon, method, path string, input any, st
 }
 
 func caps() obj {
-	return obj{"studio_chat": true, "native_tui": false, "hub_task": false, "project_register": true, "list_models": true}
+	return obj{"studio_chat": true, "read_only": false, "native_tui": false, "hub_task": false, "project_register": true, "list_models": true}
 }
 func manifest(id, version string) obj {
 	override := "SUXUAN_ADAPTER_" + strings.ReplaceAll(strings.ToUpper(id), "-", "_") + "_PATH"

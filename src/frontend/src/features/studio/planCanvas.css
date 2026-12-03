@@ -1,0 +1,45 @@
+.plan-graph.relationship-canvas {
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.plan-graph.relationship-canvas .react-flow {
+  --xy-background-color: var(--surface-2);
+}
+
+.plan-graph .react-flow__node-task {
+  color: var(--text);
+}
+
+.plan-vertex .react-flow__handle {
+  width: 2px;
+  height: 2px;
+  min-width: 0;
+  min-height: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.plan-vertex .react-flow__handle-left,
+.plan-vertex .react-flow__handle-right {
+  top: 35px;
+}
+
+.plan-graph .react-flow__controls {
+  margin: 8px;
+}
+
+.plan-graph .react-flow__controls-button {
+  width: 28px;
+  height: 26px;
+}
+
+.plan-prerequisites {
+  color: var(--muted);
+  padding: 5px 8px 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}

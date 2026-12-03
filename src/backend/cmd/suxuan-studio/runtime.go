@@ -26,7 +26,8 @@ type runtimeServices struct {
 	workspace  *application.WorkspaceService
 	turns      *application.RoomOrchestrator
 	terminals  *application.TerminalSessionManager
-	reader     *application.StudioReader
+	planning   *application.PlanService
+	scheduler  *application.PlanScheduler
 	usage      *application.UsageService
 	poller     *application.QuotaPoller
 }
@@ -60,6 +61,6 @@ func buildRuntime(ctx context.Context, db *sql.DB, logger *slog.Logger, cfg conf
 	if err = services.buildUsage(db, logger); err != nil {
 		return services, err
 	}
-	err = services.buildWorkspace(db, logger)
+	err = services.buildWorkspace(ctx, db, logger)
 	return services, err
 }

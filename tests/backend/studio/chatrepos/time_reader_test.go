@@ -1,7 +1,6 @@
 package chatrepos_test
 
 import (
-	"context"
 	"errors"
 	"regexp"
 	"testing"
@@ -9,7 +8,6 @@ import (
 
 	"github.com/suxuan/suxuan/src/backend/studio/application"
 	"github.com/suxuan/suxuan/src/backend/studio/domain/agentruntime"
-	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
 	"github.com/suxuan/suxuan/src/backend/studio/domain/usage"
 	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/sqlite"
 )
@@ -51,44 +49,6 @@ func TestPersistedTimesHaveFixedNanosecondsAndChronologicalSQLOrder(t *testing.T
 	}
 }
 
-type fixedDiffReader struct{}
-
-func (fixedDiffReader) ReadDiff(context.Context, string) (chatroom.GitDiff, error) {
-	return chatroom.GitDiff{Diff: "read-only"}, nil
-}
-func TestApplicationStudioReaderUsesPortsAndOnlyCommittedMessages(t *testing.T) {
-	f := newFixture(t)
-	_, err := f.messages.AppendMessage(t.Context(), chatroom.RoomMessage{RoomID: f.room.ID, SenderKind: "user", ContentMarkdown: "committed"})
-	must(t, err)
-	_, err = f.messages.AppendMessage(t.Context(), chatroom.RoomMessage{RoomID: f.room.ID, SenderKind: "system", Status: "streaming", ContentMarkdown: "partial"})
-	must(t, err)
-	_, err = f.consensus.SaveConsensus(t.Context(), chatroom.ConsensusItem{ProjectID: f.project.ID, Category: "goal", Title: "goal", Content: "confirmed"})
-	must(t, err)
-	reader, err := application.NewStudioReader(f.projects, f.rooms, f.messages, f.consensus, fixedDiffReader{})
-	must(t, err)
-	messages, err := reader.ReadMessages(t.Context(), f.room.ID, 0)
-	must(t, err)
-	if len(messages) != 1 || messages[0].ContentMarkdown != "committed" {
-		t.Fatalf("uncommitted data exposed: %+v", messages)
-	}
-	items, err := reader.ReadConsensus(t.Context(), f.project.ID)
-	must(t, err)
-	if len(items) != 1 {
-		t.Fatal("consensus missing")
-	}
-	diff, err := reader.ReadGitDiff(t.Context(), f.project.ID)
-	must(t, err)
-	if diff.Diff != "read-only" {
-		t.Fatal("git port not called")
-	}
-	_, err = reader.ReadMessages(t.Context(), "missing", 0)
-	if !errors.Is(err, chatroom.ErrNotFound) {
-		t.Fatalf("missing room hidden: %v", err)
-	}
-	if _, err := application.NewStudioReader(nil, f.rooms, f.messages, f.consensus, fixedDiffReader{}); err == nil {
-		t.Fatal("missing reader dependency accepted")
-	}
-}
 func TestAgentConfigurationRejectsLeadingDashModel(t *testing.T) {
 	_, err := application.ValidateAgentConfiguration(application.AgentConfiguration{AgentType: agentruntime.Codex, Model: " --unsafe-flag"})
 	if !errors.Is(err, application.ErrInvalidAgentConfiguration) {

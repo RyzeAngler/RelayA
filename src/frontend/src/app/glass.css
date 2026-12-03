@@ -184,8 +184,7 @@
   padding: 16px 20px;
 }
 .main-content > .page,
-.v3-section-tabs.page,
-.v3-new-session {
+.v3-section-tabs.page {
   width: min(100%, 1140px);
   margin-inline: auto;
 }
@@ -253,72 +252,6 @@
 .v3-shell input[type="checkbox"]:disabled {
   opacity: 0.5;
   cursor: default;
-}
-.v3-new-session {
-  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
-  gap: 14px;
-}
-.v3-new-fields,
-.v3-new-people {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-content: start;
-  align-items: start;
-  gap: 12px;
-  padding: 16px;
-  border-radius: 12px;
-}
-.v3-new-fields {
-  grid-template-rows: auto auto auto 1fr;
-}
-.v3-first-message {
-  display: grid;
-  gap: 6px;
-}
-.v3-first-message textarea {
-  width: 100%;
-  min-height: 140px;
-  resize: vertical;
-}
-.v3-new-session > .button-row,
-.v3-new-session > [role="alert"] {
-  grid-column: 1 / -1;
-  justify-content: flex-end;
-}
-.v3-agent-options {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-}
-.v3-agent-option {
-  background: var(--surface-2);
-  transition:
-    border-color 140ms ease,
-    background-color 140ms ease;
-}
-.v3-agent-option[data-selected="true"] {
-  border-color: color-mix(in srgb, var(--celadon) 55%, var(--line-strong));
-  background: color-mix(in srgb, var(--celadon-soft) 55%, var(--surface));
-}
-.v3-agent-option .v3-inline-field {
-  flex-direction: row-reverse;
-  justify-content: space-between;
-  gap: 10px;
-  cursor: pointer;
-}
-.v3-agent-option-title {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-.v3-agent-option-title strong {
-  font-size: 13px;
-  font-weight: 600;
-}
-.v3-agent-option-meta {
-  font-size: 11px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .dialog.v3-config-drawer {
   inset: 53px 8px 8px auto;
@@ -582,9 +515,6 @@
   background: var(--focus);
 }
 @media (max-width: 800px) {
-  .v3-new-session {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .v3-sidebar-tools button {
     padding-inline: 3px;
   }
@@ -633,7 +563,26 @@
 }
 
 @media (max-width: 620px) {
+  /* Opening the room navigator must leave the chat canvas at its reading width. */
+  .v3-workspace:has(.v3-session) {
+    position: relative;
+  }
+  .v3-workspace:has(.v3-session) > .v3-sidebar {
+    position: absolute;
+    z-index: 4;
+    inset-block: 45px 0;
+    inset-inline-start: 0;
+    width: min(244px, 85%);
+    background: var(--sheet);
+  }
+  .v3-workspace:has(.v3-session):has(> .v3-sidebar.native-macos) .v3-titlebar {
+    padding-left: 84px;
+  }
+  .v3-workspace:has(.v3-session) > .v3-sidebar.native-macos .v3-sidebar-brand {
+    padding-left: 8px;
+  }
   .v3-titlebar .v3-toolbar-meta,
+  .v3-titlebar-actions .studio-action-label,
   .v3-titlebar-actions kbd {
     display: none;
   }

@@ -53,7 +53,7 @@ try {
   console.log('PASS: real Studio created non-Git project; exact empty diff and Codex config registration');
   const agents=()=>request(`/rooms/${room.id}/agents`).then(r=>r.agents);
   const agent=(await agents())[0];
-  await request(`/rooms/${room.id}/messages`,'POST',{content_markdown:'Local loopback fixture. Do not run tools.',agent_ids:[agent.id]},201);
+  await request(`/rooms/${room.id}/plans/draft`, 'POST', {room_id:room.id, session_id:room.active_session_id, client_submission_id:'non-git-smoke', encoded_text:`@{${agent.id}:${agent.display_name}} Local loopback fixture. Do not run tools.`}, 200);
   const turn=await until(async()=>{const list=(await request(`/rooms/${room.id}/messages`)).messages;return list.find(m=>m.sender_kind==='agent'&&['failed','completed','cancelled'].includes(m.status));});
   assert.equal(turn.status,'completed',JSON.stringify(turn)); assert.match(turn.content_markdown,new RegExp(marker)); assert.ok(modelRequests>0);
   const bound=await until(async()=>{const a=(await agents())[0];return a.turn_status==='idle'&&a.provider_session_id&&a;});

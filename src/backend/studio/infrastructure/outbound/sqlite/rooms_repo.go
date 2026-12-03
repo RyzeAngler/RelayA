@@ -22,7 +22,7 @@ func NewRoomsRepository(db *sql.DB) (*RoomsRepository, error) {
 	return &RoomsRepository{db: db}, nil
 }
 
-const roomColumns = `id,project_id,title,max_handoff_hops,next_seq,created_at,updated_at`
+const roomColumns = `id,project_id,title,max_handoff_hops,next_seq,created_at,updated_at,active_session_id,host_agent_id,host_provider_session_id,always_use_host`
 
 func (r *RoomsRepository) ListRooms(ctx context.Context, projectID string) (_ []chatroom.Room, err error) {
 	rows, err := r.db.QueryContext(ctx, "SELECT "+roomColumns+" FROM rooms WHERE project_id=? ORDER BY updated_at DESC,id", projectID)
@@ -81,15 +81,18 @@ func (r *RoomsRepository) RenameRoom(ctx context.Context, id, title string) (cha
 }
 
 func insertRoom(ctx context.Context, writer roomWriter, v chatroom.Room) (chatroom.Room, error) {
-	if v.ProjectID == "" || strings.TrimSpace(v.Title) == "" || v.MaxHandoffHops < 0 {
-		return v, fmt.Errorf("%w: room requires project, title and nonnegative handoff limit", chatroom.ErrInvalidArgument)
+	if v.ProjectID == "" || v.MaxHandoffHops < 0 {
+		return v, fmt.Errorf("%w: room requires project and nonnegative handoff limit", chatroom.ErrInvalidArgument)
 	}
+	v.Title = strings.TrimSpace(v.Title)
 	if v.ID == "" {
 		v.ID = uuid.NewString()
 	}
+	v.ActiveSessionID = newRoomSessionID()
 	v.NextSeq = 1
 	v.CreatedAt, v.UpdatedAt = time.Now().UTC(), time.Now().UTC()
-	_, err := writer.ExecContext(ctx, "INSERT INTO rooms ("+roomColumns+") VALUES (?,?,?,?,?,?,?)", v.ID, v.ProjectID, v.Title, v.MaxHandoffHops, v.NextSeq, chatTime(v.CreatedAt), chatTime(v.UpdatedAt))
+	_, err := writer.ExecContext(ctx, "INSERT INTO rooms ("+roomColumns+") VALUES (?,?,?,?,?,?,?,?,?,?,?)", v.ID, v.ProjectID, v.Title, v.MaxHandoffHops, v.NextSeq, chatTime(v.CreatedAt), chatTime(v.UpdatedAt), v.ActiveSessionID, v.HostAgentID, v.HostProviderSessionID, v.AlwaysUseHost)
+	v.Title = chatroom.DisplayRoomTitle(v.Title)
 	return v, chatWriteError(err)
 }
 
@@ -101,9 +104,10 @@ func (r *RoomsRepository) DeleteRoom(ctx context.Context, id string) error {
 func scanRoom(row rowScanner) (chatroom.Room, error) {
 	var v chatroom.Room
 	var created, updated string
-	if err := row.Scan(&v.ID, &v.ProjectID, &v.Title, &v.MaxHandoffHops, &v.NextSeq, &created, &updated); err != nil {
+	if err := row.Scan(&v.ID, &v.ProjectID, &v.Title, &v.MaxHandoffHops, &v.NextSeq, &created, &updated, &v.ActiveSessionID, &v.HostAgentID, &v.HostProviderSessionID, &v.AlwaysUseHost); err != nil {
 		return v, chatReadError(err)
 	}
+	v.Title = chatroom.DisplayRoomTitle(v.Title)
 	var err error
 	v.CreatedAt, err = time.Parse(time.RFC3339Nano, created)
 	if err != nil {

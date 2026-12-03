@@ -29,6 +29,15 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 	if !s.decodeRuntimeInput(w, r, &input) {
 		return
 	}
+	room, err := s.runtime.Workspace.GetRoom(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.runtimeError(w, err)
+		return
+	}
+	if room.AlwaysUseHost || len(input.AgentIDs) > 0 || input.MentionAll {
+		s.writeJSON(w, http.StatusBadRequest, 10001, "请通过 plans/draft 提交协作任务", nil)
+		return
+	}
 	v, err := s.runtime.Workspace.PostMessage(r.Context(), r.PathValue("id"), input)
 	s.created(w, v, err)
 }
@@ -52,6 +61,16 @@ func (s *Server) gitDiff(w http.ResponseWriter, r *http.Request) {
 		s.runtimeError(w, err)
 		return
 	}
-	v, err := s.runtime.Reader.ReadGitDiff(r.Context(), room.ProjectID)
-	s.result(w, v, err)
+	s.readProjectDiff(w, r, room.ProjectID)
+}
+
+func (s *Server) resetRoomSession(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		SessionID string `json:"session_id"`
+	}
+	if !s.decodeRuntimeInput(w, r, &input) {
+		return
+	}
+	room, err := s.runtime.Workspace.ResetRoomSession(r.Context(), r.PathValue("id"), input.SessionID)
+	s.result(w, room, err)
 }

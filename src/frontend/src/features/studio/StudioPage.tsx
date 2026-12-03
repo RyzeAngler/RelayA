@@ -120,6 +120,8 @@ function ActiveSession({ detail }: { detail: RoomDetail }) {
           />
           <Suspense fallback={<Loading />}>
             <TerminalWorkspace
+              key={detail.room.active_session_id}
+              sessionID={detail.room.active_session_id}
               agents={detail.agents}
               onClose={() => {
                 setMode("chat");

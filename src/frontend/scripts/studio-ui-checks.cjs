@@ -51,7 +51,7 @@ async function runStudioChecks(context) {
   );
   assert.ok(
     await evaluate(
-      `!document.querySelector('.no-edit-choice') && document.querySelectorAll('.v3-content > .v3-titlebar').length === 1 && document.querySelectorAll('.v3-titlebar-center button').length === 0 && document.querySelectorAll('.v3-titlebar-actions button').length === 2 && !document.querySelector('.v3-sidebar-tree').textContent.includes('feat/multi-agent-studio')`,
+      `!document.querySelector('.no-edit-choice') && document.querySelectorAll('.v3-content > .v3-titlebar').length === 1 && document.querySelectorAll('.v3-titlebar-center button').length === 0 && document.querySelectorAll('.v3-titlebar-actions button').length === 3 && !!document.querySelector('button[aria-label="设置主持人"]') && !document.querySelector('.v3-sidebar-tree').textContent.includes('feat/multi-agent-studio')`,
     ),
   );
   assert.ok(
@@ -126,25 +126,33 @@ async function runStudioChecks(context) {
     `document.querySelector('.execution-log')?.textContent.includes('正在读取 fixture.txt')`,
     "tool event shown during active turn",
   );
-  const chatField = 'textarea[aria-label="协作消息"]';
+  const chatField = '[contenteditable][aria-label="协作消息"]';
+  async function typeEditor(selector, value, replace = true) {
+    await evaluate(
+      `(() => { const editor = document.querySelector(${JSON.stringify(selector)}); editor.focus(); const selection = getSelection(); selection.selectAllChildren(editor); if (!${replace}) selection.collapseToEnd(); })()`,
+    );
+    await win.webContents.insertText(value);
+  }
   assert.ok(
     await evaluate(
       `!document.querySelector('.room-composer [aria-pressed], .room-composer [role="option"]')`,
     ),
   );
   await click(chatField);
-  await input(chatField, "@Co");
+  await typeEditor(chatField, "@Co");
   await click('.room-composer [role="option"]');
   await until(
-    `document.querySelector('.room-composer textarea').value === '@Codex '`,
+    `document.querySelector('.room-composer [contenteditable=false]')?.textContent === '@Codex'`,
     "completion inserted in draft",
   );
   win.webContents.undo();
   await until(
-    `document.querySelector('.room-composer textarea').value === '@Co'`,
+    `document.querySelector('.room-composer .mention-editor').textContent === '@Co'`,
     "native undo restores typed prefix",
   );
-  await input(chatField, "@codex回归检查消息");
+  await typeEditor(chatField, "@Co");
+  await click('.room-composer [role="option"]');
+  await typeEditor(chatField, "回归检查消息", false);
   await click('button[aria-label^="发送协作消息"]');
   await until(
     `document.querySelectorAll('.studio-message').length===4 && document.querySelectorAll('.v3-terminal-pane').length===2`,
@@ -172,16 +180,15 @@ async function runStudioChecks(context) {
   );
   const sent = api.requests.findLast(
     (request) =>
-      request.route.endsWith("/messages") && request.method === "POST",
+      request.route.endsWith("/plans/draft") && request.method === "POST",
   );
-  const { client_submission_id, ...messageInput } = sent.body;
-  assert.ok(client_submission_id);
-  assert.deepEqual(messageInput, {
-    content_markdown: "回归检查消息",
-    agent_ids: ["room-agent-codex"],
-    mention_all: false,
-    no_file_edit_requested: false,
-  });
+  assert.ok(sent.body.client_submission_id);
+  assert.equal(sent.body.mentions[0].agent_id, "room-agent-codex");
+  assert.equal(sent.body.mentions[0].in_leading_prefix, true);
+  assert.equal(
+    sent.body.encoded_text.slice(sent.body.mentions[0].end).trim(),
+    "回归检查消息",
+  );
   assert.ok(
     await evaluate(
       `![...document.querySelectorAll(".studio-message")].some(el => /回复操作|记入项目共识|@Antigravity 复核/.test(el.textContent))`,
@@ -418,13 +425,10 @@ async function runStudioChecks(context) {
     `!!document.querySelector('.v3-new-session .v3-agent-option input:not(:disabled)')`,
     "new session provider catalog",
   );
-  await captureThemes("new-session");
-  await input(
-    '.v3-new-session input[placeholder="选填，默认使用首条消息"]',
-    "会话创建验收",
-  );
+  await clickText("添加会话名称");
+  await input(".session-title-field input", "会话创建验收");
   await click(".v3-new-session .v3-agent-option input:not(:disabled)");
-  await clickText("仅创建");
+  await clickText("创建会话");
   await until(
     `!document.querySelector('.v3-new-session') && document.querySelector('.v3-sidebar-tree').textContent.includes('会话创建验收')`,
     "created session selected in the sidebar",
@@ -451,49 +455,95 @@ async function runStudioChecks(context) {
   );
   await click(".v3-new-session .v3-agent-option:nth-child(1) input");
   await click(".v3-new-session .v3-agent-option:nth-child(2) input");
-  await click(".v3-first-message textarea");
-  await input(".v3-first-message textarea", "@Co");
-  await click('.v3-first-message [role="option"]');
-  await until(
-    `document.querySelector('.v3-first-message textarea').value === '@Codex '`,
-    "first-message completion visible in draft",
-  );
+  await captureThemes("new-session");
+  win.setContentSize(390, 844);
+  await pause(200);
   assert.ok(
-    await evaluate(
-      `[...document.querySelectorAll('.v3-new-session button')].find(b=>b.textContent==="创建并发送").disabled`,
-    ),
+    await evaluate("document.documentElement.scrollWidth<=window.innerWidth+1"),
   );
-  await input(
-    ".v3-first-message textarea",
-    "@Codex  仅给当前成员，保留正文里的 @Antigravity。  ",
+  await screenshot("new-session-narrow");
+  win.setContentSize(1440, 960);
+  await clickText("创建会话");
+  await until(
+    `document.activeElement.matches('${chatField}')`,
+    "new empty room focuses the editor",
   );
-  await clickText("创建并发送");
+  const firstRoom = api.studio.rooms.at(-1);
+  assert.equal(firstRoom.title, "新会话");
+  assert.equal(
+    api.studio.messages.filter((m) => m.room_id === firstRoom.id).length,
+    0,
+  );
+  const createRequest = api.requests.findLast(
+    (r) => r.method === "POST" && r.route.endsWith("/rooms"),
+  );
+  assert.equal(createRequest.body.host_agent_type, "codex");
+  assert.equal(createRequest.body.title, "");
+  await typeEditor(chatField, "@Co");
+  await click('.room-composer [role="option"]');
+  await typeEditor(
+    chatField,
+    "仅给当前成员，保留正文里的 @Antigravity。",
+    false,
+  );
+  await click('button[aria-label="发送协作消息"]');
   await until(
     `document.querySelector('.studio-message .message-content')?.textContent.includes('仅给当前成员')`,
     "first message received",
   );
-  const firstRoom = api.studio.rooms.find(
-    (room) => room.title === "仅给当前成员，保留正文里的 @Antigravity。",
-  );
-  assert.ok(firstRoom);
   const addressed = api.requests.find(
     (request) =>
-      request.route.endsWith("/rooms/" + firstRoom.id + "/messages") &&
+      request.route.endsWith("/rooms/" + firstRoom.id + "/plans/draft") &&
       request.method === "POST",
   );
+  assert.equal(addressed.body.mentions.length, 1);
   assert.equal(
-    addressed.body.content_markdown,
-    " 仅给当前成员，保留正文里的 @Antigravity。  ",
-  );
-  assert.deepEqual(addressed.body.agent_ids, [
+    addressed.body.mentions[0].agent_id,
     api.studio.agents.find(
       (a) => a.room_id === firstRoom.id && a.agent_type === "codex",
     ).id,
-  ]);
-  assert.equal(addressed.body.mention_all, false);
-  passed(
-    "first-message address is delivered as recipient metadata; literal body mentions and title are preserved",
   );
+  assert.equal(
+    addressed.body.encoded_text.slice(addressed.body.mentions[0].end).trim(),
+    "仅给当前成员，保留正文里的 @Antigravity。",
+  );
+  passed(
+    "empty untitled room focuses chat; first-message address uses the assigned member ID and preserves literal body mentions",
+  );
+  await typeEditor(chatField, "@Co");
+  await click('.room-composer [role="option"]');
+  await typeEditor(chatField, " @An", false);
+  await click('.room-composer [role="option"]');
+  await typeEditor(chatField, "并行复核", false);
+  await click('button[aria-label="发送协作消息"]');
+  await until(
+    `!!document.querySelector('.plan-graph')`,
+    "multi-member draft graph",
+  );
+  await clickExpression(
+    `[...document.querySelectorAll('.plan-graph [data-plan-node="n0"] button')].find(button => button.textContent.trim() === '编辑节点' || button.getAttribute('aria-label')?.includes('编辑节点'))`,
+  );
+  await input(".plan-node-editor .plan-task textarea", "核对项目依赖");
+  await clickText("完成编辑");
+  await clickText("确认执行");
+  await until(
+    `document.querySelector('.plan-card:has(.plan-graph) header')?.textContent.includes('执行中')`,
+    "confirmed plan shows running state",
+  );
+  const edited = api.requests.findLast(
+    (request) =>
+      request.method === "PATCH" && request.route.includes("/plans/"),
+  );
+  assert.equal(edited.body.nodes[0].task, "核对项目依赖");
+  const confirmation = api.requests.findLast((request) =>
+    request.route.endsWith("/confirm"),
+  );
+  assert.equal(confirmation.body.revision, edited.body.revision + 1);
+  passed(
+    "two selected chips create a draft graph, edit is saved before confirmation (fixture)",
+  );
+  const { checkPlanGraph } = require("./plan-graph-ui-checks.cjs");
+  await checkPlanGraph(context);
   await clickText("添加项目");
   await clickLabel("选择项目目录");
   await clickText("加载项目");

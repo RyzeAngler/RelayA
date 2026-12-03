@@ -1,6 +1,7 @@
 package restapi
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
@@ -19,6 +20,7 @@ func (s *Server) registerWorkspaceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+root+"/rooms/{id}", s.getRoom)
 	mux.HandleFunc("PATCH "+root+"/rooms/{id}", s.renameRoom)
 	mux.HandleFunc("DELETE "+root+"/rooms/{id}", s.deleteRoom)
+	mux.HandleFunc("POST "+root+"/rooms/{id}/new-session", s.resetRoomSession)
 	mux.HandleFunc("GET "+root+"/rooms/{id}/agents", s.listRoomAgents)
 	mux.HandleFunc("POST "+root+"/rooms/{id}/agents", s.addRoomAgent)
 	mux.HandleFunc("DELETE "+root+"/room-agents/{id}", s.removeRoomAgent)
@@ -69,7 +71,19 @@ func (s *Server) getProject(w http.ResponseWriter, r *http.Request) {
 	s.result(w, v, err)
 }
 func (s *Server) projectDiff(w http.ResponseWriter, r *http.Request) {
-	diff, err := s.runtime.Reader.ReadGitDiff(r.Context(), r.PathValue("id"))
+	s.readProjectDiff(w, r, r.PathValue("id"))
+}
+func (s *Server) readProjectDiff(w http.ResponseWriter, r *http.Request, projectID string) {
+	project, err := s.runtime.Workspace.GetProject(r.Context(), projectID)
+	if err != nil {
+		s.runtimeError(w, err)
+		return
+	}
+	diff, err := s.runtime.Diffs.ReadDiff(r.Context(), project.RootPath)
+	if errors.Is(err, chatroom.ErrNotGitRepository) {
+		diff = chatroom.GitDiff{}
+		err = nil
+	}
 	s.result(w, diff, err)
 }
 func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) {

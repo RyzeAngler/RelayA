@@ -77,14 +77,17 @@ func (p HandoffPolicy) Validate(hops int, explicit bool) error {
 }
 
 type RoomEvent struct {
-	ID          string                              `json:"id"`
-	Type        string                              `json:"type"`
-	RoomID      string                              `json:"room_id"`
-	ProjectID   string                              `json:"project_id"`
-	RoomAgentID string                              `json:"room_agent_id,omitempty"`
-	Message     *RoomMessage                        `json:"message,omitempty"`
-	Agent       *RoomAgent                          `json:"agent,omitempty"`
-	Conflict    *FileConflictAlert                  `json:"conflict,omitempty"`
-	StreamEvent *agentruntime.NormalizedStreamEvent `json:"stream_event,omitempty"`
-	OccurredAt  time.Time                           `json:"occurred_at"`
+	SessionID          string                              `json:"session_id,omitempty"`
+	ClientSubmissionID string                              `json:"client_submission_id,omitempty"`
+	Plan               *ExecutionPlan                      `json:"plan,omitempty"`
+	ID                 string                              `json:"id"`
+	Type               string                              `json:"type"`
+	RoomID             string                              `json:"room_id"`
+	ProjectID          string                              `json:"project_id"`
+	RoomAgentID        string                              `json:"room_agent_id,omitempty"`
+	Message            *RoomMessage                        `json:"message,omitempty"`
+	Agent              *RoomAgent                          `json:"agent,omitempty"`
+	Conflict           *FileConflictAlert                  `json:"conflict,omitempty"`
+	StreamEvent        *agentruntime.NormalizedStreamEvent `json:"stream_event,omitempty"`
+	OccurredAt         time.Time                           `json:"occurred_at"`
 }

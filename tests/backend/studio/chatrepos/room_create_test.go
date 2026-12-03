@@ -1,11 +1,40 @@
 package chatrepos_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/suxuan/suxuan/src/backend/studio/domain/agentruntime"
 	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
 )
+
+func TestRoomTitleUsesFirstCommittedUserMessage(t *testing.T) {
+	fixture := newFixture(t)
+	ctx := t.Context()
+	room, err := fixture.rooms.CreateRoom(ctx, chatroom.Room{ProjectID: fixture.project.ID})
+	must(t, err)
+	badMessage := chatroom.RoomMessage{RoomID: room.ID, SenderKind: "user", Status: "invalid", ContentMarkdown: "失败的消息"}
+	if _, err := fixture.messages.AppendMessage(ctx, badMessage); err == nil {
+		t.Fatal("expected failed insert to roll back the title")
+	}
+	_, err = fixture.messages.AppendMessage(ctx, chatroom.RoomMessage{RoomID: room.ID, SenderKind: "system", ContentMarkdown: "准备就绪"})
+	must(t, err)
+	pending, err := fixture.rooms.GetRoom(ctx, room.ID)
+	must(t, err)
+	if pending.Title != "新会话" {
+		t.Fatalf("title before user input: %q", pending.Title)
+	}
+	content := "@{member-id:Codex}\n  " + strings.Repeat("核", 40)
+	for _, message := range []string{content, "后续消息"} {
+		_, err = fixture.messages.AppendMessage(ctx, chatroom.RoomMessage{RoomID: room.ID, SenderKind: "user", ContentMarkdown: message})
+		must(t, err)
+	}
+	named, err := fixture.rooms.GetRoom(ctx, room.ID)
+	must(t, err)
+	if want := "@Codex " + strings.Repeat("核", 25); named.Title != want {
+		t.Fatalf("generated title %q, want %q", named.Title, want)
+	}
+}
 
 func TestCreateRoomWithAgentsRollsBackAndPreservesOrder(t *testing.T) {
 	fixture := newFixture(t)

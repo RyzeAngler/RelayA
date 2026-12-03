@@ -1,14 +1,16 @@
 import { memo, useMemo } from "react";
+import { displayMentions, encodeMention } from "./composerModel";
 import { MessageContent } from "./MessageContent";
 import { useStudioMutation } from "../../api/studioQueries";
 import { formatErrorMessage } from "../../api/queries";
-import { submitChatMessage } from "./submitChatMessage";
+import { submitPlanDraft } from "./submitPlanDraft";
 import { AlertTriangle, FileDiff } from "lucide-react";
 import { Badge, Button } from "../../components/ui";
 import { formatRelativeTime } from "../../lib/format";
 import {
   adapterToneClass,
   type RoomAgent,
+  type StudioRoom,
   type RoomMessage,
   type StreamTrace,
 } from "../../types/studio";
@@ -57,11 +59,13 @@ const TraceStepItem = memo(function TraceStepItem({
 export const MessageCard = memo(function MessageCard({
   message,
   original,
+  retryRoom,
   agents,
   onDiff,
 }: {
   message: RoomMessage;
   original?: RoomMessage;
+  retryRoom?: StudioRoom;
   agents: RoomAgent[];
   onDiff: () => void;
 }) {
@@ -78,13 +82,13 @@ export const MessageCard = memo(function MessageCard({
       ? [...traces].reverse().find((step) => step.type === "tool_step")
       : undefined;
   const retry = useStudioMutation(() => {
-    if (!original || !agent) throw new Error("找不到原指令或接收成员");
-    return submitChatMessage(message.room_id, {
-      content_markdown: original.content_markdown,
-      agent_ids: [agent.id],
-      mention_all: false,
-      no_file_edit_requested: original.no_file_edit_requested,
-    });
+    if (!original || !agent || !retryRoom)
+      throw new Error("找不到原指令或接收成员");
+    return submitPlanDraft(
+      retryRoom,
+      encodeMention(agent) + " " + original.content_markdown,
+      { readOnly: original.no_file_edit_requested },
+    );
   });
   const senderLabel =
     message.sender_kind === "user"
@@ -157,7 +161,13 @@ export const MessageCard = memo(function MessageCard({
           </div>
         </details>
       )}
-      <MessageContent content={message.content_markdown} />
+      <MessageContent
+        content={
+          message.sender_kind === "user"
+            ? displayMentions(message.content_markdown)
+            : message.content_markdown
+        }
+      />
       {message.status === "streaming" &&
         !message.content_markdown &&
         !liveStep && (
@@ -193,7 +203,8 @@ export const MessageCard = memo(function MessageCard({
           <pre>{message.git_diff_stat}</pre>
         </details>
       )}
-      {agent &&
+      {retryRoom &&
+        agent &&
         original &&
         (message.status === "failed" || message.status === "cancelled") && (
           <Button

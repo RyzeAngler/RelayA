@@ -15,6 +15,7 @@ type ProjectStore interface {
 }
 
 type RoomStore interface {
+	ResetRoomSession(context.Context, string, string) (chatroom.Room, error)
 	ListRooms(context.Context, string) ([]chatroom.Room, error)
 	GetRoom(context.Context, string) (chatroom.Room, error)
 	CreateRoom(context.Context, chatroom.Room) (chatroom.Room, error)

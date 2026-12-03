@@ -67,15 +67,20 @@ func (rpc *codexRPC) read(ctx context.Context) (rpcFrame, error) {
 	err := wsjson.Read(ctx, rpc.conn, &f)
 	return f, err
 }
+
+const codexHandshakeTimeout = 20 * time.Second
+
 func (app *codexApp) connect(ctx context.Context) (*codexRPC, error) {
 	c, err := app.dial(ctx)
 	if err != nil {
 		return nil, err
 	}
 	r := &codexRPC{conn: c}
-	_, err = r.call(ctx, "initialize", map[string]any{"clientInfo": map[string]string{"name": "suxuan-studio", "version": "1"}, "capabilities": map[string]bool{"experimentalApi": true}})
+	handshake, cancel := context.WithTimeout(ctx, codexHandshakeTimeout)
+	defer cancel()
+	_, err = r.call(handshake, "initialize", map[string]any{"clientInfo": map[string]string{"name": "suxuan-studio", "version": "1"}, "capabilities": map[string]bool{"experimentalApi": true}})
 	if err == nil {
-		err = wsjson.Write(ctx, c, map[string]string{"method": "initialized"})
+		err = wsjson.Write(handshake, c, map[string]string{"method": "initialized"})
 	}
 	if err != nil {
 		_ = c.CloseNow()
@@ -93,15 +98,15 @@ func (d *CodexDriver) runAppTurn(ctx context.Context, req agentruntime.TurnReque
 		return err
 	}
 	defer release()
-	// Complete the short start handshake even on cancellation; afterwards the
-	// known provider turn can always be interrupted without starting a replacement.
-	handshake, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
-	defer cancel()
-	rpc, err := app.connect(handshake)
+	rpc, err := app.connect(ctx)
 	if err != nil {
 		return err
 	}
 	defer rpc.conn.CloseNow()
+	// Complete the short start handshake even on cancellation; afterwards the
+	// known provider turn can always be interrupted without starting a replacement.
+	handshake, cancel := context.WithTimeout(context.WithoutCancel(ctx), codexHandshakeTimeout)
+	defer cancel()
 	method := "thread/start"
 	params := map[string]any{"cwd": req.WorkingDir}
 	if req.ProviderSessionID != "" {

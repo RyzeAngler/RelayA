@@ -88,6 +88,7 @@ type clock struct{}
 func (clock) Now() time.Time { return time.Now() }
 
 type fixture struct {
+	plans     *repo.PlansRepository
 	o         *application.RoomOrchestrator
 	rooms     *repo.RoomsRepository
 	messages  *repo.MessagesRepository
@@ -169,7 +170,11 @@ func prepareDirectory(t *testing.T, obs application.TurnObserver, withGit bool, 
 
 	events := new(eventLog)
 	gate := application.NewRoomAgentGate()
-	orchestrator, err := application.NewRoomOrchestrator(application.RoomOrchestratorConfig{Projects: projects, Rooms: rooms, Messages: messages, Gate: gate, Drivers: registry, Git: gitinspect.New(), Events: events, Observer: obs, Clock: clock{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	composer, err := application.NewContextComposer(projects, rooms, messages, consensus, rollover)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orchestrator, err := application.NewRoomOrchestrator(application.RoomOrchestratorConfig{ContextComposer: composer, Projects: projects, Rooms: rooms, Messages: messages, Gate: gate, Drivers: registry, Git: gitinspect.New(), Events: events, Observer: obs, Clock: clock{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +185,11 @@ func prepareDirectory(t *testing.T, obs application.TurnObserver, withGit bool, 
 			t.Error(err)
 		}
 	})
-	return &fixture{o: orchestrator, rooms: rooms, messages: messages, projects: projects, events: events, room: room, project: project, agents: agents, root: root, gate: gate, consensus: consensus, rollover: rollover}
+	plans, err := repo.NewPlansRepository(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &fixture{plans: plans, o: orchestrator, rooms: rooms, messages: messages, projects: projects, events: events, room: room, project: project, agents: agents, root: root, gate: gate, consensus: consensus, rollover: rollover}
 }
 func eventually(t *testing.T, condition func() bool) {
 	t.Helper()

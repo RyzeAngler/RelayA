@@ -1,52 +1,98 @@
-import { useRef } from "react";
-import { studioApi } from "../../api/studioApi";
+import { useEffect, useRef, useState } from "react";
 import { formatErrorMessage } from "../../api/queries";
-import { useStudioMutation } from "../../api/studioQueries";
-import { Button } from "../../components/ui";
+import { DesktopApiError } from "../../api/httpClient";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { studioQueries, useStudioMutation } from "../../api/studioQueries";
+import { Button, Loading, QueryError } from "../../components/ui";
 import { useStudioWorkspace } from "../../state/studioWorkspace";
-import type { RoomAgent } from "../../types/studio";
-import { chatDraft } from "./composerModel";
-import { submitChatMessage } from "./submitChatMessage";
+import { planningAgentTypes, type RoomDetail } from "../../types/studio";
+import { messageTask, remapMemberIDs, scanMentions } from "./composerModel";
+import { MentionEditor } from "./MentionEditor";
+import { submitPlanDraft } from "./submitPlanDraft";
 
-import { AddressedTextarea } from "./AddressedTextarea";
-
-export function RoomComposer({
-  roomID,
-  agents,
-}: {
-  roomID: string;
-  agents: RoomAgent[];
-}) {
-  const draft = useStudioWorkspace((s) => s.drafts[roomID] ?? "");
-  const setDraft = useStudioWorkspace((s) => s.setDraft);
+export function RoomComposer({ room, agents }: RoomDetail) {
+  const sessionID = room.active_session_id;
+  const draft = useStudioWorkspace((state) => state.drafts[sessionID] ?? "");
+  const setDraft = useStudioWorkspace((state) => state.setDraft);
+  const unboundDraft = useStudioWorkspace(
+    (state) => state.unboundDrafts[sessionID],
+  );
+  useEffect(() => {
+    if (!unboundDraft) return;
+    // A room may be created before its member lookup is interrupted.
+    // Resolve the first message once the room view loads those assignments.
+    let restored = unboundDraft;
+    if (
+      scanMentions(unboundDraft).every((mention) =>
+        agents.some((agent) => agent.agent_type === mention.agent_id),
+      )
+    )
+      restored = remapMemberIDs(unboundDraft, agents);
+    const workspace = useStudioWorkspace.getState();
+    workspace.setDraft(sessionID, restored);
+    workspace.setUnboundDraft(sessionID, "");
+  }, [unboundDraft, sessionID, agents]);
   const submitting = useRef(false);
-  const recipients = chatDraft(draft, agents);
-  const names = recipients.mention_all
-    ? "全部智能体"
-    : agents
-        .filter((a) => recipients.agent_ids.includes(a.id))
-        .map((a) => a.display_name)
-        .join("、");
-  const active = agents.some(
-    (a) => a.turn_status === "running" || a.turn_status === "stopping",
+  const editor = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (useStudioWorkspace.getState().focusNewRoomID === room.id) {
+      editor.current?.focus();
+      useStudioWorkspace.setState({ focusNewRoomID: "" });
+    }
+  }, [room.id]);
+  const [hostPrompt, setHostPrompt] = useState("");
+  const [submissionID, setSubmissionID] = useState("");
+  const client = useQueryClient();
+  const planning = useQuery(studioQueries.planning(sessionID, submissionID));
+  const planningHost = agents.find((agent) => agent.id === planning.data);
+  const catalog = useQuery({
+    ...studioQueries.catalog(),
+    enabled: Boolean(hostPrompt),
+  });
+  const plannerTypes = planningAgentTypes(catalog.data?.agents);
+  const planners = agents.filter((agent) => plannerTypes.has(agent.agent_type));
+  const mentions = scanMentions(draft);
+  const missingMember = mentions.some(
+    (mention) => !agents.some((member) => member.id === mention.agent_id),
   );
-  const stop = useStudioMutation(() => studioApi.cancelRoom(roomID));
-  const send = useStudioMutation(submit);
-  async function submit() {
-    await submitChatMessage(roomID, recipients);
-    if (useStudioWorkspace.getState().drafts[roomID] === draft)
-      setDraft(roomID, "");
-  }
-  const canSend = Boolean(
-    agents.length &&
-      names &&
-      recipients.content_markdown.trim() &&
-      !send.isPending,
-  );
-  function sendDraft() {
-    if (!canSend || submitting.current) return;
+  const hasTask = Boolean(messageTask(draft, mentions));
+  const send = useStudioMutation(async (temporaryHostID?: string) => {
+    try {
+      await submitPlanDraft(room, draft, {
+        temporaryHostID,
+        onSubmitting: (id) => {
+          // A failed submission keeps its ID for retries, but activity starts anew.
+          client.removeQueries({
+            queryKey: studioQueries.planning(sessionID, id).queryKey,
+            exact: true,
+          });
+          setSubmissionID(id);
+        },
+      });
+    } catch (error) {
+      if (
+        error instanceof DesktopApiError &&
+        error.service === "studio" &&
+        error.status === 409 &&
+        error.code === 10012
+      ) {
+        setHostPrompt(error.message || "这次请谁安排？");
+        return;
+      }
+      throw error;
+    } finally {
+      setSubmissionID("");
+    }
+    setHostPrompt("");
+    if (useStudioWorkspace.getState().drafts[sessionID] === draft)
+      setDraft(sessionID, "");
+  });
+  const canSend =
+    agents.length > 0 && hasTask && !missingMember && !send.isPending;
+  function sendDraft(hostID?: string) {
+    if (!canSend || submitting.current || (hostPrompt && !hostID)) return;
     submitting.current = true;
-    send.mutate(undefined, {
+    send.mutate(hostID, {
       onSettled: () => {
         submitting.current = false;
       },
@@ -60,51 +106,88 @@ export function RoomComposer({
         sendDraft();
       }}
     >
-      <AddressedTextarea
-        key={roomID}
+      <MentionEditor
+        editorRef={editor}
         label="协作消息"
         value={draft}
-        rows={2}
         members={agents}
         disabled={!agents.length}
         readOnly={send.isPending}
-        onChange={(value) => setDraft(roomID, value)}
+        onChange={(value) => {
+          setHostPrompt("");
+          setDraft(sessionID, value);
+        }}
         onSend={sendDraft}
         placeholder={
-          agents.length
-            ? "输入消息，开头 @ 选择接收人，Enter 发送，Shift+Enter 换行…"
-            : "先添加协作智能体"
+          agents.length ? "输入任务，键入 @ 选择成员…" : "先添加协作智能体"
         }
       />
       <div className="composer-actions">
-        {active && (
-          <Button
-            variant="ghost"
-            busy={stop.isPending}
-            title="停止本会话所有进行中及排队的任务"
-            onClick={() => stop.mutate()}
+        {missingMember && (
+          <span role="alert">消息中有不可用的成员，请重新选择标签。</span>
+        )}
+        {hostPrompt && (
+          <div
+            className="composer-host-choice"
+            role="group"
+            aria-label="选择本次主持人"
           >
-            停止全部任务
+            <span role="status">{hostPrompt}</span>
+            {catalog.isPending ? (
+              <Loading />
+            ) : catalog.isError ? (
+              <QueryError
+                error={catalog.error}
+                retry={() => void catalog.refetch()}
+              />
+            ) : planners.length === 0 ? (
+              <span>暂无可用主持人，可在消息中直接 @ 成员。</span>
+            ) : (
+              planners.map((agent) => (
+                <Button
+                  key={agent.id}
+                  disabled={!canSend}
+                  onClick={() => sendDraft(agent.id)}
+                >
+                  {agent.display_name}
+                </Button>
+              ))
+            )}
+            <Button
+              variant="ghost"
+              disabled={send.isPending}
+              onClick={() => {
+                setHostPrompt("");
+                send.reset();
+                editor.current?.focus();
+              }}
+            >
+              返回编辑
+            </Button>
+          </div>
+        )}
+        {send.isPending && (
+          <span role="status">
+            {planningHost
+              ? planningHost.display_name + " 正在拟定分工…"
+              : "正在提交…"}
+          </span>
+        )}
+        {!hostPrompt && (
+          <Button
+            type="submit"
+            variant="primary"
+            busy={send.isPending}
+            disabled={!canSend}
+            aria-label="发送协作消息"
+          >
+            发送
           </Button>
         )}
-        <Button
-          type="submit"
-          variant="primary"
-          busy={send.isPending}
-          disabled={!canSend}
-          aria-label={"发送协作消息" + (names ? "给" + names : "")}
-        >
-          发送
-        </Button>
       </div>
       {send.isError && (
         <p role="alert" className="error-message">
           {formatErrorMessage(send.error)}
-        </p>
-      )}
-      {stop.isError && (
-        <p role="alert" className="error-message">
-          {formatErrorMessage(stop.error)}
         </p>
       )}
     </form>

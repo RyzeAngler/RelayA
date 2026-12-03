@@ -19,7 +19,7 @@ SUXUAN_WINDOWS_ARCH ?= x64
 NPM ?= npm
 NODE ?= node
 
-.PHONY: deps backend studio mcp studio-mcp test test-go test-frontend test-desktop test-scripts fmt-check lint build frontend-deps desktop-deps package-mac package-windows package codex-plugin
+.PHONY: deps backend studio mcp test test-go test-frontend test-desktop test-scripts fmt-check lint build frontend-deps desktop-deps package-mac package-windows package codex-plugin
 
 deps:
 	GOPROXY="$(GOPROXY)" $(GO) mod download
@@ -45,9 +45,6 @@ studio:
 
 mcp:
 	GOPROXY="$(GOPROXY)" $(GO) run ./src/backend/cmd/suxuan-mcp -ipc "$(SUXUAN_IPC)"
-
-studio-mcp:
-	GOPROXY="$(GOPROXY)" $(GO) run ./src/backend/cmd/suxuan-studio-mcp -ipc "$(abspath $(SUXUAN_STUDIO_IPC))"
 
 test-go:
 	GOPROXY="$(GOPROXY)" $(GO) test -race ./... -count=1
@@ -86,7 +83,6 @@ build:
 	GOPROXY="$(GOPROXY)" $(GO) build -o ./bin/suxuan-hub ./src/backend/cmd/suxuan-hub
 	GOPROXY="$(GOPROXY)" $(GO) build -o ./bin/suxuan-mcp ./src/backend/cmd/suxuan-mcp
 	GOPROXY="$(GOPROXY)" $(GO) build -o ./bin/suxuan-studio ./src/backend/cmd/suxuan-studio
-	GOPROXY="$(GOPROXY)" $(GO) build -o ./bin/suxuan-studio-mcp ./src/backend/cmd/suxuan-studio-mcp
 
 frontend-deps:
 	$(NPM) --prefix src/frontend ci

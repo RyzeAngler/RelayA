@@ -20,6 +20,11 @@ export function SessionConfigDrawer({
   detail: RoomDetail;
   close: () => void;
 }) {
+  const [confirmSession, setConfirmSession] = useState(false);
+  const reset = useStudioMutation(
+    () => studioApi.newRoomSession(detail.room),
+    close,
+  );
   const sources = useQuery(studioQueries.catalog());
   const [provider, setProvider] = useState<StudioAgentType | "">("");
   const add = useStudioMutation(
@@ -32,6 +37,28 @@ export function SessionConfigDrawer({
   );
   return (
     <Modal open title="会话配置" onClose={close} className="v3-config-drawer">
+      <section>
+        <h3>聊天会话</h3>
+        {confirmSession ? (
+          <>
+            <p>
+              开始新聊天将切换当前对话和工作目录，各成员会开启新的原生会话。
+            </p>
+            <Button busy={reset.isPending} onClick={() => reset.mutate()}>
+              确认开始新聊天
+            </Button>
+            <Button
+              disabled={reset.isPending}
+              onClick={() => setConfirmSession(false)}
+            >
+              返回
+            </Button>
+          </>
+        ) : (
+          <Button onClick={() => setConfirmSession(true)}>开始新聊天</Button>
+        )}
+        {reset.isError && <p role="alert">{formatErrorMessage(reset.error)}</p>}
+      </section>
       <h3>成员</h3>
       {detail.agents.map((agent) => (
         <MemberSettings

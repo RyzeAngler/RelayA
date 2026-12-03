@@ -50,7 +50,7 @@ Open a room in the sidebar and choose from the Studio-capable agents discovered 
 
 **智能体** shows detected CLI paths, versions, source badges (`内置` / `外置插件`), capabilities, and trusted scan directories, plus a one-click **打开插件目录** button and **重新扫描** action. The same page manages **本机后台常驻进程** and lists **外部后台进程**. **用量** separates observed consumption and capability calls by agent and displays unavailable measurements as unknown. Electron hosts the UI independently and manages separate `suxuan-hub` and `suxuan-studio` backends, so a Hub failure does not close the local workspace.
 
-See the [Studio user guide](docs/public/user-guide.md#10-本机工作台智能体与用量监控), [CLI adapter plugin specification](docs/public/adapter-plugins.md), [Studio REST API](docs/public/desktop-rest-api.md#16-studio-api), and [read-only Studio MCP](docs/public/mcp.md#7-studio-只读-mcp).
+See the [Studio user guide](docs/public/user-guide.md#10-本机工作台智能体与用量监控), [CLI adapter plugin specification](docs/public/adapter-plugins.md), and [Studio REST API](docs/public/desktop-rest-api.md#16-studio-api).
 
 [Discovered adapters and background services](docs/assets/public/studio-agents.png) · [Read-only usage monitoring](docs/assets/public/studio-monitor.png)
 
@@ -184,7 +184,7 @@ make package-mac
 make package-windows
 ```
 
-Installers bundle Electron, the frontend, `suxuan-hub`, `suxuan-studio`, `suxuan-mcp`, `suxuan-studio-mcp`, and the `suxuan-codex` plugin. Installed apps use the local agent CLIs for execution. Build output goes to `release/` (`Suxuan-0.2.0-<os>-<arch>.<ext>`). The current macOS packaging configuration skips code signing and notarization. See the [release guide](docs/public/release.md) for platform setup and installation details.
+Installers bundle Electron, the frontend, `suxuan-hub`, `suxuan-studio`, `suxuan-mcp`, and the `suxuan-codex` plugin. Installed apps use the local agent CLIs for execution. Build output goes to `release/` (`Suxuan-0.2.0-<os>-<arch>.<ext>`). The current macOS packaging configuration skips code signing and notarization. See the [release guide](docs/public/release.md) for platform setup and installation details.
 
 ## Architecture
 

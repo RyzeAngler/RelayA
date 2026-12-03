@@ -1,22 +1,28 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FolderOpen } from "lucide-react";
-import { studioQueries } from "../../api/studioQueries";
+import {
+  ArrowRight,
+  ChevronDown,
+  FolderOpen,
+  GitBranch,
+  Info,
+  Plus,
+} from "lucide-react";
 import { studioApi } from "../../api/studioApi";
+import { studioQueries } from "../../api/studioQueries";
 import { formatErrorMessage } from "../../api/queries";
 import { Button, Loading, QueryError } from "../../components/ui";
 import { useStudioWorkspace } from "../../state/studioWorkspace";
-import type {
-  RoomAgentInput,
-  StudioAgentType,
-  StudioProject,
+import {
+  supportsStudio,
+  planningAgentTypes,
+  supportsNativeTUI,
+  type AgentCatalogEntry,
+  type RoomAgentInput,
+  type StudioProject,
 } from "../../types/studio";
-import { toast } from "sonner";
-import { supportsNativeTUI, supportsStudio } from "../../types/studio";
-import { submitChatMessage } from "./submitChatMessage";
-import { chatDraft } from "./composerModel";
-
-import { AddressedTextarea } from "./AddressedTextarea";
+import { AgentIcon } from "./AgentIcon";
+import "./new-session.css";
 
 export function NewSessionPage({
   projects,
@@ -29,37 +35,40 @@ export function NewSessionPage({
 }) {
   const [projectID, setProjectID] = useState(initial || projects[0]?.id || "");
   const [title, setTitle] = useState("");
-  const [message, setMessage] = useState("");
-  const [agents, setAgents] = useState<Record<StudioAgentType, RoomAgentInput>>(
-    {},
-  );
+  const [showTitle, setShowTitle] = useState(false);
+  const [members, setMembers] = useState<RoomAgentInput[]>([]);
+  // Undefined follows selection order; an empty string is the user's “no host” choice.
+  const [preferredHost, setPreferredHost] = useState<string>();
+  const [editHost, setEditHost] = useState(false);
   const catalog = useQuery(studioQueries.catalog());
   const candidates = catalog.data?.agents.filter(supportsStudio) ?? [];
-  const unavailable = Object.values(agents).filter(
-    (selected) =>
-      !candidates.some(
-        (entry) => entry.agent_type === selected.agent_type && entry.available,
-      ),
+  const availableTypes = new Set(candidates.map((entry) => entry.agent_type));
+  const unavailable = members.filter(
+    (member) => !availableTypes.has(member.agent_type),
   );
-  const members = Object.values(agents).map((agent) => ({
-    ...agent,
-    id: agent.agent_type,
-  }));
-  const initialMessage = chatDraft(message, members);
+  const selectedTypes = new Set(members.map((member) => member.agent_type));
+  const plannerTypes = planningAgentTypes(candidates);
+  const planners = members.filter((member) =>
+    plannerTypes.has(member.agent_type),
+  );
+  const hostType =
+    members.length > 1 ? (preferredHost ?? planners[0]?.agent_type) : "";
+  const host = planners.find((member) => member.agent_type === hostType);
+  const registrations = candidates.filter(
+    (entry) =>
+      selectedTypes.has(entry.agent_type) &&
+      (entry.capabilities?.project_register ?? entry.agent_type === "codex"),
+  );
   const client = useQueryClient();
   const create = useMutation({
-    mutationFn: async (send: boolean) => {
-      const content = initialMessage.content_markdown;
-      const room = await studioApi.createRoom(projectID, {
-        title:
-          title.trim() ||
-          Array.from(content.trim().replace(/\s+/g, " "))
-            .slice(0, 32)
-            .join("") ||
-          "新会话",
-        agents: Object.values(agents),
-      });
-      const rooms = studioQueries.rooms(projectID);
+    mutationFn: () =>
+      studioApi.createRoom(projectID, {
+        title: title.trim(),
+        agents: members,
+        ...(host && { host_agent_type: host.agent_type }),
+      }),
+    onSuccess: async (room) => {
+      const rooms = studioQueries.rooms(room.project_id);
       await client.cancelQueries({ queryKey: rooms.queryKey });
       client.setQueryData(rooms.queryKey, (cached) => ({
         rooms: [
@@ -67,85 +76,106 @@ export function NewSessionPage({
           ...(cached?.rooms ?? []).filter((item) => item.id !== room.id),
         ],
       }));
-      try {
-        if (send) {
-          const detail = await studioApi.room(room.id);
-          const ids = initialMessage.agent_ids.map((provider) => {
-            const target = detail.agents.find((a) => a.agent_type === provider);
-            if (!target) throw new Error("首条消息的接收成员不可用");
-            return target.id;
-          });
-          const draft = { ...initialMessage, agent_ids: ids };
-          await submitChatMessage(room.id, draft);
-        }
-      } catch (error) {
-        useStudioWorkspace.getState().setDraft(room.id, message);
-        toast.error(
-          `会话已创建，首条消息未确认发送：${formatErrorMessage(error)}`,
-        );
-      } finally {
-        const state = useStudioWorkspace.getState();
-        state.selectProject(projectID);
-        state.selectRoom(room.id);
-        void client.invalidateQueries({ queryKey: ["studio"] });
-      }
+      const workspace = useStudioWorkspace.getState();
+      workspace.selectProject(room.project_id);
+      workspace.selectRoom(room.id, true);
+      void client.invalidateQueries({ queryKey: ["studio"] });
     },
   });
+  function removeMembers(types: string[]) {
+    setMembers((previous) =>
+      previous.filter((member) => !types.includes(member.agent_type)),
+    );
+    if (preferredHost && types.includes(preferredHost)) setPreferredHost("");
+  }
+  function toggleMember(entry: AgentCatalogEntry) {
+    if (selectedTypes.has(entry.agent_type)) removeMembers([entry.agent_type]);
+    else
+      setMembers((previous) => [
+        ...previous,
+        {
+          agent_type: entry.agent_type,
+          display_name: entry.display_name,
+          model_name: "",
+        },
+      ]);
+  }
   const canCreate =
-    projects.some((item) => item.id === projectID) &&
-    Object.values(agents).length > 0 &&
+    projects.some((project) => project.id === projectID) &&
+    members.length > 0 &&
     catalog.isSuccess &&
-    unavailable.length === 0;
+    !unavailable.length &&
+    !create.isPending;
   return (
-    <section className="v3-new-session" aria-label="新建会话">
-      <div className="surface v3-new-fields">
-        <h2>基础信息</h2>
-        <label>
-          项目
-          <select
-            aria-label="项目"
-            value={projectID}
-            onChange={(event) => setProjectID(event.target.value)}
-          >
-            {!projects.length && <option value="">未打开项目</option>}
-            {projects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {!projects.length && (
+    <form
+      className="v3-new-session"
+      aria-label="新建会话"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (canCreate) create.mutate();
+      }}
+    >
+      <section className="new-session-section">
+        <div className="new-session-heading">
+          <label htmlFor="session-project">项目</label>
+          {!showTitle && (
+            <button
+              type="button"
+              className="session-text-action"
+              disabled={create.isPending}
+              onClick={() => setShowTitle(true)}
+            >
+              <Plus size={14} />
+              添加会话名称
+            </button>
+          )}
+        </div>
+        {projects.length ? (
+          <div className="session-project-picker">
+            <FolderOpen size={17} aria-hidden="true" />
+            <select
+              id="session-project"
+              value={projectID}
+              disabled={create.isPending}
+              onChange={(event) => setProjectID(event.target.value)}
+            >
+              {projects.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : (
           <Button onClick={openProject}>
-            <FolderOpen size={14} />
+            <FolderOpen size={15} />
             添加项目
           </Button>
         )}
-        <label>
-          会话名称
-          <input
-            value={title}
-            maxLength={100}
-            placeholder="选填，默认使用首条消息"
-            onChange={(event) => setTitle(event.target.value)}
-          />
-        </label>
-        <div className="v3-first-message">
-          <label htmlFor="studio-first-message">首条消息</label>
-          <AddressedTextarea
-            id="studio-first-message"
-            label="首条消息"
-            value={message}
-            rows={6}
-            members={members}
-            readOnly={create.isPending}
-            onChange={setMessage}
-            placeholder="输入消息，默认发给所选成员。可在开头用 @ 指定接收人。"
-          />
+        {showTitle && (
+          <label className="session-title-field">
+            会话名称
+            <input
+              autoFocus
+              value={title}
+              maxLength={100}
+              disabled={create.isPending}
+              placeholder="选填"
+              onChange={(event) => setTitle(event.target.value)}
+            />
+          </label>
+        )}
+      </section>
+      <section
+        className="new-session-section"
+        aria-labelledby="session-members"
+      >
+        <div className="new-session-heading">
+          <h2 id="session-members">参与成员</h2>
+          <span className="muted" aria-live="polite">
+            已选 {members.length} 位
+          </span>
         </div>
-      </div>
-      <div className="surface v3-new-people">
-        <h2>选择智能体</h2>
         {catalog.isError ? (
           <QueryError
             error={catalog.error}
@@ -153,106 +183,137 @@ export function NewSessionPage({
           />
         ) : catalog.isPending ? (
           <Loading />
-        ) : (
+        ) : candidates.length ? (
           <div className="v3-agent-options">
-            {!candidates.length && (
-              <p role="status">未发现可参与会话的本机 Agent</p>
-            )}
-            {unavailable.length > 0 && (
-              <div role="status">
-                已选成员当前不可用：
-                {unavailable.map((item) => item.display_name).join("、")}
-                <Button
-                  onClick={() =>
-                    setAgents((previous) => {
-                      const next = { ...previous };
-                      for (const item of unavailable)
-                        delete next[item.agent_type];
-                      return next;
-                    })
-                  }
-                >
-                  移除不可用成员
-                </Button>
-              </div>
-            )}
             {candidates.map((entry) => {
-              const provider = entry.agent_type;
-              const draft = agents[provider];
-              const isExternal = entry.source && entry.source !== "builtin";
+              const selected = selectedTypes.has(entry.agent_type);
               return (
-                <article
-                  className="surface v3-agent-option"
-                  key={provider}
-                  data-selected={Boolean(draft)}
+                <label
+                  key={entry.agent_type}
+                  className="v3-agent-option"
+                  data-selected={selected}
                 >
-                  <label className="v3-inline-field">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(draft)}
-                      disabled={!entry.available || create.isPending}
-                      onChange={(event) => {
-                        const checked = event.target.checked;
-                        setAgents((previous) => {
-                          const next = { ...previous };
-                          if (checked)
-                            next[provider] = {
-                              agent_type: provider,
-                              display_name: entry.display_name,
-                              model_name: "",
-                            };
-                          else delete next[provider];
-                          return next;
-                        });
-                      }}
-                    />
-                    <span className="v3-agent-option-title">
-                      <strong>{entry.display_name}</strong>
-                      <span className="v3-agent-option-meta muted">
-                        {[
-                          entry.version,
-                          isExternal ? "外置插件" : "",
-                          supportsNativeTUI(entry) ? "原生终端" : "",
-                        ]
-                          .filter(Boolean)
-                          .join(" · ") || entry.agent_type}
-                      </span>
-                    </span>
-                  </label>
-                </article>
+                  <AgentIcon type={entry.agent_type} />
+                  <span className="session-member-info">
+                    <strong>{entry.display_name}</strong>
+                    <small>
+                      {[
+                        entry.version,
+                        entry.source && entry.source !== "builtin"
+                          ? "外置插件"
+                          : "",
+                        supportsNativeTUI(entry) ? "原生终端" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </small>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={selected}
+                    disabled={create.isPending}
+                    aria-label={entry.display_name}
+                    onChange={() => toggleMember(entry)}
+                  />
+                </label>
               );
             })}
           </div>
+        ) : (
+          <p role="status">未发现可参与会话的本机 Agent</p>
         )}
-        {Object.keys(agents).some((id) => {
-          const entry = candidates.find((item) => item.agent_type === id);
-          return entry?.capabilities?.project_register || id === "codex";
-        }) && (
-          <p className="muted">
-            创建会话时将按适配器规则同步项目到本机 CLI 信任目录。
-          </p>
+        {catalog.isSuccess && unavailable.length > 0 && (
+          <div role="status">
+            已选成员当前不可用：
+            {unavailable.map((member) => member.display_name).join("、")}
+            <Button
+              disabled={create.isPending}
+              onClick={() =>
+                removeMembers(unavailable.map((member) => member.agent_type))
+              }
+            >
+              移除不可用成员
+            </Button>
+          </div>
         )}
-      </div>
-      {create.isError && <p role="alert">{formatErrorMessage(create.error)}</p>}
-      <div className="button-row">
+        {members.length > 1 && (
+          <div className="session-host">
+            <GitBranch size={15} aria-hidden="true" />
+            {editHost ? (
+              <select
+                aria-label="默认主持人"
+                autoFocus
+                disabled={create.isPending}
+                value={host?.agent_type ?? ""}
+                onChange={(event) => {
+                  setPreferredHost(event.target.value);
+                  setEditHost(false);
+                }}
+              >
+                <option value="">不设默认主持人</option>
+                {planners.map((member) => (
+                  <option key={member.agent_type} value={member.agent_type}>
+                    {member.display_name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span>
+                {host ? (
+                  <>
+                    分工不清时由 <strong>{host.display_name}</strong> 主持
+                  </>
+                ) : planners.length ? (
+                  "分工不清时再选主持人"
+                ) : (
+                  "当前成员仅支持直接指派"
+                )}
+              </span>
+            )}
+            {planners.length > 0 && (
+              <button
+                type="button"
+                className="session-text-action"
+                disabled={create.isPending}
+                aria-expanded={editHost}
+                onClick={() => setEditHost(!editHost)}
+              >
+                {editHost ? "收起" : "更改"}
+                <ChevronDown size={12} />
+              </button>
+            )}
+          </div>
+        )}
+      </section>
+      {create.isError && (
+        <p role="alert" className="error-message">
+          {formatErrorMessage(create.error)}
+        </p>
+      )}
+      <footer className="new-session-footer">
+        {registrations.length > 0 && (
+          <details className="session-trust">
+            <summary>
+              <Info size={13} />
+              CLI 项目信任说明
+            </summary>
+            <p>
+              创建时会将所选项目路径登记到{" "}
+              {registrations.map((entry) => entry.display_name).join("、")}{" "}
+              的本机项目信任配置中。
+            </p>
+          </details>
+        )}
         <Button
-          disabled={!canCreate || create.isPending}
-          onClick={() => create.mutate(false)}
-        >
-          仅创建
-        </Button>
-        <Button
+          type="submit"
+          busy={create.isPending}
+          disabled={!canCreate}
           variant="primary"
-          disabled={
-            !canCreate ||
-            !initialMessage.content_markdown.trim() ||
-            create.isPending
-          }
-          onClick={() => create.mutate(true)}
         >
-          创建并发送
+          创建会话
+          <ArrowRight size={15} />
         </Button>
-      </div>
-    </section>
+      </footer>
+    </form>
   );
 }

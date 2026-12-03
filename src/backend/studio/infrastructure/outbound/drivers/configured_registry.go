@@ -105,9 +105,7 @@ func (r *ConfiguredDriverRegistry) Refresh(ctx context.Context) ([]agentruntime.
 		if entry.Executable == "" {
 			continue
 		}
-		entry.Protocol = "builtin"
-		entry.Source = agentruntime.Builtin
-		entry.Capabilities = agentruntime.AdapterCapabilities{StudioChat: true, HubTask: entry.AgentType == agentruntime.Codex || entry.AgentType == agentruntime.Claude, NativeTUI: entry.NativeTUI, ProjectRegister: entry.AgentType == agentruntime.Codex, ListModels: entry.AgentType != agentruntime.Claude}
+		entry.Capabilities.NativeTUI = entry.NativeTUI
 		if entry.Available {
 			info, err := os.Stat(entry.Executable)
 			if err != nil {

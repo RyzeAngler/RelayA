@@ -67,18 +67,24 @@ function studioFixtureRoutes({
       const value = {
         id: randomUUID(),
         project_id: parts[1],
-        title: body.title,
+        title: body.title || "新会话",
         max_handoff_hops: 2,
+        active_session_id: randomUUID(),
+        always_use_host: false,
+        host_agent_id: "",
         next_seq: 1,
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       };
       studio.rooms.push(value);
       for (const member of body.agents ?? []) {
+        const memberID = randomUUID();
+        if (member.agent_type === body.host_agent_type)
+          value.host_agent_id = memberID;
         studio.agents.push({
           ...studio.agents[0],
           ...member,
-          id: randomUUID(),
+          id: memberID,
           room_id: value.id,
           provider_session_id: "",
           turn_status: "idle",
@@ -133,6 +139,76 @@ function studioFixtureRoutes({
       room,
       agents: studio.agents.filter((item) => item.room_id === parts[1]),
     });
+  }
+  if (parts[0] === "rooms" && parts[2] === "orchestration") {
+    const room = studio.rooms.find((item) => item.id === parts[1]);
+    Object.assign(room, body);
+    publish("room.updated", { room_id: room.id });
+    return send(room);
+  }
+  if (parts[0] === "rooms" && parts[2] === "plans") {
+    const roomID = parts[1];
+    const roomPlans = studio.plans.filter((plan) => plan.room_id === roomID);
+    if (method === "GET" && parts.length === 3)
+      return send({ plans: roomPlans });
+    if (method === "POST" && parts[3] === "draft") {
+      const task = body.encoded_text.replace(/@\{[^}]+\}/g, "").trim();
+      const message = {
+        id: randomUUID(),
+        room_id: roomID,
+        seq: studio.messages.length + 1,
+        sender_kind: "user",
+        content_markdown: body.encoded_text,
+        status: "completed",
+        created_at: new Date().toISOString(),
+      };
+      const plan = {
+        id: randomUUID(),
+        room_id: roomID,
+        session_id: body.session_id,
+        plan_seq: roomPlans.length + 1,
+        source_msg_id: message.id,
+        revision: 1,
+        summary: task,
+        status: body.mentions.length === 1 ? "running" : "draft",
+        nodes: body.mentions.map((mention, index) => ({
+          id: "n" + index,
+          agent_id: mention.agent_id,
+          title: mention.display_name,
+          task,
+          depends_on: [],
+          input_files: [],
+          output_file: "",
+          mode: "read_only",
+          role: "analyst",
+          status: "pending",
+          round: 0,
+        })),
+      };
+      studio.messages.push(message);
+      studio.plans.push(plan);
+      publish("message.created", { room_id: roomID });
+      publish("plan.created", { room_id: roomID, plan });
+      return send(plan);
+    }
+    const plan = roomPlans.find((item) => item.id === parts[3]);
+    if (!plan) return send(null, 404, "unknown fixture plan");
+    if (method === "GET" && parts[4] === "nodes" && parts[6] === "artifact") {
+      const node = plan.nodes.find((entry) => entry.id === parts[5]);
+      const content = node && studio.planArtifacts.get(node.output_file);
+      return typeof content === "string"
+        ? send({ content })
+        : send(null, 404, "未找到节点产物");
+    }
+    if (method === "PATCH")
+      Object.assign(plan, { nodes: body.nodes, revision: plan.revision + 1 });
+    if (parts[4] === "confirm") {
+      if (body.revision !== plan.revision) return send(null, 409, "草案已改变");
+      plan.status = "running";
+    }
+    if (parts[4] === "cancel") plan.status = "canceled";
+    publish("plan.updated", { room_id: roomID, plan });
+    return send(plan);
   }
   if (parts[0] === "rooms" && parts[2] === "messages") {
     if (method === "POST") {

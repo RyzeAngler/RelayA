@@ -41,6 +41,11 @@ func runtimeFixtureStateWithSummary(t *testing.T, capacity int, summary applicat
 
 func runtimeFixtureWithCodex(t *testing.T, capacity int, summary application.SummaryGenerator, command drivers.CommandConfig) (restapi.Runtime, *application.InMemoryRoomAgentGate) {
 	t.Helper()
+	return runtimeFixtureWithCommands(t, capacity, summary, command, drivers.CommandConfig{Executable: filepath.Join(t.TempDir(), "missing-agy")})
+}
+
+func runtimeFixtureWithCommands(t *testing.T, capacity int, summary application.SummaryGenerator, command, agCommand drivers.CommandConfig) (restapi.Runtime, *application.InMemoryRoomAgentGate) {
+	t.Helper()
 	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "studio.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +86,7 @@ func runtimeFixtureWithCodex(t *testing.T, capacity int, summary application.Sum
 	if err != nil {
 		t.Fatal(err)
 	}
-	agy, err := drivers.NewAntigravity(drivers.CommandConfig{Executable: filepath.Join(t.TempDir(), "missing-agy")})
+	agy, err := drivers.NewAntigravity(agCommand)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -59,6 +59,7 @@ Suxuan 只扫描受信任目录下的直接一级子目录，**不会**递归扫
   "entrypoint": "bin/suxuan-adapter-reference",
   "capabilities": {
     "studio_chat": true,
+    "read_only": true,
     "native_tui": false,
     "hub_task": false,
     "project_register": true,
@@ -81,8 +82,10 @@ Suxuan 只扫描受信任目录下的直接一级子目录，**不会**递归扫
 | `version` | 是 | 插件版本号 |
 | `protocol` | 是 | 固定为 `"suxuan.adapter.v1"` |
 | `entrypoint` | 是 | 相对插件目录的可执行文件路径 |
-| `capabilities` | 是 | 声明支持的能力开关（`studio_chat`、`native_tui`、`hub_task`、`project_register`、`list_models`） |
+| `capabilities` | 是 | 声明支持的能力开关（`studio_chat`、`read_only`、`native_tui`、`hub_task`、`project_register`、`list_models`） |
 | `cli` | 是 | CLI 探测提示、`env_override`、`native_storage_hint` 与 `visibility_boundary` 说明 |
+
+插件能在原生 CLI 层限制文件写入时，可在 manifest 和探测结果中声明 `read_only: true`。Studio 主持人与只读节点会请求该能力。
 
 ## 4. `suxuan.adapter.v1` 协议说明
 

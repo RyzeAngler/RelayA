@@ -38,17 +38,22 @@ type ProjectSync struct {
 }
 
 type Room struct {
-	ID             string                                 `json:"id"`
-	ProjectID      string                                 `json:"project_id"`
-	Title          string                                 `json:"title"`
-	MaxHandoffHops int                                    `json:"max_handoff_hops"`
-	NextSeq        int64                                  `json:"next_seq"`
-	CreatedAt      time.Time                              `json:"created_at"`
-	UpdatedAt      time.Time                              `json:"updated_at"`
-	ProjectSync    map[agentruntime.AgentType]ProjectSync `json:"project_sync,omitempty"`
+	ActiveSessionID       string                                 `json:"active_session_id"`
+	HostAgentID           string                                 `json:"host_agent_id"`
+	HostProviderSessionID string                                 `json:"host_provider_session_id"`
+	AlwaysUseHost         bool                                   `json:"always_use_host"`
+	ID                    string                                 `json:"id"`
+	ProjectID             string                                 `json:"project_id"`
+	Title                 string                                 `json:"title"`
+	MaxHandoffHops        int                                    `json:"max_handoff_hops"`
+	NextSeq               int64                                  `json:"next_seq"`
+	CreatedAt             time.Time                              `json:"created_at"`
+	UpdatedAt             time.Time                              `json:"updated_at"`
+	ProjectSync           map[agentruntime.AgentType]ProjectSync `json:"project_sync,omitempty"`
 }
 
 type RoomAgent struct {
+	ProtocolSessionID          string                 `json:"-"`
 	ID                         string                 `json:"id"`
 	RoomID                     string                 `json:"room_id"`
 	AgentType                  agentruntime.AgentType `json:"agent_type"`

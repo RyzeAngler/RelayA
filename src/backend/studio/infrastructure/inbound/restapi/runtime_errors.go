@@ -13,6 +13,8 @@ import (
 func (s *Server) runtimeError(w http.ResponseWriter, err error) {
 	status, code, message := http.StatusInternalServerError, 10005, "Studio operation failed"
 	switch {
+	case errors.Is(err, application.ErrHostRequired):
+		status, code, message = http.StatusConflict, 10012, err.Error()
 	case errors.Is(err, agentruntime.ErrBackgroundServiceNotFound), errors.Is(err, chatroom.ErrNotFound):
 		status, code, message = http.StatusNotFound, 10006, err.Error()
 	case errors.Is(err, chatroom.ErrAgentBusyInChat), errors.Is(err, chatroom.ErrAgentAttachedTUI), errors.Is(err, chatroom.ErrSessionUnbound):
@@ -23,7 +25,7 @@ func (s *Server) runtimeError(w http.ResponseWriter, err error) {
 		status, code, message = http.StatusBadRequest, 10001, err.Error()
 	case errors.Is(err, agentruntime.ErrProcessConfirmationRequired):
 		status, code, message = http.StatusForbidden, 10003, err.Error()
-	case errors.Is(err, chatroom.ErrSummaryFailed):
+	case errors.Is(err, chatroom.ErrSummaryFailed), errors.Is(err, application.ErrHostPlanning):
 		status, code, message = http.StatusBadGateway, 10009, err.Error()
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		status, code, message = http.StatusRequestTimeout, 10008, "Studio operation cancelled or timed out"

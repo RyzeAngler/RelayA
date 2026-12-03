@@ -13,19 +13,23 @@ const streamFlushInterval = 75 * time.Millisecond
 const streamFlushBytes = 4096
 
 func (o *RoomOrchestrator) captureSession(job *roomJob, agent *chatroom.RoomAgent, event agentruntime.NormalizedStreamEvent) error {
+	candidate := *agent
 	changed := false
 	if event.ProviderSessionID != "" {
-		if agent.ProviderSessionID != "" && agent.ProviderSessionID != event.ProviderSessionID {
+		if candidate.ProviderSessionID != "" && candidate.ProviderSessionID != event.ProviderSessionID {
 			return errors.New("provider replaced the fixed room session identity")
 		}
-		changed = agent.ProviderSessionID != event.ProviderSessionID
-		agent.ProviderSessionID = event.ProviderSessionID
+		changed = candidate.ProviderSessionID != event.ProviderSessionID
+		candidate.ProviderSessionID = event.ProviderSessionID
 	}
-	if event.NativeStorageHint != "" && event.NativeStorageHint != agent.NativeStorageHint {
-		agent.NativeStorageHint, changed = event.NativeStorageHint, true
+	if event.NativeStorageHint != "" && event.NativeStorageHint != candidate.NativeStorageHint {
+		candidate.NativeStorageHint, changed = event.NativeStorageHint, true
 	}
 	if changed {
-		return o.saveAgent(job.context, job, *agent)
+		if err := o.saveAgent(job.context, job, candidate); err != nil {
+			return err
+		}
+		*agent = candidate
 	}
 	return nil
 }

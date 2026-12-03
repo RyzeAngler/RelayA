@@ -1,4 +1,4 @@
-// Package localrpc provides Studio's private lifecycle and read-only JSON-RPC endpoint.
+// Package localrpc provides Studio's private lifecycle JSON-RPC endpoint.
 package localrpc
 
 import (
@@ -22,7 +22,6 @@ type Server struct {
 	health   application.HealthChecker
 	shutdown context.CancelFunc
 	logger   *slog.Logger
-	reader   application.StudioReadOnlyReader
 }
 
 // New requires an endpoint, health use case, shutdown callback, and logger.
@@ -31,19 +30,6 @@ func New(endpoint string, health application.HealthChecker, shutdown context.Can
 		return nil, errors.New("studio IPC endpoint, health checker, shutdown and logger are required")
 	}
 	return &Server{endpoint: endpoint, health: health, shutdown: shutdown, logger: logger}, nil
-}
-
-// NewReadOnly constructs the production endpoint with complete read dependencies.
-func NewReadOnly(endpoint string, health application.HealthChecker, reader application.StudioReadOnlyReader, shutdown context.CancelFunc, logger *slog.Logger) (*Server, error) {
-	if reader == nil {
-		return nil, errors.New("studio read-only reader is required")
-	}
-	server, err := New(endpoint, health, shutdown, logger)
-	if err != nil {
-		return nil, err
-	}
-	server.reader = reader
-	return server, nil
 }
 
 // Serve blocks until cancellation and waits for connection handlers to finish.
@@ -135,8 +121,6 @@ func (s *Server) respond(ctx context.Context, request localapi.Request) (localap
 		} else {
 			response.Result = map[string]string{"status": "ok", "service": "suxuan-studio"}
 		}
-	case "studio.read_consensus", "studio.read_messages", "studio.read_git_diff":
-		response.Result, response.Error = s.readMethod(ctx, request)
 	case "system.shutdown":
 		response.Result = map[string]string{"status": "shutting_down"}
 		return response, true

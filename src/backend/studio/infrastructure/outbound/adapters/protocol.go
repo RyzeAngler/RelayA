@@ -113,6 +113,7 @@ func (adapter *ExternalAdapter) probe(ctx context.Context, hint string) {
 	adapter.catalog.Executable, adapter.catalog.Version, adapter.catalog.Diagnostic = reply.Executable, reply.Version, reply.Diagnostic
 	caps := adapter.manifest.Capabilities
 	if reported := reply.Capabilities; reported != nil {
+		caps.ReadOnly = caps.ReadOnly && reported.ReadOnly
 		caps.StudioChat = caps.StudioChat && reported.StudioChat
 		caps.NativeTUI = caps.NativeTUI && reported.NativeTUI
 		caps.ProjectRegister = caps.ProjectRegister && reported.ProjectRegister
@@ -165,6 +166,9 @@ func validSession(id string) bool {
 func (adapter *ExternalAdapter) RunTurn(ctx context.Context, request agentruntime.TurnRequest, emit func(agentruntime.NormalizedStreamEvent) error) error {
 	if err := adapter.RequireStudioChat(); err != nil {
 		return err
+	}
+	if request.NoFileEditHint && !adapter.catalog.Capabilities.ReadOnly {
+		return fmt.Errorf("%w: %s adapter does not support read-only turns", chatroom.ErrInvalidArgument, adapter.AgentType())
 	}
 	if emit == nil || strings.TrimSpace(request.Prompt) == "" {
 		return errors.New("turn requires prompt and event consumer")

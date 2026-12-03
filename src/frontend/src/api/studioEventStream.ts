@@ -7,15 +7,17 @@ import {
   subscribeServices,
 } from "./serviceClients";
 import { readSseFrames, waitForSseRetry } from "./sseClient";
+import { studioQueries } from "./studioQueries";
 import { getDesktopBridge } from "../lib/desktopBridge";
 import type { RoomMessages } from "./roomMessageSnapshots";
-import type { StudioEvent } from "../types/studio";
+import type { RoomDetail, StudioEvent } from "../types/studio";
 
 const RECONNECT_KEYS: readonly (readonly string[])[] = [
   ["studio", "projects"],
   ["studio", "rooms"],
   ["studio", "room"],
   ["studio", "messages"],
+  ["studio", "plans"],
   ["studio", "consensus"],
   ["studio", "services"],
   ["studio", "usage"],
@@ -24,9 +26,45 @@ const RECONNECT_KEYS: readonly (readonly string[])[] = [
 export function studioInvalidationKeys(
   event: StudioEvent,
 ): readonly (readonly string[])[] {
+  const roomKeys = () => [
+    event.project_id
+      ? ["studio", "rooms", event.project_id]
+      : ["studio", "rooms"],
+    event.room_id ? ["studio", "room", event.room_id] : ["studio", "room"],
+  ];
   switch (event.type) {
-    case "stream.event":
+    case "plan.planning":
+      return [];
+    case "plan.created":
+      return [
+        ...roomKeys(),
+        event.room_id
+          ? ["studio", "plans", event.room_id]
+          : ["studio", "plans"],
+        event.room_id
+          ? ["studio", "messages", event.room_id]
+          : ["studio", "messages"],
+      ];
+    case "plan.updated":
+    case "plan.node.updated":
+    case "plan.paused":
+    case "plan.canceled":
+    case "plan.completed":
+      return [
+        event.room_id
+          ? ["studio", "plans", event.room_id]
+          : ["studio", "plans"],
+      ];
     case "message.created":
+      if (event.message?.sender_kind === "user") {
+        return [...roomKeys(), ["studio", "messages", event.message.room_id]];
+      }
+      return [
+        event.room_id
+          ? ["studio", "messages", event.room_id]
+          : ["studio", "messages"],
+      ];
+    case "stream.event":
     case "conflict.detected":
       return [
         event.room_id
@@ -56,13 +94,16 @@ export function studioInvalidationKeys(
       return [["studio", "services"]];
     case "project.updated":
       return [["studio", "projects"]];
-    case "room.updated":
+    case "room.session.reset":
+      if (!event.room_id) return RECONNECT_KEYS;
       return [
-        event.project_id
-          ? ["studio", "rooms", event.project_id]
-          : ["studio", "rooms"],
-        event.room_id ? ["studio", "room", event.room_id] : ["studio", "room"],
+        ["studio", "rooms"],
+        ["studio", "room", event.room_id],
+        ["studio", "messages", event.room_id],
+        ["studio", "plans", event.room_id],
       ];
+    case "room.updated":
+      return roomKeys();
     case "consensus.updated":
       return [
         event.project_id
@@ -161,13 +202,39 @@ export function useStudioEventSync(): void {
     };
     const stop = subscribeStudioEvents(
       (event) => {
+        if (event.type === "plan.planning") {
+          if (
+            event.session_id &&
+            event.client_submission_id &&
+            event.room_agent_id
+          ) {
+            client.setQueryData(
+              studioQueries.planning(
+                event.session_id,
+                event.client_submission_id,
+              ).queryKey,
+              event.room_agent_id,
+            );
+          }
+          return;
+        }
         const snapshot = event.message;
         const keys = studioInvalidationKeys(event);
         if (!snapshot || snapshot.room_id !== event.room_id) {
           queue(keys);
           return;
         }
-        const key = ["studio", "messages", snapshot.room_id];
+        const room = client.getQueryData<RoomDetail>([
+          "studio",
+          "room",
+          snapshot.room_id,
+        ]);
+        const key = [
+          "studio",
+          "messages",
+          snapshot.room_id,
+          room?.room.active_session_id,
+        ];
         if (!client.getQueryData(key)) {
           queue(keys);
           return;

@@ -201,10 +201,6 @@ make build
     "suxuan": {
       "command": "/absolute/path/Suxuan/bin/suxuan-mcp",
       "args": ["-ipc", "/absolute/path/Suxuan/var/hub.sock"]
-    },
-    "suxuan-studio": {
-      "command": "/absolute/path/Suxuan/bin/suxuan-studio-mcp",
-      "args": ["-ipc", "/absolute/path/Suxuan/var/studio.sock"]
     }
   }
 }
@@ -212,7 +208,6 @@ make build
 
 `suxuan-mcp` 由 MCP Client 通过 stdio 启动，日志仅写入 stderr。`suxuan-mcp` 不提供 HTTP 接口，stdout 仅用于 MCP 协议数据。
 
-`suxuan-studio-mcp` 同样使用 stdio，只提供三个只读 Studio 工具，要求显式绝对 IPC 路径。可用 `make studio-mcp` 直接启动开发桥；它需要已运行的 Studio 和一个 MCP Client，普通终端启动后不会打印交互菜单。完整配置见[MCP 使用指南](mcp.md#7-studio-只读-mcp)。`make build` 同时产出 Hub、Studio 及两个 MCP 二进制。
 
 ## 8. 测试和构建
 

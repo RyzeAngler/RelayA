@@ -17,6 +17,8 @@ import (
 )
 
 type roomJob struct {
+	parked         bool
+	planTurn       *planTurn
 	context        context.Context
 	cancel         context.CancelFunc
 	room           chatroom.Room
@@ -41,21 +43,26 @@ type roomWorker struct {
 	current *roomJob
 }
 type RoomOrchestrator struct {
-	config    RoomOrchestratorConfig
-	mu        sync.Mutex
-	workers   map[string]*roomWorker
-	terminals map[string]int
-	active    map[string]*roomJob
-	faults    map[string]error
-	closed    bool
-	wait      sync.WaitGroup
+	workspaces *WorkspaceLock
+	config     RoomOrchestratorConfig
+	mu         sync.Mutex
+	workers    map[string]*roomWorker
+	terminals  map[string]int
+	active     map[string]*roomJob
+	faults     map[string]error
+	closed     bool
+	wait       sync.WaitGroup
 }
 
 func NewRoomOrchestrator(config RoomOrchestratorConfig) (*RoomOrchestrator, error) {
 	if config.Projects == nil || config.Rooms == nil || config.Messages == nil || config.Gate == nil || config.Drivers == nil || config.Git == nil || config.Events == nil || config.Observer == nil || config.Clock == nil || config.Logger == nil {
 		return nil, errors.New("room orchestrator requires all dependencies")
 	}
-	return &RoomOrchestrator{config: config, workers: make(map[string]*roomWorker), terminals: make(map[string]int), active: make(map[string]*roomJob), faults: make(map[string]error)}, nil
+	workspaceLock := config.WorkspaceLock
+	if workspaceLock == nil {
+		workspaceLock = NewWorkspaceLock()
+	}
+	return &RoomOrchestrator{workspaces: workspaceLock, config: config, workers: make(map[string]*roomWorker), terminals: make(map[string]int), active: make(map[string]*roomJob), faults: make(map[string]error)}, nil
 }
 func (o *RoomOrchestrator) PostMessage(ctx context.Context, roomID string, request PostMessageRequest) (chatroom.RoomMessage, error) {
 	if strings.TrimSpace(request.ContentMarkdown) == "" {
@@ -151,14 +158,7 @@ func (o *RoomOrchestrator) PostMessage(ctx context.Context, roomID string, reque
 		}
 	}
 	for _, job := range jobs {
-		worker := o.workers[job.agentID]
-		if worker == nil {
-			worker = &roomWorker{}
-			o.workers[job.agentID] = worker
-			o.wait.Add(1)
-			go o.work(job.agentID, worker)
-		}
-		worker.queue = append(worker.queue, job)
+		o.enqueueLocked(job)
 	}
 
 	return message, nil

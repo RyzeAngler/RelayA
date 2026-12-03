@@ -1,8 +1,10 @@
 package restapi
 
 import (
+	"fmt"
 	"net/http"
 
+	"github.com/google/uuid"
 	"github.com/suxuan/suxuan/src/backend/studio/application"
 	"github.com/suxuan/suxuan/src/backend/studio/domain/agentruntime"
 	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
@@ -32,9 +34,10 @@ func (input roomAgentInput) agent(roomID string) chatroom.RoomAgent {
 
 func (s *Server) createRoom(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Title   string           `json:"title"`
-		MaxHops *int             `json:"max_handoff_hops"`
-		Agents  []roomAgentInput `json:"agents"`
+		Title         string                 `json:"title"`
+		HostAgentType agentruntime.AgentType `json:"host_agent_type"`
+		MaxHops       *int                   `json:"max_handoff_hops"`
+		Agents        []roomAgentInput       `json:"agents"`
 	}
 	if !s.decodeRuntimeInput(w, r, &input) {
 		return
@@ -43,12 +46,34 @@ func (s *Server) createRoom(w http.ResponseWriter, r *http.Request) {
 	if input.MaxHops != nil {
 		hops = *input.MaxHops
 	}
-	agents := make([]chatroom.RoomAgent, 0, len(input.Agents))
-	for _, member := range input.Agents {
-		agents = append(agents, member.agent(""))
+	agents, hostID, err := initialRoomMembers(input.Agents, input.HostAgentType)
+	if err != nil {
+		s.runtimeError(w, err)
+		return
 	}
-	room, err := s.runtime.Workspace.CreateRoomWithAgents(r.Context(), chatroom.Room{ProjectID: r.PathValue("id"), Title: input.Title, MaxHandoffHops: hops}, agents)
+	room, err := s.runtime.Workspace.CreateRoomWithAgents(r.Context(), chatroom.Room{ProjectID: r.PathValue("id"), Title: input.Title, HostAgentID: hostID, MaxHandoffHops: hops}, agents)
 	s.created(w, room, err)
+}
+
+// A creation request names a provider before its room member has an ID.
+func initialRoomMembers(inputs []roomAgentInput, hostType agentruntime.AgentType) ([]chatroom.RoomAgent, string, error) {
+	members := make([]chatroom.RoomAgent, 0, len(inputs))
+	var hostID string
+	for _, input := range inputs {
+		member := input.agent("")
+		if hostType != "" && member.AgentType == hostType {
+			if hostID != "" {
+				return nil, "", fmt.Errorf("%w: 默认主持人必须对应一位成员", chatroom.ErrInvalidArgument)
+			}
+			member.ID = uuid.NewString()
+			hostID = member.ID
+		}
+		members = append(members, member)
+	}
+	if hostType != "" && hostID == "" {
+		return nil, "", fmt.Errorf("%w: 默认主持人必须是已选成员", chatroom.ErrInvalidArgument)
+	}
+	return members, hostID, nil
 }
 
 func (s *Server) renameRoom(w http.ResponseWriter, r *http.Request) {

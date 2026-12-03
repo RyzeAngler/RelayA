@@ -1797,7 +1797,7 @@ JSON 成功响应为 `{"code":0,"message":"OK","data":...}`；错误为 `{"code"
 | PATCH | `/projects/{id}` | 可选 `name`、`budget_limit_usd` | 更新后的 `Project` |
 | DELETE | `/projects/{id}` | 无 | `{id}` |
 | GET | `/projects/{id}/rooms` | 无 | `{rooms: Room[]}` |
-| POST | `/projects/{id}/rooms` | `{title,max_handoff_hops?,agents?}`，默认上限 `2`；初始成员和会话在同一事务保存 | `Room`，`201` |
+| POST | `/projects/{id}/rooms` | `{title?,max_handoff_hops?,agents?,host_agent_type?}`，默认上限 `2`。可选主持人按已选成员的类型指定，与初始成员一起保存。空名称待首条用户消息保存后自动生成 | `Room`，`201` |
 | GET | `/rooms/{id}` | 无 | `{room: Room,agents: RoomAgent[]}` |
 | PATCH | `/rooms/{id}` | `{title}` | 更新后的 `Room` |
 | DELETE | `/rooms/{id}` | 无 | `{id}` |
@@ -1841,25 +1841,23 @@ Studio 成员的 `agent_type` 支持 `codex`、`antigravity`、`deepseek-harness
 
 ### 16.3 消息、增量与会话交接
 
-发言请求：
+工作台通过 `POST /rooms/{id}/plans/draft` 提交任务。传入房间当前的 `session_id`、与路径相同的 `room_id`、`encoded_text`、`always_use_host` 和 `client_submission_id`。例如，`@{member-id:成员名} 检查 README` 引用该房间的实际成员 ID。可附带 `mentions`，其中 `start` 与 `end` 使用 UTF-16 下标。相同提交标识和内容可安全重试，旧会话返回冲突。
 
-```json
-{
-  "content_markdown": "请分别检查测试与界面",
-  "client_submission_id": "da4c2d15-1457-41fb-bbf2-eb32bee22388",
-  "agent_ids": ["room-agent-id"],
-  "mention_all": false,
-  "no_file_edit_requested": true
-}
-```
+需要主持且当前没有可用默认主持人时，接口返回 HTTP `409` 和业务码 `10012`。客户端保留草稿，使用原提交标识和可选字段 `temporary_host_agent_id` 指定本次主持成员。Studio 进入规划时发送 `plan.planning` 事件，含 `room_id`、`session_id`、`client_submission_id` 和 `room_agent_id`，供输入框显示当前主持人。
 
-`agent_ids` 只能引用同一房间的成员，`mention_all:true` 会选择房间中的全部成员。未指定接收者时仅保存用户消息。目标不可用时请求报错并指出对应成员。成功返回 `201` 时，用户消息和每位接收者的排队记录已在同一事务中写入。每条回复的 `reply_to_message_id` 指向该用户消息。同一成员按顺序工作，不同成员可并行。
+| 操作 | 请求 | 返回 |
+| --- | --- | --- |
+| 设置主持人 | `PATCH /rooms/{id}/orchestration`，字段为 `host_agent_id`、`always_use_host`、`max_handoff_hops` | 房间 |
+| 读取当前会话计划 | `GET /rooms/{id}/plans` | `{plans: [...]} ` |
+| 编辑草案 | `PATCH /rooms/{id}/plans/{plan}`，传入 `revision` 和 `nodes` | 更新后的计划，过期版本返回 409 |
+| 确认或取消 | `POST /rooms/{id}/plans/{plan}/confirm` （带已审阅的 `revision`）或 `/cancel` | 当前计划 |
+| 处理暂停节点 | `POST /rooms/{id}/plans/{plan}/resume`，传入 `node_id`、`action`（`retry` 或 `skip`）、`note` | 当前计划 |
+| 阅读产物 | `GET /rooms/{id}/plans/{plan}/nodes/{node}/artifact` | `{content: "..."}` |
+| 重置房间会话 | `POST /rooms/{id}/new-session`，传入当前 `session_id` | 绑定新会话的房间 |
 
-普通发言以 `content_markdown` 作为 CLI 收到的用户正文，保留其中的换行与空白。接收者由 `agent_ids` 或 `mention_all` 指定。发给同一成员的后续消息续用其原生会话。
+聊天界面通过 `plan.created`、`plan.node.updated`、`plan.paused` 和 `plan.completed` 等 SSE 事件跟踪计划。单成员直聊自动执行，其余计划等待确认。`POST /rooms/{id}/messages` 仅可追加没有接收者的记录，启用全局主持人时请使用计划入口。
 
-可选的 `client_submission_id` 最长 128 字节。同一房间内用相同 ID 和内容重试会返回原消息。相同 ID 搭配不同内容或接收者会返回 `409`。
-
-消息查询返回 `seq > after_seq`，包含 `queued` 和 `streaming`。完成、失败或取消后，同一条消息取得新的提交序号。客户端按 ID 合并并按序号排序。模型上下文与只读 MCP 只读取已提交的记录。服务重启后，无法继续的在途或排队任务会标为失败，可从聊天记录重新发送。
+消息查询返回 `seq > after_seq`，包含 `queued` 和 `streaming`。完成、失败或取消后，同一条消息取得新的提交序号。客户端按 ID 合并并按序号排序。服务重启后，无法继续的在途或排队任务会标为失败，可从聊天记录重新发送。
 
 停止请求在终态提交前被接受时，该轮记录为取消。若该轮已开始提交终态，`stop-turn` 返回 `409/10007`，不会假报取消成功；房间 `cancel` 仍会尝试停止其他成员，再报告提交冲突。关闭服务会等待已开始的终态写入，写入失败仍报告错误。
 
@@ -1872,7 +1870,7 @@ Studio 成员的 `agent_type` 支持 `codex`、`antigravity`、`deepseek-harness
 | 模型 | 字段 |
 | --- | --- |
 | `Project` | `id,name,root_path,is_git_repo,git_branch,budget_limit_usd,created_at,updated_at` |
-| `Room` | `id,project_id,title,max_handoff_hops,next_seq,created_at,updated_at` |
+| `Room` | `id,project_id,title,active_session_id,host_agent_id,host_provider_session_id,always_use_host,max_handoff_hops,next_seq,created_at,updated_at` |
 | `RoomAgent` | `id,room_id,agent_type,display_name,model_name,provider_session_id,native_storage_hint,active_checkpoint_id,last_synced_seq,last_cumulative_input_tokens,last_cumulative_output_tokens,turn_status,active_pid,context_limit_tokens,last_context_tokens,context_occupancy_status,last_error,updated_at` |
 | `RoomMessage` | `id,room_id,seq,sender_kind,sender_agent_id,reply_to_message_id?,no_file_edit_requested,content_markdown,trace_steps,touched_files,conflict_alert,git_diff_stat,status,created_at` |
 | `ConsensusItem` | `id,project_id,category,title,content,source_message_id,pinned,revision,updated_at` |

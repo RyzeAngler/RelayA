@@ -55,7 +55,6 @@ domain ← application ← infrastructure / platform / cmd
 | `src/backend/pkg` | 共享本地API、CORS、进程树、凭据启动和Hub协议边界 |
 | `src/backend/studio` | 本机协作domain／application／infrastructure分层 |
 | `src/backend/cmd/suxuan-studio` | Studio依赖组装、HTTP／IPC与关闭生命周期 |
-| `src/backend/cmd/suxuan-studio-mcp` | Studio只读MCP stdio入口 |
 | `src/backend/cmd/suxuan-hub` | Hub 启动、依赖组装和接口注册 |
 | `src/backend/cmd/suxuan-mcp` | MCP stdio 进程入口 |
 | `src/backend/mcpserver` | MCP Tool schema 和 HubClient 边界 |

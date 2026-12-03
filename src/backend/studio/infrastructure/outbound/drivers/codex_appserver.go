@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/coder/websocket"
@@ -186,25 +187,40 @@ func (s *CodexAppServers) Shutdown(ctx context.Context) error {
 	return nil
 }
 
+const codexStartupTimeout = time.Minute
+
 func (app *codexApp) dial(ctx context.Context) (*websocket.Conn, error) {
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", app.socket)
 	}}
 	defer transport.CloseIdleConnections()
-	start, cancel := context.WithTimeout(ctx, 8*time.Second)
+	// Codex loads the user's profile before it binds its private socket.
+	timeoutErr := fmt.Errorf("等待 Codex app-server 就绪超时（%s）: %w", codexStartupTimeout, context.DeadlineExceeded)
+	start, cancel := context.WithTimeoutCause(ctx, codexStartupTimeout, timeoutErr)
 	defer cancel()
+	retry := time.NewTicker(100 * time.Millisecond)
+	defer retry.Stop()
 	for {
 		c, _, err := websocket.Dial(start, "ws://localhost/", &websocket.DialOptions{HTTPClient: &http.Client{Transport: transport}})
 		if err == nil {
 			c.SetReadLimit(16 << 20)
 			return c, nil
 		}
+		if cause := context.Cause(start); cause != nil {
+			return nil, cause
+		}
+		if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ECONNREFUSED) {
+			return nil, fmt.Errorf("连接 Codex app-server: %w", err)
+		}
 		select {
 		case <-app.done:
-			return nil, fmt.Errorf("Codex app-server exited during connection: %w", app.exitErr)
+			if app.exitErr != nil {
+				return nil, fmt.Errorf("Codex app-server 启动时退出: %w", app.exitErr)
+			}
+			return nil, errors.New("Codex app-server 已退出，未建立连接")
 		case <-start.Done():
-			return nil, fmt.Errorf("connect Codex app-server: %w", errors.Join(start.Err(), err))
-		case <-time.After(35 * time.Millisecond):
+			return nil, context.Cause(start)
+		case <-retry.C:
 		}
 	}
 }

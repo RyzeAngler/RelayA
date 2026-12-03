@@ -75,7 +75,7 @@ npm --prefix desktop run package -- --platform windows --arch x64
 脚本会依次：
 
 1. 构建 React 前端；
-2. 为目标平台和架构交叉编译`suxuan-hub`、`suxuan-studio`、`suxuan-mcp`与`suxuan-studio-mcp`；
+2. 为目标平台和架构交叉编译`suxuan-hub`、`suxuan-studio`与`suxuan-mcp`；
 3. 将临时二进制放入 `desktop/resources/`；
 4. 复用 MCP 二进制生成匹配架构的本地 Codex marketplace，打包 Skill 和 manifest；
 5. 调用 electron-builder 生成安装包。
@@ -150,7 +150,7 @@ Electron启动时创建用户数据目录和独立静态UI宿主，再并行启�
 
 退出或收到SIGINT／SIGTERM时，Desktop先请求双服务优雅停止。Studio分别等待HTTP请求、对话轮次与自有后台进程树收尾，超时和数据库错误明确报告；Desktop在25秒优雅预算后使用自有进程树强杀兜底。用户自有外部进程不自动认领。
 
-安装包内`suxuan-mcp`提供Hub跨机工具，`suxuan-studio-mcp`提供Studio只读工具，分别由对应MCP Client按需启动。macOS默认IPC位于相同用户数据目录的`data/hub.sock`和`data/studio.sock`。Windows命名管道按绝对数据目录仅折叠ASCII大写字母、保留Unicode原样后的UTF-8 SHA256前16位隔离，形式为`\\.\pipe\suxuan-hub-<hash>`与`\\.\pipe\suxuan-studio-<hash>`；自定义`--user-data-dir`需为MCP明确配置匹配的`-ipc`，不能使用全局固定管道。
+安装包内`suxuan-mcp`提供Hub跨机工具，由 MCP Client 按需启动。macOS默认IPC位于相同用户数据目录的`data/hub.sock`和`data/studio.sock`。Windows命名管道按绝对数据目录仅折叠ASCII大写字母、保留Unicode原样后的UTF-8 SHA256前16位隔离，形式为`\\.\pipe\suxuan-hub-<hash>`与`\\.\pipe\suxuan-studio-<hash>`；自定义`--user-data-dir`需为MCP明确配置匹配的`-ipc`，不能使用全局固定管道。
 
 ## 7. 升级和卸载
 

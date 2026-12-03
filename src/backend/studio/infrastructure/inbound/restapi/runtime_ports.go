@@ -34,6 +34,8 @@ type EventSource interface {
 }
 
 type Runtime struct {
+	Planning  PlanEditor
+	Scheduler PlanExecution
 	Catalog   AgentCatalog
 	Models    ModelCatalog
 	Terminals TerminalSessions
@@ -41,7 +43,7 @@ type Runtime struct {
 	Events    EventSource
 	Workspace Workspace
 	Usage     UsageMonitor
-	Reader    interface {
-		ReadGitDiff(context.Context, string) (chatroom.GitDiff, error)
+	Diffs     interface {
+		ReadDiff(context.Context, string) (chatroom.GitDiff, error)
 	}
 }

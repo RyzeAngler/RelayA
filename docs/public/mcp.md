@@ -5,15 +5,12 @@ audience: user
 last_verified_at: 2026-12-02
 source_of_truth:
   - "src/backend/cmd/suxuan-mcp/"
-  - "src/backend/cmd/suxuan-studio-mcp/"
-  - "src/backend/studio/mcpserver/"
 ---
 
 # Suxuan MCP 使用指南
 
 我们通过本机 `stdio` 服务器接入 MCP：Codex 或 Claude 启动 `suxuan-mcp`，`suxuan-mcp` 再通过平台私有 Local IPC 调用正在运行的 `suxuan-hub`。
 
-本机工作台另有独立的 `suxuan-studio-mcp`，只读项目共识、聊天室消息和 Git Diff，配置见[第 7 节](#7-studio-只读-mcp)。下方第 1–6 节介绍跨设备任务使用的 Hub MCP。
 
 ```text
 Codex / Claude → stdio → suxuan-mcp → Local IPC → suxuan-hub
@@ -207,58 +204,3 @@ Agent 按照下面的顺序使用工具：
 6. 如果能连接但找不到对方，检查两台 Suxuan 的共享口令、防火墙和局域网。
 
 更完整的错误处理见 [故障排查](troubleshooting.md)。
-
-## 7. Studio 只读 MCP
-
-```text
-MCP Client → stdio → suxuan-studio-mcp → Studio Local IPC → 应用层只读服务
-```
-
-Studio MCP 与 Hub MCP 使用不同进程和 IPC 端点。它不访问 SQLite，不启动模型，不修改共识，不提供后台进程控制。现有 Suxuan Codex 插件安装的是 Hub MCP；使用以下工具时需单独注册 `suxuan-studio`。
-
-### 可执行文件和连接端点
-
-| 环境 | 可执行文件 |
-| --- | --- |
-| macOS 安装包 | `/Applications/Suxuan.app/Contents/Resources/suxuan-studio/suxuan-studio-mcp` |
-| Windows 安装包 | `<安装目录>\resources\suxuan-studio\suxuan-studio-mcp.exe` |
-| 源码构建 | `bin/suxuan-studio-mcp` |
-
-启动前先运行 Suxuan Desktop 或开发 Studio。`suxuan-studio-mcp` 必须通过 `-ipc` 或 `SUXUAN_STUDIO_IPC` 显式提供绝对私有端点：macOS/Linux 为 Unix socket，Windows 为 `\\.\pipe\...` Named Pipe；不支持 TCP 地址。
-
-macOS 安装包的配置示例：
-
-```bash
-codex mcp add suxuan-studio -- \
-  /Applications/Suxuan.app/Contents/Resources/suxuan-studio/suxuan-studio-mcp \
-  -ipc "$HOME/Library/Application Support/Suxuan/data/studio.sock"
-```
-
-通用 JSON 配置示例，替换两处绝对路径：
-
-```json
-{
-  "mcpServers": {
-    "suxuan-studio": {
-      "command": "/absolute/path/Suxuan/bin/suxuan-studio-mcp",
-      "args": ["-ipc", "/absolute/path/Suxuan/var/studio.sock"]
-    }
-  }
-}
-```
-
-开发可用 `make studio` 启动 Studio，`make studio-mcp` 启动指向开发 socket 的 stdio 桥。stdout 只用于 MCP 协议，错误写入 stderr；不要把它作为 HTTP 服务调用。
-
-### 工具契约
-
-| 工具 | 参数 | 返回 |
-| --- | --- | --- |
-| `studio_read_consensus` | `project_id` | `{items: ConsensusItem[]}` |
-| `studio_read_messages` | `room_id`，可选非负 `after_seq`，默认 `0` | `{items: RoomMessage[], after_seq}`；`after_seq` 回显请求值 |
-| `studio_read_git_diff` | `project_id` | `{status: string[], stat, diff, truncated}` |
-
-三个工具均声明只读、幂等。项目和房间须已在 Studio 中登记，ID 可从[Studio REST](desktop-rest-api.md#16-studio-api)取得。消息只包含 `seq > after_seq` 的已提交记录，排除 streaming 占位；用返回消息的最大 `seq` 作为下一次游标，按消息 ID 合并。较慢回答在完成时会获得新序号，因此不会因早先占位的旧序号而丢失。
-
-Git Diff 包含项目的暂存与未暂存变化；超长输出通过 `truncated` 标记。该变化属于整个项目，不保证全部由某个 Agent 产生。
-
-连接失败时先核对 Studio 是否已启动、绝对 IPC 端点是否匹配，以及桥和后端是否来自同一构建。Studio MCP 不使用 Hub 的 socket，也不使用 REST Bearer Token。

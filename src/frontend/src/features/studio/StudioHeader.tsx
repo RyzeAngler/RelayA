@@ -1,3 +1,4 @@
+import { HostSettings } from "./HostSettings";
 import { Settings2, SquareTerminal } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { studioQueries } from "../../api/studioQueries";
@@ -35,9 +36,11 @@ export function StudioHeaderActions() {
   const setOpen = useStudioWorkspace((state) => state.setConfigOpen);
   const terminal = useStudioWorkspace((state) => state.mode === "terminal");
   const setMode = useStudioWorkspace((state) => state.setMode);
+  const room = useQuery(studioQueries.room(roomID));
   if (!roomID) return null;
   return (
     <>
+      {room.data && <HostSettings key={roomID} detail={room.data} />}
       <button
         type="button"
         className="v3-nav-item"
@@ -47,15 +50,18 @@ export function StudioHeaderActions() {
         aria-expanded={terminal}
         onClick={() => setMode(terminal ? "chat" : "terminal")}
       >
-        <SquareTerminal size={14} /> 终端 <kbd>⌘J</kbd>
+        <SquareTerminal size={14} />{" "}
+        <span className="studio-action-label">终端</span> <kbd>⌘J</kbd>
       </button>
       <button
         type="button"
         className="v3-nav-item"
+        aria-label="会话配置"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        <Settings2 size={14} /> 会话配置
+        <Settings2 size={14} />{" "}
+        <span className="studio-action-label">会话配置</span>
       </button>
     </>
   );

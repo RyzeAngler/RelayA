@@ -43,11 +43,11 @@ func (r *RolloverRepository) SnapshotRollover(ctx context.Context, agentID strin
 	if err != nil {
 		return snapshot, err
 	}
-	err = tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq),0) FROM room_messages WHERE room_id=? AND status NOT IN ('queued','streaming')", snapshot.Room.ID).Scan(&snapshot.CutoffSeq)
+	err = tx.QueryRowContext(ctx, "SELECT MAX(session_start_seq,COALESCE((SELECT MAX(seq) FROM room_messages WHERE room_id=rooms.id AND status NOT IN ('queued','streaming')),0)) FROM rooms WHERE id=?", snapshot.Room.ID).Scan(&snapshot.CutoffSeq)
 	if err != nil {
 		return snapshot, err
 	}
-	snapshot.Messages, err = queryMessages(ctx, tx, "SELECT "+messageColumns+" FROM room_messages WHERE room_id=? AND seq<=? AND status NOT IN ('queued','streaming') ORDER BY seq", snapshot.Room.ID, snapshot.CutoffSeq)
+	snapshot.Messages, err = queryMessages(ctx, tx, "SELECT "+messageColumns+" FROM room_messages WHERE room_id=? AND seq<=? AND seq>(SELECT session_start_seq FROM rooms WHERE id=room_id) AND status NOT IN ('queued','streaming') ORDER BY seq", snapshot.Room.ID, snapshot.CutoffSeq)
 	if err != nil {
 		return snapshot, err
 	}
@@ -68,7 +68,7 @@ func (r *RolloverRepository) CommitRollover(ctx context.Context, snapshot chatro
 			err = rollbackError(tx, err)
 		}
 	}()
-	result, err := tx.ExecContext(ctx, `UPDATE room_agents SET provider_session_id='',active_checkpoint_id=?,last_synced_seq=?,
+	result, err := tx.ExecContext(ctx, `UPDATE room_agents SET provider_session_id='',protocol_session_id='',active_checkpoint_id=?,last_synced_seq=?,
 last_cumulative_input_tokens=0,last_cumulative_output_tokens=0,turn_status='idle',active_pid=0,last_context_tokens=0,
 context_occupancy_status='unknown',last_error='',updated_at=? WHERE id=? AND room_id=? AND provider_session_id=? AND last_synced_seq=?
 AND COALESCE(active_checkpoint_id,'')=? AND updated_at=? AND turn_status NOT IN ('running','stopping')`, checkpoint.ID, snapshot.CutoffSeq, chatTime(checkpoint.CreatedAt),

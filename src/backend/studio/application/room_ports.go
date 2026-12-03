@@ -31,17 +31,19 @@ type TurnObserver interface {
 }
 
 type RoomOrchestratorConfig struct {
-	Projects  ProjectStore
-	Rooms     RoomStore
-	Messages  MessageStore
-	Gate      RoomAgentGate
-	Drivers   StudioDriverRegistry
-	Git       GitInspector
-	Registrar NativeProjectRegistrar
-	Events    RoomEvents
-	Observer  TurnObserver
-	Clock     Clock
-	Logger    *slog.Logger
+	ContextComposer *ContextComposer
+	WorkspaceLock   *WorkspaceLock
+	Projects        ProjectStore
+	Rooms           RoomStore
+	Messages        MessageStore
+	Gate            RoomAgentGate
+	Drivers         StudioDriverRegistry
+	Git             GitInspector
+	Registrar       NativeProjectRegistrar
+	Events          RoomEvents
+	Observer        TurnObserver
+	Clock           Clock
+	Logger          *slog.Logger
 }
 type PostMessageRequest struct {
 	ClientSubmissionID  string   `json:"client_submission_id,omitempty"`

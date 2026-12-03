@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -13,7 +14,57 @@ import (
 	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
 	"github.com/suxuan/suxuan/src/backend/studio/domain/usage"
 	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/inbound/restapi"
+	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/drivers"
 )
+
+func TestStudioCreateEmptyConversationWithOptionalHost(t *testing.T) {
+	// Creation probes a CLI version but must never start an agent turn.
+	versionCLI, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime, _ := runtimeFixtureWithCodex(t, 64, nil, drivers.CommandConfig{Executable: versionCLI})
+	server, err := restapi.New(restapi.Config{Address: "127.0.0.1:19199", Token: "secret", Logger: slog.Default()}, healthChecker{}, runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := server.Handler()
+	project, _ := httpProject(t, handler)
+	path := "/projects/" + project.ID + "/rooms"
+	create := func(title, hostType string, wantStatus int) chatroom.Room {
+		t.Helper()
+		body := map[string]any{"title": title, "host_agent_type": hostType,
+			"agents": []map[string]string{{"agent_type": "codex", "display_name": "Codex"}}}
+		response := requestRuntime(t, handler, "POST", path, jsonBody(t, body), wantStatus)
+		if wantStatus != 201 {
+			return chatroom.Room{}
+		}
+		return dataOf[chatroom.Room](t, response)
+	}
+	create("", "antigravity", 400)
+	room := create("", "codex", 201)
+	detail := dataOf[struct {
+		Room   chatroom.Room
+		Agents []chatroom.RoomAgent
+	}](t, requestRuntime(t, handler, "GET", "/rooms/"+room.ID, "", 200))
+	if room.Title != "新会话" || len(detail.Agents) != 1 || room.HostAgentID != detail.Agents[0].ID || detail.Room.HostAgentID != room.HostAgentID || room.NextSeq != 1 || room.AlwaysUseHost {
+		t.Fatalf("unexpected fresh conversation: %+v", detail)
+	}
+	manual := create("新会话", "", 201)
+	if manual.HostAgentID != "" {
+		t.Fatal("room unexpectedly assigned a host")
+	}
+	requestRuntime(t, handler, "POST", "/rooms/"+manual.ID+"/messages", `{"content_markdown":"保留自定义名称"}`, 201)
+	rooms := dataOf[struct{ Rooms []chatroom.Room }](t, requestRuntime(t, handler, "GET", path, "", 200))
+	if len(rooms.Rooms) != 2 {
+		t.Fatalf("failed creation left a room: %+v", rooms.Rooms)
+	}
+	for _, value := range rooms.Rooms {
+		if value.Title != "新会话" {
+			t.Fatalf("unexpected title: %s", value.Title)
+		}
+	}
+}
 
 func TestStudioRESTWorkspaceCRUDConsensusCASAndReadOnlyGitDiff(t *testing.T) {
 	handler := newServer(t, nil).Handler()
@@ -92,7 +143,7 @@ func TestStudioRESTMissingNativeCLIProducesFailedMessageAndPreservesCursor(t *te
 	project, _ := httpProject(t, handler)
 	room := httpRoom(t, handler, project.ID)
 	agent := dataOf[chatroom.RoomAgent](t, requestRuntime(t, handler, "POST", "/rooms/"+room.ID+"/agents", `{"agent_type":"codex","display_name":"Unavailable"}`, 201))
-	requestRuntime(t, handler, "POST", "/rooms/"+room.ID+"/messages", jsonBody(t, map[string]any{"content_markdown": "execute missing native CLI", "agent_ids": []string{agent.ID}}), 201)
+	requestRuntime(t, handler, "POST", "/rooms/"+room.ID+"/plans/draft", directDraftBody(t, room, agent, "execute missing native CLI"), 200)
 	deadline := time.Now().Add(3 * time.Second)
 	found := false
 	for time.Now().Before(deadline) {
@@ -190,7 +241,7 @@ func TestStudioRESTBusyWorkspaceRemovalReturnsConflictWithoutDroppingQueuedTurn(
 		t.Fatal(err)
 	}
 	defer release()
-	requestRuntime(t, handler, "POST", "/rooms/"+room.ID+"/messages", jsonBody(t, map[string]any{"content_markdown": "wait behind gate", "agent_ids": []string{agent.ID}}), 201)
+	requestRuntime(t, handler, "POST", "/rooms/"+room.ID+"/plans/draft", directDraftBody(t, room, agent, "wait behind gate"), 200)
 	for _, path := range []string{"/room-agents/" + agent.ID, "/rooms/" + room.ID, "/projects/" + project.ID} {
 		requestRuntime(t, handler, "DELETE", path, "", 409)
 	}

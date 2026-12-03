@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // TestMain doubles as a native CLI fixture. The production drivers execute this
@@ -118,6 +119,14 @@ func emitAntigravityFixture(mode string) {
 	}
 	if mode != "missing_session" {
 		fmt.Printf("{\"event\":\"init\",\"conversation_id\":%q,\"init\":{\"cwd\":\"fixture\"}}\n", id)
+	}
+	if mode == "denied_action" || mode == "denied_action_hang" {
+		fmt.Println(`{"event":"result","result":{"status":"SUCCESS","response":"","denied_actions":[{"action":"command","display_name":"Bash"}]}}`)
+		fmt.Fprintln(os.Stderr, "provider permission setup advice")
+		if mode == "denied_action_hang" {
+			time.Sleep(time.Minute)
+		}
+		return
 	}
 	if mode != "result_only" {
 		fmt.Println(`{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"hello "}}`)

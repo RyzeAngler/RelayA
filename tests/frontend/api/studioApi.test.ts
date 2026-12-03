@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ExecutionPlan } from "../../../src/frontend/src/types/studioPlans";
+import { studioPlans } from "../../../src/frontend/src/api/studioPlans";
 import { studioApi } from "../../../src/frontend/src/api/studioApi";
 import { monitorApi } from "../../../src/frontend/src/api/monitorApi";
 import { formatErrorMessage } from "../../../src/frontend/src/api/queries";
@@ -55,21 +57,48 @@ describe("Studio REST contracts", () => {
         "Bearer studio-token",
       );
   });
-  it("preserves explicit parallel recipients and no-file-edit hint without legacy fields", async () => {
-    await studioApi.sendMessage("room/1", {
-      content_markdown: "@全部 复核",
-      agent_ids: [],
-      mention_all: true,
-      no_file_edit_requested: true,
-    });
+  it("posts room-scoped plan drafts with their stable submission ID", async () => {
+    const input = {
+      room_id: "room/1",
+      session_id: "sess",
+      always_use_host: true,
+      encoded_text: "复核",
+      mentions: [],
+      client_submission_id: "request",
+    };
+    await studioPlans.draft(input);
     expect(fetchMock.mock.calls[0][0]).toBe(
-      "http://127.0.0.1:44002/api/studio/v1/rooms/room%2F1/messages",
+      "http://127.0.0.1:44002/api/studio/v1/rooms/room%2F1/plans/draft",
     );
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual(input);
+  });
+  it("confirms the exact revision returned after a draft edit", async () => {
+    const saved: ExecutionPlan = {
+      session_id: "session",
+      plan_seq: 1,
+      source_msg_id: "source",
+      created_by_host: true,
+      summary: "检查",
+      status: "draft",
+      updated_at: "2026-12-03T01:00:00Z",
+      id: "plan",
+      room_id: "room",
+      revision: 8,
+      nodes: [],
+    };
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ code: 0, data: saved }),
+    });
+    const updated = await studioPlans.edit({ ...saved, revision: 7 }, []);
+    await studioPlans.action(updated, "confirm");
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
-      content_markdown: "@全部 复核",
-      agent_ids: [],
-      mention_all: true,
-      no_file_edit_requested: true,
+      revision: 7,
+      nodes: [],
+    });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+      revision: 8,
     });
   });
   it("uses native stop-turn and new-session endpoints and propagates failed summaries", async () => {

@@ -34,7 +34,7 @@
   overflow: hidden;
   background: var(--surface);
 }
-.network-canvas .react-flow {
+.relationship-canvas .react-flow {
   --network-edge: light-dark(#85838f, #828b9c);
   --network-dots: light-dark(#aeb3bf, #4b515c);
   --xy-background-color: var(--surface);
@@ -108,17 +108,17 @@
   outline: 2px solid var(--focus);
   outline-offset: 5px;
 }
-.network-canvas .react-flow__edge-path {
+.relationship-canvas .react-flow__edge-path {
   stroke-width: 1.5;
 }
-.network-canvas .react-flow__edge {
+.relationship-canvas .react-flow__edge {
   transition: opacity 150ms ease;
 }
-.network-canvas .react-flow__edge.highlighted-edge .react-flow__edge-path {
+.relationship-canvas .react-flow__edge.highlighted-edge .react-flow__edge-path {
   stroke: #8a769e;
   stroke-width: 2;
 }
-.network-canvas .react-flow__edge.dimmed-edge {
+.relationship-canvas .react-flow__edge.dimmed-edge {
   opacity: 0.18;
 }
 .relationship-flow-dot {

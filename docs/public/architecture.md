@@ -48,7 +48,6 @@ flowchart TB
     Studio --> StudioDB[(studio.db)]
     Hub <-->|加密 LAN| Peer[另一台电脑的 Hub]
     HubMCP[suxuan-mcp] -->|Local IPC| Hub
-    StudioMCP[suxuan-studio-mcp] -->|只读 Local IPC| Studio
     Studio --> Drivers[Codex / agy / dsh 原生 CLI]
     Studio --> Daemons[受管后台服务进程树]
 ```
@@ -85,13 +84,11 @@ Electron先启动绑定`127.0.0.1:0`的静态服务，建立双服务启动所�
 - 通过私有stdin为双后端传入凭据，移除管理Token环境变量；Agent、版本探测和后台服务启动器再次过滤管理凭据，保留工具原生认证；
 - 允许单个后端失败后重试，退出时关闭所拥有的后端和静态服务。
 
-### suxuan-studio 与 suxuan-studio-mcp
+### suxuan-studio
 
-代码入口：`src/backend/cmd/suxuan-studio/`、`src/backend/cmd/suxuan-studio-mcp/`。
+代码入口：`src/backend/cmd/suxuan-studio/`。
 
 Studio 的业务代码位于 `src/backend/studio/`，按 domain、application、infrastructure 分层。项目、房间、消息、共识、交接检查点、后台服务和用量写入独立 `studio.db`。数据库启用WAL与外键；表、列和查询索引均纳入严格结构预检，兼容的旧聊天消息表在事务中迁移，未知或损坏的结构会报告错误。可排序的SQLite时间列统一保存UTC与定长9位纳秒。
-
-`suxuan-studio-mcp`是独立stdio桥，只提供读取共识、已提交消息和Git Diff的三个工具，经Studio私有IPC调用应用层`StudioReader`端口，不访问SQLite。LocalRPC响应校验JSON-RPC版本和请求ID，直接解码原始JSON，保留int64精度。打包资源中，它与 `suxuan-studio` 一同位于 `resources/suxuan-studio/`。
 
 ### React UI
 
@@ -102,13 +99,13 @@ UI 只调用 REST、SSE 和受限的 Electron 原生 IPC，不直接访问数据
 ### 本机协作与会话交接
 
 - 项目根目录规范化为本机可访问目录的真实路径；同一目录不重复注册。普通目录跳过 Git Diff，不跳过基于规范路径的文件重叠检测。
-- 同一 `room_agent` 串行执行并持有一个原生 `provider_session_id`，后续轮次 resume 该 ID。不同 Agent 可并行执行，不使用项目级单写锁。
-- 普通发言将这条用户消息的正文原样交给选中的每个 CLI。排队任务保留各自的原文，续聊使用成员绑定的原生会话；聊天室序号、项目共识、其他成员发言和交接摘要都保存在 Studio，供显式查询或交接使用。
-- 旧版写入的 `context_synced` 仍能随历史消息读取。普通发言使用原文后，Studio 不再为它写入共识同步回执。
+- 房间的 `active_session_id` 隔离每次聊天的计划和产物。主持人的原生会话与房间成员的工作会话分别绑定。单成员直聊直接执行，多成员任务先生成可编辑的计划草案。
+- 同一成员按队列续用原生会话。对同一项目根目录，多个只读节点可并行，写节点独占工作区。首次任务卡提供协同契约、置顶共识与可用的交接摘要。后续卡片给出任务、输入路径和指定的输出路径。
+- 用户确认草案版本后，Studio 写入计划快照并按依赖派发节点。回合结束时，宿主收集指定的 Markdown 产物或只读成员的最终回复。核验节点用明确的裁决驱动返工、继续或暂停。
 - 流式正文按 4 KiB 或 75 ms 合并落库和广播。提供方暂时静默时，到时也会推送待显示文字。公开的工具步骤单独保存，原生身份和存储提示在变化时更新。
-- 用户消息与每个接收成员的 queued 回复在同一事务中保存。同一房间的提交 ID 支持安全重试，成员取得执行权后进入 streaming。进入终态时，同一消息 ID 在事务中取得新的单调序号，使较慢回答也能被已推进的增量游标读取。客户端按 ID 合并，并重新排序。
+- 计划和用户消息在同一事务中保存。同一会话内的提交 ID 可安全重试。每个节点派发时创建排队回复。回复在终态获得新的单调序号，客户端按消息 ID 合并更新。
 - 文件重叠提醒基于实际工具事件中的规范路径；Git 状态与 Diff 是项目级证据，不直接把其他写入者的变更算到某个 Agent。
-- 「开启新会话」先冻结已提交历史的 `cutoff_seq`，生成摘要，再原子写检查点、归档旧 Session ID、清空当前 Session ID，并将游标置为 cutoff。摘要失败或取消时，保存的 Session ID 和游标保持原值；用户后续提交的消息仍按各自的正文发送。
+- 「开启新会话」先冻结已提交历史的 `cutoff_seq`，生成摘要，再原子写检查点、归档旧 Session ID、清空当前 Session ID，并将游标置为 cutoff。摘要失败或取消时，保存的 Session ID 和游标保持原值；新的原生会话首次执行时接收任务契约。
 
 服务启动时探测支持的可执行文件和协议，刷新成功后一次性替换本机清单。成员加入、执行和模型目录使用这份清单，模型选择保存在会话成员上。具备共享能力的 Codex 由 Studio 持有 App Server。原生 TUI 通过本机 Unix socket 接入同一 thread，窗格断开只释放该观察连接。其他驱动通过 Studio SSE 提供其公开的结构化步骤。CLI 继续使用自己的配置与认证。
 

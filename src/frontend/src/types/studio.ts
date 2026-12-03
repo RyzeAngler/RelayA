@@ -1,6 +1,7 @@
 export type StudioAgentType = string;
 export type AdapterSource = "builtin" | "bundled" | "user" | "env";
 export interface AdapterCapabilities {
+  read_only?: boolean;
   studio_chat: boolean;
   native_tui: boolean;
   hub_task: boolean;
@@ -23,6 +24,7 @@ export interface RoomAgentInput extends RoomAgentSettings {
   display_name: string;
 }
 export interface RoomInput {
+  host_agent_type?: StudioAgentType;
   title: string;
   agents: RoomAgentInput[];
 }
@@ -62,6 +64,9 @@ export interface StudioRoom {
   title: string;
   max_handoff_hops: number;
   next_seq: number;
+  active_session_id: string;
+  host_agent_id: string;
+  always_use_host: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -166,6 +171,15 @@ export function supportsStudio(entry: AgentCatalogEntry): boolean {
   }
   return entry.available;
 }
+export function planningAgentTypes(
+  entries: AgentCatalogEntry[] = [],
+): Set<StudioAgentType> {
+  return new Set(
+    entries
+      .filter((entry) => supportsStudio(entry) && entry.capabilities?.read_only)
+      .map((entry) => entry.agent_type),
+  );
+}
 export function supportsNativeTUI(entry: AgentCatalogEntry): boolean {
   if (entry.capabilities) {
     return entry.available && entry.capabilities.native_tui;
@@ -229,17 +243,13 @@ export interface StudioEvent {
   type: string;
   room_id?: string;
   project_id?: string;
+  room_agent_id?: string;
+  session_id?: string;
+  client_submission_id?: string;
 }
 export interface RoomDetail {
   room: StudioRoom;
   agents: RoomAgent[];
-}
-export interface MessageInput {
-  client_submission_id?: string;
-  content_markdown: string;
-  agent_ids: string[];
-  mention_all: boolean;
-  no_file_edit_requested: boolean;
 }
 export interface ConsensusInput {
   category: ConsensusCategory;

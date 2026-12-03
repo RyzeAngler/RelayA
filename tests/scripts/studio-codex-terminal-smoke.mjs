@@ -248,11 +248,13 @@ requires_openai_auth = false
   const messages = async () =>
     (await api(`/rooms/${room.id}/messages`)).messages;
   currentMessages = messages;
-  await api(`/rooms/${room.id}/messages`, "POST", {
-    content_markdown: chatInput,
-    agent_ids: [member.id],
-    client_submission_id: "chat-input",
+  const submitPlan = (task, submissionID) => api(`/rooms/${room.id}/plans/draft`, "POST", {
+    room_id: room.id,
+    session_id: room.active_session_id,
+    encoded_text: `@{${member.id}:${member.display_name}} ${task}`,
+    client_submission_id: submissionID,
   });
+  await submitPlan(chatInput, "chat-input");
   await until(
     async () =>
       (await messages()).some(
@@ -340,11 +342,7 @@ requires_openai_auth = false
   );
   assert.equal((await detail()).agents[0].provider_session_id, nativeID);
   assert.equal(calls, 2);
-  await api(`/rooms/${room.id}/messages`, "POST", {
-    content_markdown: approvalInput,
-    agent_ids: [member.id],
-    client_submission_id: "approval-test",
-  });
+  await submitPlan(approvalInput, "approval-test");
   await until(
     async () =>
       (await messages()).some((m) =>
@@ -369,11 +367,10 @@ requires_openai_auth = false
     "approval answered on same turn",
   );
   const finalMessages = await messages();
-  assert.deepEqual(
-    receivedUserTurns,
-    [[chatInput], [nativeInput], [approvalInput]],
-    "CLI user text on first, native, and resumed turns",
-  );
+  assert.equal(receivedUserTurns.length, 3);
+  assert.ok(receivedUserTurns[0].some((text) => text.includes(chatInput)));
+  assert.deepEqual(receivedUserTurns[1], [nativeInput]);
+  assert.ok(receivedUserTurns[2].some((text) => text.includes(approvalInput)));
   assert.equal(finalMessages.filter((m) => m.sender_kind === "user").length, 3);
   assert.equal(
     finalMessages.filter((m) => m.sender_kind === "agent").length,

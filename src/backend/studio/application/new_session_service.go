@@ -69,10 +69,45 @@ func (s *NewSessionService) Start(ctx context.Context, agentID string) (NewSessi
 		return result, err
 	}
 	agent := snapshot.Agent
-	agent.ProviderSessionID, agent.ActiveCheckpointID = "", checkpoint.ID
+	agent.ProviderSessionID, agent.ProtocolSessionID, agent.ActiveCheckpointID = "", "", checkpoint.ID
 	agent.LastSyncedSeq, agent.UpdatedAt = snapshot.CutoffSeq, checkpoint.CreatedAt
 	agent.TurnStatus, agent.ContextOccupancyStatus, agent.LastError = "idle", "unknown", ""
 	agent.ActivePID, agent.LastContextTokens = 0, 0
 	agent.LastCumulativeInputTokens, agent.LastCumulativeOutputTokens = 0, 0
 	return NewSessionResult{Agent: agent, Checkpoint: checkpoint}, nil
+}
+
+// ResetRoomSession starts a new logical conversation for every member. A
+// per-agent NewSession checkpoint only rotates one provider conversation.
+func (s *WorkspaceService) ResetRoomSession(ctx context.Context, roomID, sessionID string) (chatroom.Room, error) {
+	var room chatroom.Room
+	if sessionID == "" {
+		return room, fmt.Errorf("%w: session_id is required", chatroom.ErrInvalidArgument)
+	}
+	lock, err := s.roomLifecycle(ctx, roomID)
+	if err != nil {
+		return room, err
+	}
+	if !lock.TryLock() {
+		return room, chatroom.ErrAgentBusy
+	}
+	defer lock.Unlock()
+	members, err := s.ListRoomAgents(ctx, roomID)
+	if err != nil {
+		return room, err
+	}
+	ids := make([]string, 0, len(members))
+	for _, member := range members {
+		ids = append(ids, member.ID)
+	}
+	err = s.turns.WithIdleAgents(ctx, ids, func() error {
+		var resetErr error
+		room, resetErr = s.RoomStore.ResetRoomSession(ctx, roomID, sessionID)
+		return resetErr
+	})
+	if err != nil {
+		return room, err
+	}
+	err = s.events.PublishRoomEvent(ctx, chatroom.RoomEvent{ID: uuid.NewString(), Type: "room.session.reset", RoomID: roomID, ProjectID: room.ProjectID, OccurredAt: time.Now().UTC()})
+	return room, err
 }

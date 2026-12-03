@@ -57,15 +57,18 @@ export function App() {
   const [narrow, setNarrow] = useState(
     () => window.matchMedia(collapseQuery).matches,
   );
+  const [wideCollapsed, setWideCollapsed] = useState(false);
+  const [compactCollapsed, setCompactCollapsed] = useState(true);
   useEffect(() => {
     const query = window.matchMedia(collapseQuery);
-    const resize = () => setNarrow(query.matches);
+    const resize = () => {
+      setNarrow(query.matches);
+      if (!query.matches) setCompactCollapsed(true);
+    };
     resize();
     query.addEventListener("change", resize);
     return () => query.removeEventListener("change", resize);
   }, [collapseQuery]);
-  const [wideCollapsed, setWideCollapsed] = useState(false);
-  const [compactCollapsed, setCompactCollapsed] = useState(true);
   const compactSession = narrow && page === "studio";
   const collapsed = compactSession ? compactCollapsed : wideCollapsed;
   const setCollapsed = compactSession ? setCompactCollapsed : setWideCollapsed;
@@ -101,7 +104,10 @@ export function App() {
       select: () => {
         const state = useStudioWorkspace.getState();
         if (state.projectID !== projectID) state.selectProject(projectID);
-        if (roomID) state.selectRoom(roomID);
+        if (roomID) {
+          state.selectRoom(roomID);
+          setCompactCollapsed(true);
+        }
       },
     });
   };

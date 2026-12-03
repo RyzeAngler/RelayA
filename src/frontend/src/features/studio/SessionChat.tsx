@@ -13,9 +13,17 @@ export function SessionChat({
   diff: () => void;
 }) {
   const roomID = detail.room.id;
-  const messages = useQuery(studioQueries.messages(roomID));
+  const messages = useQuery(
+    studioQueries.messages(roomID, detail.room.active_session_id),
+  );
+  const plans = useQuery(
+    studioQueries.plans(roomID, detail.room.active_session_id),
+  );
   return (
     <section className="v3-chat-view" aria-label="会话对话">
+      {plans.isError && (
+        <QueryError error={plans.error} retry={() => void plans.refetch()} />
+      )}
       {messages.isError ? (
         <QueryError
           error={messages.error}
@@ -27,10 +35,12 @@ export function SessionChat({
         <MessageTimeline
           messages={messages.data.messages ?? []}
           agents={detail.agents}
+          room={detail.room}
+          plans={plans.data?.plans ?? []}
           onDiff={diff}
         />
       )}
-      <RoomComposer roomID={roomID} agents={detail.agents} />
+      <RoomComposer key={detail.room.active_session_id} {...detail} />
     </section>
   );
 }

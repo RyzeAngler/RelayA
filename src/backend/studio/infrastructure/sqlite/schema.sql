@@ -21,7 +21,12 @@ CREATE TABLE rooms (
     max_handoff_hops INTEGER NOT NULL DEFAULT 2,
     next_seq INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    active_session_id TEXT NOT NULL DEFAULT '',
+    session_start_seq INTEGER NOT NULL DEFAULT 0,
+    host_agent_id TEXT NOT NULL DEFAULT '',
+    host_provider_session_id TEXT NOT NULL DEFAULT '',
+    always_use_host INTEGER NOT NULL DEFAULT 0 CHECK (always_use_host IN (0, 1))
 );
 
 -- 3. 聊天室内受管协作 Agent（1 聊天室 × 1 Agent = 1 固定原生会话）
@@ -34,6 +39,7 @@ CREATE TABLE room_agents (
     reasoning_effort TEXT NOT NULL DEFAULT '',
     fast_mode INTEGER NOT NULL DEFAULT 0 CHECK (fast_mode IN (0, 1)),
     display_order INTEGER NOT NULL DEFAULT 0 CHECK (display_order >= 0),
+    protocol_session_id TEXT NOT NULL DEFAULT '',
     provider_session_id TEXT NOT NULL DEFAULT '', -- 首次调用固定，后续全部 resume 复用，直至用户主动“开启新会话”
     native_storage_hint TEXT NOT NULL DEFAULT '', -- 原应用查看/恢复提示（如 ~/.codex/sessions/ 或 DSH_HOME）
     active_checkpoint_id TEXT,                    -- 生效的“开启新会话”交接摘要
@@ -182,3 +188,46 @@ CREATE INDEX idx_usage_records_agent_scope ON usage_records(provider, project_id
 CREATE INDEX idx_usage_records_execution ON usage_records(execution_id COLLATE NOCASE);
 CREATE INDEX idx_usage_cap_scope ON usage_capability_events(agent_type, project_id, room_agent_id, capability_kind);
 CREATE INDEX idx_usage_cap_record ON usage_capability_events(usage_record_id);
+
+CREATE TABLE studio_execution_plans (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    plan_seq INTEGER NOT NULL,
+    room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    source_msg_id TEXT NOT NULL REFERENCES room_messages(id) ON DELETE CASCADE,
+    client_submission_id TEXT NOT NULL,
+    created_by_host INTEGER NOT NULL,
+    auto_confirm INTEGER NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL CHECK (status IN ('draft','running','paused','completed','canceled')),
+    revision INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(session_id, plan_seq),
+    UNIQUE(room_id, session_id, client_submission_id)
+);
+
+CREATE TABLE studio_plan_nodes (
+    plan_id TEXT NOT NULL REFERENCES studio_execution_plans(id) ON DELETE CASCADE,
+    node_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('read_only','write_shared')),
+    task TEXT NOT NULL,
+    depends_on_json TEXT NOT NULL,
+    input_files_json TEXT NOT NULL,
+    output_file TEXT NOT NULL,
+    loop_policy_json TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending','ready','running','completed','failed','blocked','skipped')),
+    round INTEGER NOT NULL DEFAULT 0,
+    verdict TEXT NOT NULL DEFAULT '',
+    message_id TEXT NOT NULL DEFAULT '',
+    error_text TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (plan_id, node_id)
+);
+
+CREATE UNIQUE INDEX idx_studio_plan_artifact ON studio_plan_nodes(output_file COLLATE NOCASE);
+CREATE INDEX idx_studio_plan_nodes_state ON studio_plan_nodes(plan_id, status);
+CREATE UNIQUE INDEX idx_rooms_active_session ON rooms(active_session_id);
