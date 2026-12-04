@@ -1,6 +1,6 @@
 import { mkdirSync, rmSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { resolve, join } from "node:path";
+import { resolve, join, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { packageCodexPlugin } from "./package-codex-plugin.mjs";
 
@@ -54,9 +54,16 @@ export function packageDesktop({ argv = process.argv.slice(2), environment = pro
     const invocation = commandInvocation(command, args, host, options.env || environment);
     execute(invocation.command, invocation.args, { cwd: rootDirectory, stdio: "inherit", ...options, ...invocation.options });
   }
-  run(host === "win32" ? "npm.cmd" : "npm", ["--prefix", frontendDir, "run", "build"], {
-    env: { ...environment, SUXUAN_DESKTOP_BUILD: "1" },
-  });
+  const frontendBuild = ["--prefix", frontendDir, "run", "build"];
+  const frontendBuildOptions = { env: { ...environment, SUXUAN_DESKTOP_BUILD: "1" } };
+  if (host === "win32") {
+    // Run npm's JavaScript entry point so cmd.exe never resolves a bare npm.cmd.
+    const npmCli = environment.npm_execpath ||
+      win32.join(win32.dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
+    run(process.execPath, [npmCli, ...frontendBuild], frontendBuildOptions);
+  } else {
+    run("npm", frontendBuild, frontendBuildOptions);
+  }
   mkdirSync(join(resources, "adapters"), { recursive: true });
   for (const arch of arches) {
     const env = { ...environment, GOOS: target.goos, GOARCH: arch === "x64" ? "amd64" : arch, CGO_ENABLED: "0" };

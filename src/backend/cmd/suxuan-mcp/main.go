@@ -15,7 +15,7 @@ import (
 	"github.com/suxuan/suxuan/src/backend/platform/runtimepath"
 )
 
-var buildVersion = "0.3.0"
+var buildVersion = "0.3.1"
 
 func main() {
 	ipcDefault, err := defaultIPCPath()

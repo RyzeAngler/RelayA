@@ -30,7 +30,7 @@ test("desktop packaging honors GO and builds all three binaries for each archite
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const calls = [], plugins = [];
   packageDesktop({ argv: ["--platform", "windows", "--arch", "arm64,x64", "--format", "dir"], rootDirectory: root, host: "win32",
-    environment: { GO: "C:\\Go Tools\\go.exe", ComSpec: "C:\\Windows\\System32\\cmd.exe" },
+    environment: { GO: "C:\\Go Tools\\go.exe", ComSpec: "C:\\Windows\\System32\\cmd.exe", npm_execpath: "C:\\Node & npm\\node_modules\\npm\\bin\\npm-cli.js" },
     execute(command, args, options) {
       calls.push({ command, args, options });
       if (command === "C:\\Go Tools\\go.exe") writeFileSync(args[args.indexOf("-o") + 1], "native fixture");
@@ -38,6 +38,9 @@ test("desktop packaging honors GO and builds all three binaries for each archite
   });
   const builds = calls.filter((call) => call.command === "C:\\Go Tools\\go.exe");
   assert.equal(calls[0].options.env.SUXUAN_DESKTOP_BUILD, "1");
+  assert.equal(calls[0].command, process.execPath);
+  assert.deepEqual(calls[0].args, ["C:\\Node & npm\\node_modules\\npm\\bin\\npm-cli.js", "--prefix", join(root, "src", "frontend"), "run", "build"]);
+  assert.equal(calls[0].options.shell, false);
   assert.deepEqual(readdirSync(join(root, "desktop/resources/adapters")), []);
   const desktop = JSON.parse(readFileSync(new URL("../../desktop/package.json", import.meta.url), "utf8"));
   assert.ok(desktop.build.extraResources.some(({ from, to }) => from === "resources/adapters" && to === "adapters"));

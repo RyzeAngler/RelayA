@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "suxuan",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Delegate tasks and retrieve results through your local Suxuan Desktop.",
   "author": { "name": "Suxuan" },
   "repository": "https://github.com/suxuan/suxuan",

@@ -7,6 +7,10 @@ tag and add a dated section before the tag is pushed.
 
 ## Unreleased
 
+## 0.3.1 - 2026-12-04
+
+- Fixed Windows packaging so the frontend build uses the npm installation that launched the packager.
+
 ## 0.3.0 - 2026-12-04
 
 - Introduced Suxuan Studio, a local workspace for multiple CLI agents, with chat, per-agent execution views, and manual or host-created execution plans.
