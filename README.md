@@ -4,11 +4,11 @@
 
 Suxuan connects the coding-agent CLIs already installed and authenticated on your computer—and across computers on your local network—without hosting accounts, API keys, or LLM model proxies. Collaborate with multiple agents in a local project room (`Studio`) or delegate tasks to a colleague's machine over an encrypted LAN channel (`Hub`), and extend Studio with local `suxuan.adapter.v1` CLI adapter plugins.
 
-[Try the demo](#try-the-desktop-demo) · [Run from source](#run-from-source) · [Connect your agent](#connect-your-agent-through-mcp) · [Adapter plugins](docs/public/adapter-plugins.md) · [Documentation](#documentation-and-contributing)
+[Download Suxuan](https://github.com/RyzeAngler/RelayA/releases/latest) · [Try the demo](#try-the-desktop-demo) · [Run from source](#run-from-source) · [Connect your agent](#connect-your-agent-through-mcp) · [Adapter plugins](docs/public/adapter-plugins.md) · [Documentation](#documentation-and-contributing)
 
-![Suxuan Studio tri-pane workbench with chat and live terminal. Sample data.](docs/assets/public/studio-workbench.png)
+![Suxuan Studio conversation and collaboration canvas showing a file handoff from Codex to Antigravity and DeepSeek Harness.](docs/assets/public/studio-workbench.png)
 
-*The desktop workbench with sample data. The current interface uses Chinese labels.*
+*In this sample conversation, Codex delivers the order export specification, Antigravity reviews it, and DeepSeek Harness adds examples.*
 
 ## Why use Suxuan?
 
@@ -50,6 +50,8 @@ Open a room in the sidebar and choose from the Studio-capable agents discovered 
 
 The plan canvas shows each member’s task, dependencies, and delivered files. Review the draft, then use the plan bar to confirm or cancel it, even with the canvas collapsed. A verifier’s final reply determines whether the next step can start.
 
+In chat, open the collaboration canvas to follow file handoffs and read each member’s delivered documents. Studio stores session artifacts and shared memory under `docs/.suxuan/<session UUID>/` in the project.
+
 **智能体** displays the name, version, executable path and status of locally detected CLIs. Each card includes a release check. **用量** shows Token usage, TTFT, TPS and tool, MCP, skill and rule calls for the selected agent. Electron hosts the UI independently and manages separate `suxuan-hub` and `suxuan-studio` backends, so a Hub failure does not close the local workspace.
 
 See the [Studio user guide](docs/public/user-guide.md#10-本机工作台智能体与用量监控), [CLI adapter plugin specification](docs/public/adapter-plugins.md), and [Studio REST API](docs/public/desktop-rest-api.md#16-studio-api).
@@ -72,7 +74,7 @@ Use the **演示** menu to reset the sample data, add an incoming task, or simul
 
 ## Run from source
 
-These instructions cover the `feat/multi-agent-studio` branch. Its desktop package version is `0.2.0`. Studio opens databases with the current schema. If an earlier development build created your `studio.db`, keep a backup and start with a fresh Studio database. See [database recovery](docs/public/troubleshooting.md).
+These instructions cover the `main` branch. Studio opens databases with the current schema. If an earlier development build created your `studio.db`, keep a backup and start with a fresh Studio database. See [database recovery](docs/public/troubleshooting.md).
 
 ### Prerequisites
 
@@ -188,7 +190,7 @@ make package-mac
 make package-windows
 ```
 
-Installers bundle Electron, the frontend, `suxuan-hub`, `suxuan-studio`, `suxuan-mcp`, and the `suxuan-codex` plugin. Installed apps use the local agent CLIs for execution. Build output goes to `release/` (`Suxuan-0.2.0-<os>-<arch>.<ext>`). The current macOS packaging configuration skips code signing and notarization. See the [release guide](docs/public/release.md) for platform setup and installation details.
+Installers bundle Electron, the frontend, `suxuan-hub`, `suxuan-studio`, `suxuan-mcp`, and the `suxuan-codex` plugin. Installed apps use the local agent CLIs for execution. Build output goes to `release/` (`Suxuan-<version>-<os>-<arch>.<ext>`). The current macOS packaging configuration skips code signing and notarization. See the [release guide](docs/public/release.md) for platform setup and installation details.
 
 ## Architecture
 
