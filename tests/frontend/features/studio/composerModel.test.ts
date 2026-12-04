@@ -3,7 +3,6 @@ import {
   encodeMention,
   mentionCompletion,
   messageTask,
-  remapMemberIDs,
   scanMentions,
 } from "../../../../src/frontend/src/features/studio/composerModel";
 import { roomAgent } from "../../fixtures/studioFixtures";
@@ -49,11 +48,5 @@ describe("structured room mentions", () => {
     expect(mentionCompletion("请交给@Co")).toBe("Co");
     expect(mentionCompletion("user@Co")).toBeNull();
     expect(mentionCompletion("```\n@Cod")).toBeNull();
-  });
-  it("maps temporary new-room selections to assigned member IDs", () => {
-    expect(remapMemberIDs("@{codex:Codex} 说明", [codex])).toBe(
-      first + " 说明",
-    );
-    expect(() => remapMemberIDs("@{claude:Claude} 说明", [codex])).toThrow();
   });
 });

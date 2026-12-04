@@ -234,7 +234,13 @@ test("services use stdin-only credentials, publish them only ready and share one
   release();
   await started;
   const ready = services.getState();
+  assert.equal(invocations.length, 2);
   for (const invocation of invocations) {
+    const name = invocation.args.includes("-user-adapter-dir") ? "studio" : "hub";
+    const index = invocation.args.indexOf("-db");
+    assert.notEqual(index, -1);
+    assert.equal(ready[name].databasePath, path.join(invocation.options.cwd, name + ".db"));
+    assert.equal(ready[name].databasePath, invocation.args[index + 1]);
     assert.ok(invocation.args.includes("-api-token-stdin"));
     assert.equal(invocation.args.includes("-api-token"), false);
     assert.equal(invocation.options.stdio[0], "pipe");
@@ -316,4 +322,13 @@ test("adapter directory is chosen by the main process and shell errors reach the
   assert.deepEqual(opened, [directory]);
   diagnostic = "file manager unavailable";
   await assert.rejects(bridge.openAdapterDirectory(), /file manager unavailable/);
+});
+
+test("external Hub has no managed database location", async (t) => {
+  const { services, origin } = await setup(t);
+  await services.start(origin, { status: "ready", baseUrl: origin, apiToken: "external" });
+  const { hub, studio } = services.getState();
+  assert.equal(Object.hasOwn(hub, "databasePath"), false);
+  assert.equal(studio.status, "ready");
+  assert.equal(path.basename(studio.databasePath), "studio.db");
 });

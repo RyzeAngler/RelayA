@@ -3,12 +3,13 @@ import type {
   LocalNode,
   SettingsData,
   TaskDetail,
+  TaskSummary,
 } from "../../../src/frontend/src/types/api";
 
 export function fixtures() {
   return structuredClone(raw) as unknown as {
     node: LocalNode;
     settings: SettingsData;
-    tasks: TaskDetail[];
+    tasks: (TaskSummary & TaskDetail)[];
   };
 }

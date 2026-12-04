@@ -24,6 +24,15 @@ type rpcFrame struct {
 	} `json:"error,omitempty"`
 }
 
+type codexRejection struct {
+	method, message string
+	code            int
+}
+
+func (e *codexRejection) Error() string {
+	return fmt.Sprintf("Codex %s (%d): %s", e.method, e.code, e.message)
+}
+
 type codexRPC struct {
 	conn    *websocket.Conn
 	next    int
@@ -52,7 +61,7 @@ func (rpc *codexRPC) call(ctx context.Context, method string, params any) (json.
 			return nil, fmt.Errorf("unexpected Codex response ID %s", f.ID)
 		}
 		if f.Error != nil {
-			return nil, fmt.Errorf("Codex %s (%d): %s", method, f.Error.Code, f.Error.Message)
+			return nil, &codexRejection{method: method, message: f.Error.Message, code: f.Error.Code}
 		}
 		return f.Result, nil
 	}
@@ -150,38 +159,43 @@ func (d *CodexDriver) runAppTurn(ctx context.Context, req agentruntime.TurnReque
 	if req.SubmissionID != "" {
 		params["clientUserMessageId"] = req.SubmissionID
 	}
+	eventState := codexEventState{thread: id, emit: emit, text: map[string]string{}}
 	raw, err = rpc.call(handshake, "turn/start", params)
 	app.started(req.SubmissionID, raw, err)
 	if err != nil {
 		// A dropped response leaves the provider's start outcome ambiguous.
-		app.cancel()
-		return err
+		var rejection *codexRejection
+		if errors.As(err, &rejection) {
+			return err
+		}
+		return app.recoverTurn(ctx, &eventState, req.SubmissionID, err)
 	}
 	var turn struct{ Turn struct{ ID string } }
 	if err := json.Unmarshal(raw, &turn); err != nil || turn.Turn.ID == "" {
-		app.cancel()
-		return errors.New("Codex turn/start returned no turn ID")
+		return app.recoverTurn(ctx, &eventState, req.SubmissionID, errors.New("Codex turn/start returned no turn ID"))
 	}
 	active := turn.Turn.ID
 	terminal := false
 	defer func() {
 		app.clearApprovals(rpc.conn)
-		if !terminal {
+		if !terminal && ctx.Err() != nil {
 			cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			// read cancellation closes the websocket, so send the interrupt over a
 			// fresh client connection and wait for the terminal receipt on that client.
-			result = errors.Join(result, app.interrupt(cleanup, id, active))
+			if err := app.interrupt(cleanup, id, active); err != nil {
+				result = errors.Join(agentruntime.ErrUnconfirmed, result, err)
+			}
 		}
 	}()
-	eventState := codexEventState{thread: id, turn: active, emit: emit, text: map[string]string{}}
+	eventState.turn = active
 	for {
 		f, err := rpc.read(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return err
+			return app.recoverTurn(ctx, &eventState, req.SubmissionID, err)
 		}
 		if len(f.ID) > 0 && f.Method != "" {
 			if err := app.requestDecision(ctx, rpc.conn, f, &eventState); err != nil {
@@ -222,14 +236,94 @@ func (app *codexApp) interrupt(ctx context.Context, id, turn string) (result err
 		if f.Method == "turn/completed" {
 			var p struct {
 				ThreadID string
-				Turn     struct{ ID string }
+				Turn     struct{ ID, Status string }
 			}
 			if err = json.Unmarshal(f.Params, &p); err != nil {
 				return err
 			}
 			if p.ThreadID == id && p.Turn.ID == turn {
+				if p.Turn.Status != "interrupted" {
+					return fmt.Errorf("Codex interrupt received terminal status %q", p.Turn.Status)
+				}
 				return nil
 			}
 		}
+	}
+}
+
+// Read the original turn after losing its notification socket. A read never
+// submits work. Only terminal evidence for the same native turn is usable.
+func (app *codexApp) recoverTurn(ctx context.Context, state *codexEventState, submission string, disconnect error) error {
+	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	rpc, err := app.connect(probe)
+	if err != nil {
+		return errors.Join(agentruntime.ErrUnconfirmed, disconnect, err)
+	}
+	defer rpc.conn.CloseNow()
+	raw, err := rpc.call(probe, "thread/read", map[string]any{"threadId": state.thread, "includeTurns": true})
+	if err != nil {
+		return errors.Join(agentruntime.ErrUnconfirmed, disconnect, err)
+	}
+	return state.recoverRecord(raw, submission, disconnect)
+}
+
+type recoveredCodexTurn struct {
+	ID, Status string
+	Error      *struct{ Message string }
+	Items      []struct{ Type, Phase, Text, ClientID string }
+}
+
+func (state *codexEventState) recoverRecord(raw json.RawMessage, submission string, disconnect error) error {
+	var record struct {
+		Thread struct {
+			ID    string
+			Turns []recoveredCodexTurn
+		}
+	}
+	if err := json.Unmarshal(raw, &record); err != nil {
+		return errors.Join(agentruntime.ErrUnconfirmed, err)
+	}
+	var match *recoveredCodexTurn
+	if record.Thread.ID == state.thread {
+		for i := range record.Thread.Turns {
+			turn := &record.Thread.Turns[i]
+			matches := state.turn != "" && state.turn == turn.ID
+			if state.turn == "" && submission != "" {
+				for _, item := range turn.Items {
+					if item.Type == "userMessage" && item.ClientID == submission {
+						matches = true
+						break
+					}
+				}
+			}
+			if matches {
+				if match != nil {
+					return fmt.Errorf("%w: duplicate Codex submission identity", agentruntime.ErrUnconfirmed)
+				}
+				match = turn
+			}
+		}
+	}
+	if match == nil {
+		return errors.Join(agentruntime.ErrUnconfirmed, disconnect)
+	}
+	switch match.Status {
+	case "completed":
+		for _, item := range match.Items {
+			if item.Type == "agentMessage" && item.Phase == "final_answer" {
+				state.finalText = item.Text
+			}
+		}
+		return state.emit(agentruntime.NormalizedStreamEvent{Type: agentruntime.Completed, ProviderSessionID: state.thread, FinalText: state.finalText})
+	case "interrupted":
+		return agentruntime.ErrInterrupted
+	case "failed":
+		if match.Error == nil {
+			return errors.New("Codex turn failed")
+		}
+		return fmt.Errorf("Codex: %s", match.Error.Message)
+	default:
+		return errors.Join(agentruntime.ErrUnconfirmed, disconnect)
 	}
 }

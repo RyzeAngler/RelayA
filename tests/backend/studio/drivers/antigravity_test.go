@@ -76,16 +76,19 @@ func TestAntigravityResultDoesNotDuplicateStreamedTextWithWhitespaceDifferences(
 	}
 }
 
-func TestAntigravityRejectsConflictingFinalResponseInsteadOfDuplicatingText(t *testing.T) {
+func TestAntigravitySeparatesProgressFromNativeFinalResponse(t *testing.T) {
 	driver, _ := fixtureDriver(t, "antigravity", "result_conflict")
-	var text string
+	var text, final string
 	err := driver.RunTurn(t.Context(), agentruntime.TurnRequest{WorkingDir: t.TempDir(), Prompt: "answer"}, func(event agentruntime.NormalizedStreamEvent) error {
 		if event.Type == agentruntime.TextDelta {
 			text += event.Text
 		}
+		if event.Type == agentruntime.Completed {
+			final = event.FinalText
+		}
 		return nil
 	})
-	if err == nil || !strings.Contains(err.Error(), "disagrees") || text != "hello world" {
+	if err != nil || final != "unrelated final answer" || text != "hello world" {
 		t.Fatalf("conflicting result silently accepted: text=%q err=%v", text, err)
 	}
 }

@@ -1,24 +1,24 @@
 import type { TaskSummary } from "../../types/api";
 import type { Scope, TaskFilter } from "../../state/workspace";
-import { isTaskTerminal } from "../../lib/format";
 
 export const filters: { id: TaskFilter; label: string }[] = [
   { id: "all", label: "全部" },
-  { id: "pending", label: "待接受" },
-  { id: "ready", label: "待执行" },
-  { id: "active", label: "进行中" },
-  { id: "closed", label: "已结束" },
+  { id: "pending", label: "待处理" },
+  { id: "active", label: "执行中" },
+  { id: "completed", label: "已完成" },
 ];
 export function matchesFilter(task: TaskSummary, filter: TaskFilter) {
   switch (filter) {
     case "pending":
-      return task.status === "pending_acceptance" || task.status === "queued";
-    case "ready":
-      return task.status === "accepted";
+      return (
+        task.status === "pending_acceptance" ||
+        task.status === "queued" ||
+        task.status === "accepted"
+      );
     case "active":
       return task.status === "starting" || task.status === "running";
-    case "closed":
-      return isTaskTerminal(task.status);
+    case "completed":
+      return task.status === "completed";
     default:
       return true;
   }

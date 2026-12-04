@@ -2,7 +2,7 @@
 doc_type: public
 title: "CLI Adapter 插件开发与接入规范"
 audience: developer
-last_verified_at: 2026-12-02
+last_verified_at: 2026-12-04
 source_of_truth:
   - "src/backend/studio/domain/agentruntime/adapter.go"
   - "src/backend/studio/infrastructure/outbound/adapters/"
@@ -26,7 +26,7 @@ Suxuan（素弦）定位为**纯工程化的本机多 Agent 通道与数据交�
 Suxuan 只扫描受信任目录下的直接一级子目录，**不会**递归扫描任意目录或 `PATH`：
 
 1. **随包目录（`bundled`）**：Desktop 资源目录下的 `adapters/`（生产包默认为空，不自动安装参考插件）。
-2. **用户插件目录（`user`）**：`{UserDataDir}/adapters/`。在 Suxuan 桌面端「智能体」页点击 **打开插件目录** 即可由主进程创建并在系统文件管理器中打开该目录。
+2. **用户插件目录（`user`）**：`{UserDataDir}/adapters/`。在此目录安装插件后，到「智能体」页点击「重新扫描」。
 3. **环境变量目录（`env`）**：可选 `SUXUAN_ADAPTER_DIRS`（使用操作系统路径分隔符分隔，仅接受绝对路径）。
 
 每个插件必须遵循严格目录结构：
@@ -85,7 +85,7 @@ Suxuan 只扫描受信任目录下的直接一级子目录，**不会**递归扫
 | `capabilities` | 是 | 声明支持的能力开关（`studio_chat`、`read_only`、`native_tui`、`hub_task`、`project_register`、`list_models`） |
 | `cli` | 是 | CLI 探测提示、`env_override`、`native_storage_hint` 与 `visibility_boundary` 说明 |
 
-插件能在原生 CLI 层限制文件写入时，可在 manifest 和探测结果中声明 `read_only: true`。Studio 主持人与只读节点会请求该能力。
+插件能在原生 CLI 层限制文件写入时，可在 manifest 和探测结果中声明 `read_only: true`。Studio 主持人在独立规划轮次请求该能力。原生会话轮换时，Studio 按当前驱动声明的能力请求交接摘要。新计划的普通成员使用适配器的常规执行权限。
 
 ## 4. `suxuan.adapter.v1` 协议说明
 
@@ -105,7 +105,7 @@ Suxuan 每次调用插件都会启动独立子进程，向 `stdin` 写入单条 
 
 - 合法事件类型：`session_started`、`text_delta`、`tool_step`、`raw_usage`、`completed`、`failed`、`cancelled`。
 - **必须先建立会话再完成**：未发射有效 `provider_session_id` 或缺少终态帧（`completed` / `failed` / `cancelled`）的轮次会被宿主显式判为失败。
-- **禁止伪造内部事件**：`context_synced` 仅由宿主生成，插件发射该事件将被拒绝。
+- **禁止伪造内部事件**：`context_synced` 是保留类型，插件发出该事件会收到协议错误。
 - **有界输出保护**：单行 NDJSON 上限 `4 MiB`；`stderr` 仅保留尾部 `16 KiB`。
 - **取消与进程树回收**：用户取消轮次时，宿主向独立进程组发送终止信号并由 `proctree` 彻底回收全部派生子进程；插件应捕获 `SIGTERM` / `SIGINT`，可选输出 `cancelled` 帧后退出。
 
@@ -120,6 +120,6 @@ Suxuan 每次调用插件都会启动独立子进程，向 `stdin` 写入单条 
 
 ## 6. 常见问题与排障
 
-- **点击「重新扫描」后未出现插件**：确认子目录名与 `suxuan-adapter.json` 中的 `id` 完全一致，并查看「智能体」页底部的「插件扫描诊断」折叠信息。
-- **插件显示「不可用」**：展开对应卡片的「查看诊断」，确认 `entrypoint` 具备可执行权限（`chmod +x`）、且 `probe` 在 8 秒内返回了合法 `probe_result` JSON。
-- **模型或推理选项被拒绝**：Studio 会按插件 `list_models` 返回的目录校验成员设置，请确保所选模型或推理等级已在 `model_catalog` 中声明（或声明 `custom_allowed: true`）。
+- **点击「重新扫描」后未出现插件**：确认子目录名与 `suxuan-adapter.json` 中的 `id` 完全一致，通过带 Studio Bearer 的 `GET /api/studio/v1/agents/catalog` 查看响应 `data.diagnostics` 中的扫描错误。
+- **插件显示「不可用」**：在同一接口的 `data.agents` 中按 `agent_type` 找到该条目，读取 `diagnostic`。确认 `entrypoint` 具备可执行权限（`chmod +x`）、且 `probe` 在 8 秒内返回了合法 `probe_result` JSON。
+- **模型或推理选项被拒绝**：检查 `list_models` 返回的 `model_catalog`。建房、添加成员和修改成员时，即使只指定模型名称，也会校验插件允许的型号。使用插件声明的模型和推理等级。允许自定义模型的插件应声明 `custom_allowed: true`。

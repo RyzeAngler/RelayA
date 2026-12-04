@@ -20,8 +20,9 @@ type wallClock struct{}
 func (wallClock) Now() time.Time { return time.Now() }
 
 type runtimeServices struct {
+	memory     *application.SessionMemoryService
 	supervisor *application.DaemonSupervisor
-	registry   *drivers.ConfiguredDriverRegistry
+	registry   *drivers.DiscoveredDriverRegistry
 	events     *eventbus.Bus
 	workspace  *application.WorkspaceService
 	turns      *application.RoomOrchestrator

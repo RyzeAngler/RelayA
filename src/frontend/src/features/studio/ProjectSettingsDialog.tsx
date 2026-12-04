@@ -14,6 +14,7 @@ export function ProjectSettingsDialog({
   const [name, setName] = useState(project.name);
   const [budget, setBudget] = useState(String(project.budget_limit_usd));
   const save = useStudioMutation(
+    [["studio", "projects"]],
     () =>
       studioApi.updateProject(project.id, {
         name: name.trim(),

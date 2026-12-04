@@ -24,13 +24,6 @@ const (
 	NodeStatusSkipped   NodeStatus = "skipped"
 )
 
-type ExecutionMode string
-
-const (
-	ModeReadOnly    ExecutionMode = "read_only"    // 读锁并发：映射 NoFileEditHint = true
-	ModeWriteShared ExecutionMode = "write_shared" // 写锁串行：映射 NoFileEditHint = false
-)
-
 type NodeVerdict string
 
 const (
@@ -45,22 +38,35 @@ type LoopPolicy struct {
 	MaxRounds      int    `json:"max_rounds"`
 }
 
+// DeliverySpec pairs a project-relative path with the contract selected before dispatch.
+type DeliverySpec struct {
+	Path   string `json:"path"`
+	Format string `json:"format"`
+}
+
 type PlanNode struct {
-	ID         string        `json:"id"`
-	Title      string        `json:"title"`
-	AgentID    string        `json:"agent_id"`
-	Role       string        `json:"role"` // analyst | developer | verifier | summarizer
-	Mode       ExecutionMode `json:"mode"`
-	Task       string        `json:"task"`
-	DependsOn  []string      `json:"depends_on"`
-	InputFiles []string      `json:"input_files"`
-	OutputFile string        `json:"output_file"`
-	OnNeedsFix *LoopPolicy   `json:"on_needs_fix,omitempty"`
-	Status     NodeStatus    `json:"status"`
-	Round      int           `json:"round"`
-	Verdict    NodeVerdict   `json:"verdict,omitempty"`
-	MessageID  string        `json:"message_id,omitempty"`
-	ErrorText  string        `json:"error_text,omitempty"`
+	NativeCompleted bool           `json:"native_completed,omitempty"`
+	Candidates      []string       `json:"candidates,omitempty"`
+	DeliveryMode    string         `json:"delivery_mode,omitempty"`
+	OutputFormat    string         `json:"output_format,omitempty"`
+	OutputSHA256    string         `json:"output_sha256,omitempty"`
+	OutputBytes     int64          `json:"output_bytes,omitempty"`
+	Outputs         []DeliverySpec `json:"outputs,omitempty"`
+	Deliveries      []DeliveryRef  `json:"deliveries,omitempty"`
+	ID              string         `json:"id"`
+	Title           string         `json:"title"`
+	AgentID         string         `json:"agent_id"`
+	Role            string         `json:"role"` // analyst | developer | verifier | summarizer
+	Task            string         `json:"task"`
+	DependsOn       []string       `json:"depends_on"`
+	InputFiles      []string       `json:"input_files"`
+	OutputFile      string         `json:"output_file"`
+	OnNeedsFix      *LoopPolicy    `json:"on_needs_fix,omitempty"`
+	Status          NodeStatus     `json:"status"`
+	Round           int            `json:"round"`
+	Verdict         NodeVerdict    `json:"verdict,omitempty"`
+	MessageID       string         `json:"message_id,omitempty"`
+	ErrorText       string         `json:"error_text,omitempty"`
 }
 
 type ExecutionPlan struct {

@@ -1,13 +1,10 @@
 package chatrepos_test
 
 import (
-	"errors"
 	"regexp"
 	"testing"
 	"time"
 
-	"github.com/suxuan/suxuan/src/backend/studio/application"
-	"github.com/suxuan/suxuan/src/backend/studio/domain/agentruntime"
 	"github.com/suxuan/suxuan/src/backend/studio/domain/usage"
 	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/sqlite"
 )
@@ -46,12 +43,5 @@ func TestPersistedTimesHaveFixedNanosecondsAndChronologicalSQLOrder(t *testing.T
 		if !pattern.MatchString(value) {
 			t.Fatalf("not fixed nanos: %s", value)
 		}
-	}
-}
-
-func TestAgentConfigurationRejectsLeadingDashModel(t *testing.T) {
-	_, err := application.ValidateAgentConfiguration(application.AgentConfiguration{AgentType: agentruntime.Codex, Model: " --unsafe-flag"})
-	if !errors.Is(err, application.ErrInvalidAgentConfiguration) {
-		t.Fatalf("model argument injection accepted: %v", err)
 	}
 }

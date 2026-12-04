@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useId,
   useLayoutEffect,
@@ -10,6 +11,9 @@ import { flushSync } from "react-dom";
 import {
   MarkerType,
   ReactFlow,
+  useNodesInitialized,
+  useReactFlow,
+  useStore,
   type Edge,
   type Node,
   type NodeProps,
@@ -52,6 +56,7 @@ function dependencyEdges(
   nodes: PlanNode[],
   layout: PlanLayout,
   activeId: string | null,
+  edgeLabels?: ReadonlyMap<string, string[]>,
 ) {
   const edges: Edge[] = [];
   const byId = new Map(nodes.map((node) => [node.id, node]));
@@ -77,9 +82,13 @@ function dependencyEdges(
           color: "var(--network-edge)",
         },
         label:
-          rework && !layout.compact
+          edgeLabels
+            ?.get(JSON.stringify([parentId, node.id]))
+            ?.map((path) => path.split("/").pop())
+            .join("、") ??
+          (rework && !layout.compact
             ? `退回修订 · 第 ${node.round} 轮`
-            : undefined,
+            : undefined),
         labelStyle: { fontSize: 11 },
         labelBgPadding: [6, 4],
         labelBgBorderRadius: 8,
@@ -99,25 +108,125 @@ function dependencyEdges(
   return edges;
 }
 
+type PlanDependenciesProps = {
+  nodes: PlanNode[];
+  renderNode: (node: PlanNode) => ReactNode;
+  edgeLabels?: ReadonlyMap<string, string[]>;
+};
+
 export function PlanDependencies({
   nodes,
   renderNode,
-}: {
-  nodes: PlanNode[];
-  renderNode: (node: PlanNode) => ReactNode;
-}) {
-  if (nodes.length < 2) return nodes[0] ? renderNode(nodes[0]) : null;
-  return <PlanCanvas nodes={nodes} renderNode={renderNode} />;
+  edgeLabels,
+}: PlanDependenciesProps) {
+  const chain = nodes.every((node, index) =>
+    index === 0
+      ? !node.depends_on?.length
+      : node.depends_on?.length === 1 &&
+        node.depends_on[0] === nodes[index - 1].id,
+  );
+  if (chain)
+    return (
+      <PlanChain
+        nodes={nodes}
+        renderNode={renderNode}
+        edgeLabels={edgeLabels}
+      />
+    );
+  return (
+    <PlanCanvas nodes={nodes} renderNode={renderNode} edgeLabels={edgeLabels} />
+  );
 }
 
-function PlanCanvas({
-  nodes,
-  renderNode,
+function PlanChain({ nodes, renderNode, edgeLabels }: PlanDependenciesProps) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const track = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const canvas = viewport.current!;
+    let centeredAt: { left: number; top: number } | undefined;
+    const observer = new ResizeObserver(center);
+    function center() {
+      const maxLeft = canvas.scrollWidth - canvas.clientWidth;
+      const maxTop = canvas.scrollHeight - canvas.clientHeight;
+      // Keep a manual scroll position, even if the next layout update is live data.
+      if (
+        centeredAt &&
+        (Math.abs(canvas.scrollLeft - Math.min(centeredAt.left, maxLeft)) > 1 ||
+          Math.abs(canvas.scrollTop - Math.min(centeredAt.top, maxTop)) > 1)
+      ) {
+        observer.disconnect();
+        return;
+      }
+      canvas.scrollLeft = maxLeft / 2;
+      canvas.scrollTop = maxTop / 2;
+      centeredAt = { left: canvas.scrollLeft, top: canvas.scrollTop };
+    }
+    center();
+    observer.observe(canvas);
+    observer.observe(track.current!);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div ref={viewport} className="dag-canvas" aria-label="任务依赖图">
+      <div ref={track} className="plan-chain-nodes">
+        {nodes.map((node, index) => (
+          <Fragment key={node.id}>
+            {index > 0 && (
+              <span
+                className="dag-connector"
+                title={edgeLabels
+                  ?.get(JSON.stringify([nodes[index - 1].id, node.id]))
+                  ?.join("\n")}
+              >
+                {" "}
+                {edgeLabels
+                  ?.get(JSON.stringify([nodes[index - 1].id, node.id]))
+                  ?.map((path) => path.split("/").pop())
+                  .join("、")}{" "}
+                →{" "}
+              </span>
+            )}
+            {renderNode(node)}
+          </Fragment>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function CenterPlanOnLayout({
+  sizes,
+  userMovedView,
 }: {
-  nodes: PlanNode[];
-  renderNode: (node: PlanNode) => ReactNode;
+  sizes: ReadonlyMap<string, Dimensions>;
+  userMovedView: { current: boolean };
 }) {
+  const initialized = useNodesInitialized();
+  const width = useStore((state) => state.width);
+  const height = useStore((state) => state.height);
+  const { fitView } = useReactFlow<TaskVertex>();
+  useLayoutEffect(() => {
+    if (
+      !initialized ||
+      !width ||
+      !height ||
+      !sizes.size ||
+      userMovedView.current
+    )
+      return;
+    // Fit after React Flow has applied the measured layout and panel dimensions.
+    const frame = requestAnimationFrame(() => {
+      if (!userMovedView.current) void fitView({ padding: 0.1, maxZoom: 1 });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [fitView, height, initialized, sizes, userMovedView, width]);
+  return null;
+}
+
+function PlanCanvas({ nodes, renderNode, edgeLabels }: PlanDependenciesProps) {
   const element = useRef<HTMLDivElement>(null);
+  const userMovedView = useRef(false);
   const graphId = useId();
   const [width, setWidth] = useState(0);
   const [sizes, setSizes] = useState(new Map<string, Dimensions>());
@@ -207,6 +316,10 @@ function PlanCanvas({
       className="plan-graph relationship-canvas"
       aria-label="任务依赖图"
       style={{ height: layout.height }}
+      onClickCapture={(event) => {
+        if ((event.target as Element).closest(".react-flow__controls"))
+          userMovedView.current = true;
+      }}
       onFocusCapture={(event) =>
         setFocused(
           event.target.closest<HTMLElement>(".react-flow__node")?.dataset.id ??
@@ -222,10 +335,13 @@ function PlanCanvas({
         <ReactFlow<TaskVertex>
           id={graphId}
           nodes={vertices}
-          edges={dependencyEdges(nodes, layout, active)}
+          edges={dependencyEdges(nodes, layout, active, edgeLabels)}
           nodeTypes={nodeTypes}
           edgeTypes={relationshipEdgeTypes}
           onNodesChange={onNodesChange}
+          onMoveStart={(event) => {
+            if (event) userMovedView.current = true;
+          }}
           onNodeMouseEnter={(_, node) => setHovered(node.id)}
           onNodeMouseLeave={() => setHovered(null)}
           colorMode={appearance}
@@ -247,6 +363,7 @@ function PlanCanvas({
           }}
           proOptions={{ hideAttribution: true }}
         >
+          <CenterPlanOnLayout sizes={sizes} userMovedView={userMovedView} />
           <RelationshipCanvasTools compact />
         </ReactFlow>
       )}

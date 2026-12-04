@@ -13,6 +13,7 @@ import (
 func (s *Server) registerRuntimeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/studio/v1/agents/catalog", s.agentsCatalog)
 	mux.HandleFunc("POST /api/studio/v1/agents/catalog/refresh", s.agentsCatalog)
+	mux.HandleFunc("GET /api/studio/v1/agents/{type}/release", s.checkAgentRelease)
 	mux.HandleFunc("GET /api/studio/v1/agents/{type}/models", s.agentModels)
 	mux.HandleFunc("GET /api/studio/v1/background-services", s.listBackgroundServices)
 	mux.HandleFunc("POST /api/studio/v1/background-services", s.registerBackgroundService)

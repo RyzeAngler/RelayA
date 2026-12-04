@@ -47,7 +47,7 @@ func (app *codexApp) endpointLocked() *codexViewerEndpoint {
 	return app.viewer
 }
 
-func (registry *ConfiguredDriverRegistry) nativeTerminal(ctx context.Context, snapshot *inventory, target application.TerminalTarget) (application.TerminalCommand, error) {
+func (registry *DiscoveredDriverRegistry) nativeTerminal(ctx context.Context, snapshot *inventory, target application.TerminalTarget) (application.TerminalCommand, error) {
 	if target.Agent.AgentType != agentruntime.Codex {
 		return application.TerminalCommand{}, fmt.Errorf("%w: 此智能体提供实时执行记录", chatroom.ErrInvalidArgument)
 	}

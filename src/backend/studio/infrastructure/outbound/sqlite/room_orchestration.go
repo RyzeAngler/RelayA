@@ -11,7 +11,7 @@ import (
 	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
 )
 
-func newRoomSessionID() string { return "sess_" + uuid.NewString() }
+func newRoomSessionID() string { return uuid.NewString() }
 
 func (r *RoomsRepository) UpdateOrchestration(ctx context.Context, roomID, hostAgentID string, alwaysUseHost bool, maxHandoffHops int) (chatroom.Room, error) {
 	if maxHandoffHops < 0 || (alwaysUseHost && hostAgentID == "") {

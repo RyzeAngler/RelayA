@@ -2,7 +2,7 @@
 doc_type: public
 title: "开发快速开始"
 audience: developer
-last_verified_at: 2026-12-02
+last_verified_at: 2026-12-04
 source_of_truth:
   - "Makefile"
   - "src/frontend/vite.config.ts"
@@ -40,7 +40,7 @@ npm --prefix src/frontend run demo
 | 工具 | 版本 | 用途 |
 | --- | --- | --- |
 | Go | 1.26 或更高 | 构建 Hub、Studio、MCP 和运行后端测试 |
-| Node.js | 22 或更高 | 桌面打包；前端开发最低 20.19 |
+| Node.js | 建议 22.x（至少 22.12）或 24.x | 运行前端测试、构建前端和桌面包 |
 | npm | 随 Node.js | 安装前端和 Electron 依赖 |
 | Make | 较新版本 | 运行项目命令 |
 | Git | 较新版本 | 获取代码和管理分支 |
@@ -60,7 +60,7 @@ Windows 开发可以使用 PowerShell；需要执行 Make 目标时可使用 Git
 ## 2. 获取源码
 
 ```bash
-git clone <repository-url> Suxuan
+git clone --branch feat/multi-agent-studio https://github.com/RyzeAngler/RelayA.git Suxuan
 cd Suxuan
 ```
 
@@ -110,7 +110,7 @@ make backend \
 
 常用参数见 `make backend` 对应的 `suxuan-hub -h`，包括 `-peer`、`-peer-host`、`-discovery-group` 和 `-discovery-port`。
 
-本机工作台使用独立 Studio。在另一个终端运行：
+使用浏览器联调时，在另一个终端启动 Studio。使用下节 Electron 开发壳时可跳过此步。
 
 ```bash
 SUXUAN_STUDIO_API_TOKEN=studio-development-token make studio
@@ -118,7 +118,7 @@ SUXUAN_STUDIO_API_TOKEN=studio-development-token make studio
 
 Studio 默认使用 `var/studio.db`、`var/studio.sock` 和 `127.0.0.1:9091`。对应覆盖变量是 `SUXUAN_STUDIO_DB`、`SUXUAN_STUDIO_IPC`、`SUXUAN_STUDIO_HTTP`。Hub使用`SUXUAN_API_TOKEN`，Studio使用独立的`SUXUAN_STUDIO_API_TOKEN`。直接启动服务可设置对应环境变量，或用`-api-token-stdin`从私有stdin读取一行Token；不接受将Token放入argv的`-api-token`参数。Go服务读入后立即清除管理Token环境变量，Agent和后台服务启动器也会剔除这些凭据。
 
-项目可以是可访问的普通目录，也可以是 Git 仓库。所选 `codex`、`agy` 或 `dsh` 须已安装并完成原工具要求的认证。Studio 不安装 CLI 或代填 API Key。使用 Codex 时，Studio 会在 `$CODEX_HOME/config.toml`（默认 `~/.codex/config.toml`）注册所选项目为受信目录；`agy` 和 `dsh` 仅使用工作目录。在「智能体」页可查看服务启动时识别的安装路径和版本，安装或移除工具后可点击「重新扫描」。
+项目可以是可访问的普通目录，也可以是 Git 仓库。参与聊天的 CLI 须已安装、通过 Studio 的聊天协议探测，并完成该工具要求的认证。Studio 不安装 CLI 或代填 API Key。使用 Codex 时，Studio 会在 `$CODEX_HOME/config.toml`（默认 `~/.codex/config.toml`）注册所选项目为受信目录；`agy` 和 `dsh` 仅使用工作目录。在「智能体」页可查看服务启动时识别的安装路径和版本，安装或移除工具后可点击「重新扫描」。
 
 以下环境变量可在启动 Studio 前设置：
 
@@ -127,7 +127,7 @@ Studio 默认使用 `var/studio.db`、`var/studio.sock` 和 `127.0.0.1:9091`。�
 | `SUXUAN_STUDIO_THREAD_SOURCE` | 显式指定 Codex 原生线程来源标记；不保证原生 GUI 侧边栏可见 |
 | `SUXUAN_STUDIO_QUOTA_FILE` | 显式只读本机配额文件，格式见[第 10 节](#10-本机只读配额文件) |
 
-开发启动时可用 `SUXUAN_STUDIO_CODEX_PATH`、`SUXUAN_STUDIO_ANTIGRAVITY_PATH` 或 `SUXUAN_STUDIO_DEEPSEEK_PATH` 提供某个本机安装的绝对路径作为扫描提示。候选文件须通过对应协议探测，无效提示会继续查找服务的 PATH。执行使用扫描得到的活动安装。聊天室成员留空模型时沿用 CLI 原生默认值，显式选择只对该成员生效。
+开发启动时可用 `SUXUAN_ADAPTER_CODEX_PATH`、`SUXUAN_ADAPTER_ANTIGRAVITY_PATH`、`SUXUAN_ADAPTER_DEEPSEEK_HARNESS_PATH` 或 `SUXUAN_ADAPTER_CLAUDE_PATH` 提供某个本机安装的绝对路径作为扫描提示。候选文件须通过对应协议探测，无效提示会继续查找服务的 PATH。执行使用扫描得到的活动安装。聊天室成员留空模型时沿用 CLI 原生默认值，显式选择只对该成员生效。
 
 ## 5. 启动 React Desktop
 
@@ -140,7 +140,7 @@ VITE_SUXUAN_STUDIO_API_TOKEN=studio-development-token \
 npm run dev
 ```
 
-打开 <http://localhost:5173/>。Vite 将 `/api/studio/*` 代理到 Studio `127.0.0.1:9091`，其余 `/api/*` 代理到 Hub `127.0.0.1:9090`。两项前端 Token 必须分别匹配对应后端。省略 Make Token 变量时，默认是 `suxuan-development-token`。
+开发服务默认仅监听本机回环地址。打开 <http://localhost:5173/>。Vite 将 `/api/studio/*` 代理到 Studio `127.0.0.1:9091`，其余 `/api/*` 代理到 Hub `127.0.0.1:9090`。两项前端 Token 必须分别匹配对应后端。使用 Makefile 默认值时，Hub 对应 `suxuan-development-token`，Studio 对应 `suxuan-studio-development-token`。
 
 如果修改后端 HTTP 端口或前端 Origin，也要同步修改 Makefile 参数和 `src/frontend/vite.config.ts` 的 proxy target。
 
@@ -168,7 +168,7 @@ $env:SUXUAN_DEV_API_TOKEN = "hub-development-token"
 npm --prefix desktop run dev
 ```
 
-该配置让 Electron 连接第 4 节已启动的 Hub，`SUXUAN_DEV_API_TOKEN` 必须匹配它的 Token。Electron 同时会从桌面资源启动自己管理的 Studio，分配动态端口和独立随机 Token；该 Studio 与手动运行的 `9091` 服务分别运行。preload 提供的动态连接信息优先于 Vite 的 Studio Token。停止手动 Studio 后再用 Electron，可避免同时占用相同 `studio.db` 或 IPC 端点。
+该配置让 Electron 连接第 4 节已启动的 Hub，`SUXUAN_DEV_API_TOKEN` 必须匹配它的 Token。Electron 同时会从桌面资源启动自己管理的 Studio，分配动态端口和独立随机 Token；该 Studio 与手动运行的 `9091` 服务分别运行。preload 提供的动态连接信息优先于 Vite 的 Studio Token。在默认配置下，浏览器开发用的项目和会话位于 `var/studio.db`，Electron 开发壳使用桌面用户数据目录下的 `data/studio.db`。
 
 开发壳通过受限 IPC 打开原生目录选择器。正式包的页面由独立静态服务提供，Hub 或 Studio 启动失败时可在页面重试对应服务。
 
@@ -253,7 +253,7 @@ npm run build
 }
 ```
 
-这是文件格式示例，数值不是实际账户配额。要显示在三个 Agent 的摘要中，`provider` 使用 `codex`、`antigravity` 或 `deepseek-harness`；`pool_name` 非空，`remaining_percent` 必须为 `0..100`，未知 `reset_at` 为 `null`。可省略 `observed_at`，此时使用读取时间。在启动 Studio 的环境中设置：
+这是文件格式示例，数值不是实际账户配额。在用量摘要 API 中按智能体查看时，`provider` 填写对应驱动的 ID，例如 `codex`；`pool_name` 非空，`remaining_percent` 必须为 `0..100`，未知 `reset_at` 为 `null`。可省略 `observed_at`，此时使用读取时间。在启动 Studio 的环境中设置：
 
 ```bash
 SUXUAN_STUDIO_QUOTA_FILE=/absolute/path/quota.json \

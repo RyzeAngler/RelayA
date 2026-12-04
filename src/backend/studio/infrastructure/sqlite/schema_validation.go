@@ -5,19 +5,19 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
+	"maps"
 )
 
 // Compare every table/index DDL, including constraints and column defaults.
 // Merely checking column names would accept an incomplete or weakened schema.
-func referenceSchema(ctx context.Context) (_ map[string]string, err error) {
+func referenceSchema(ctx context.Context, ddl string) (_ map[string]string, err error) {
 	reference, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		return nil, fmt.Errorf("open studio reference schema: %w", err)
 	}
 	reference.SetMaxOpenConns(1)
 	defer func() { err = errors.Join(err, reference.Close()) }()
-	if _, err := reference.ExecContext(ctx, schema); err != nil {
+	if _, err := reference.ExecContext(ctx, ddl); err != nil {
 		return nil, fmt.Errorf("build studio reference schema: %w", err)
 	}
 	expected, err := schemaObjects(ctx, reference)
@@ -27,12 +27,28 @@ func referenceSchema(ctx context.Context) (_ map[string]string, err error) {
 	return expected, nil
 }
 
-type schemaQueryer interface {
-	QueryContext(context.Context, string, ...interface{}) (*sql.Rows, error)
+var errSessionMigration = errors.New("studio file-session metadata migration required")
+
+func validateSchema(ctx context.Context, actual map[string]string) error {
+	expected, err := referenceSchema(ctx, schema+sessionFilesSchema)
+	if err != nil {
+		return err
+	}
+	if !maps.Equal(actual, expected) {
+		old, err := referenceSchema(ctx, schema)
+		if err != nil {
+			return err
+		}
+		if maps.Equal(actual, old) {
+			return errSessionMigration
+		}
+		return ErrIncompatibleSchema
+	}
+	return nil
 }
 
-func schemaObjects(ctx context.Context, db schemaQueryer) (_ map[string]string, err error) {
-	rows, err := db.QueryContext(ctx, `SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name`)
+func schemaObjects(ctx context.Context, db *sql.DB) (_ map[string]string, err error) {
+	rows, err := db.QueryContext(ctx, `SELECT type, name, sql FROM sqlite_master WHERE name NOT GLOB 'sqlite_*' ORDER BY type, name`)
 	if err != nil {
 		return nil, err
 	}
@@ -44,11 +60,7 @@ func schemaObjects(ctx context.Context, db schemaQueryer) (_ map[string]string, 
 		if err := rows.Scan(&kind, &name, &ddl); err != nil {
 			return nil, err
 		}
-		result[kind+":"+name] = strings.Join(strings.Fields(ddl.String), " ")
-		if kind+":"+name == projectTable {
-			result[projectTable] = strings.ReplaceAll(result[projectTable], " ,", ",")
-			result[projectTable] = strings.Replace(result[projectTable], gitRepoColumn+")", gitRepoColumn+" )", 1)
-		}
+		result[kind+":"+name] = ddl.String
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

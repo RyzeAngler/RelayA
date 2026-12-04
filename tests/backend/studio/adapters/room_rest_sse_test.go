@@ -5,9 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -21,11 +24,12 @@ type frame struct {
 	Raw                     json.RawMessage `json:"raw_json"`
 }
 type message struct {
-	ID, Status string
-	Seq        int64
-	Sender     string  `json:"sender_agent_id"`
-	Body       string  `json:"content_markdown"`
-	Trace      []frame `json:"trace_steps"`
+	BodyUnavailable bool `json:"body_unavailable"`
+	ID, Status      string
+	Seq             int64
+	Sender          string  `json:"sender_agent_id"`
+	Body            string  `json:"content_markdown"`
+	Trace           []frame `json:"trace_steps"`
 }
 type agent struct {
 	ID      string
@@ -340,11 +344,50 @@ func TestReferenceRoomRESTSSEAndResume(t *testing.T) {
 		if index == 0 {
 			previous = saved
 			session = wire.Session
+			logical := api[struct {
+				Room struct {
+					Session string `json:"active_session_id"`
+				}
+			}](t, server, "GET", "/rooms/"+ch.id, nil, 200).Room.Session
+			canvasPath := "/rooms/" + ch.id + "/sessions/" + logical + "/canvas"
+			var before chatroom.Canvas
+			eventually(t, "final public canvas", 5*time.Second, func() bool {
+				plans := api[struct{ Plans []chatroom.ExecutionPlan }](t, server, "GET", "/rooms/"+ch.id+"/plans", nil, 200).Plans
+				if len(plans) != 1 || plans[0].Status != chatroom.PlanStatusCompleted {
+					return false
+				}
+				before = api[chatroom.Canvas](t, server, "GET", canvasPath, nil, 200)
+				return before.Revisions[plans[0].ID] == plans[0].Revision && len(before.Nodes) == 1 && before.Nodes[0].Status == chatroom.NodeStatusCompleted
+			})
 			server.stop(t)
+			// A durable SQL transition may precede the atomic file replacement.
+			// Restore a stale projection to exercise that crash window in a fresh process.
+			stale := chatroom.Canvas{SessionID: logical, Nodes: []chatroom.CanvasNode{}, Edges: []chatroom.CanvasEdge{}, Revisions: map[string]int64{}}
+			data, err := json.Marshal(stale)
+			check(t, err)
+			file := filepath.Join(lab.project, "docs", ".suxuan", logical, "dag.json")
+			check(t, os.WriteFile(file, data, 0600))
 			server = lab.start(t)
+			repaired := api[chatroom.Canvas](t, server, "GET", canvasPath, nil, 200)
+			if !reflect.DeepEqual(before, repaired) {
+				t.Fatalf("restart restored a different canvas: %+v", repaired)
+			}
+			disk, err := os.ReadFile(file)
+			check(t, err)
+			var graph chatroom.Canvas
+			check(t, json.Unmarshal(disk, &graph))
+			if !reflect.DeepEqual(before, graph) {
+				t.Fatal("stale dag.json persisted after recovery")
+			}
+
 			reread := result(t, server, ch, user.Seq, "completed")
-			if !reflect.DeepEqual(reread, saved) || memberState(t, server, ch, "idle").Session != session {
-				t.Fatal("reply or session not durable across restart")
+			if reread.ID != saved.ID || reread.Seq != saved.Seq || reread.Sender != saved.Sender || reread.Body != "" || !reread.BodyUnavailable || memberState(t, server, ch, "idle").Session != session {
+				t.Fatal("restart lost the execution identity, native binding or live-only status")
+			}
+			for _, event := range reread.Trace {
+				if event.Type == "text_delta" || event.Text != "" || event.Error != "" || len(event.Raw) > 0 {
+					t.Fatal("restart reconstructed an agent output from persisted trace records")
+				}
 			}
 		}
 	}

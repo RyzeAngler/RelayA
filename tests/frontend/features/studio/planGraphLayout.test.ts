@@ -60,7 +60,7 @@ it("preserves earlier placements as two pairs of rework nodes are appended", () 
   expect(after.placements.get("fix2")!.band).toBe(2);
 });
 
-it("uses full-width cards and side-routes long links on narrow canvases", () => {
+it("keeps 274px cards and side-routes long links on narrow canvases", () => {
   const nodes = [
     task("start"),
     task("amend", "start"),
@@ -71,7 +71,7 @@ it("uses full-width cards and side-routes long links on narrow canvases", () => 
     (node) => layout.placements.get(node.id)!,
   );
   expect(start.x).toBe(final.x);
-  expect(layout.cardWidth).toBeGreaterThan(340);
+  expect(layout.cardWidth).toBe(274);
   expect(start.y).toBeLessThan(amend.y);
   expect(amend.y).toBeLessThan(final.y);
   expect(routeDependency(start, final, layout.compact)).toMatchObject({

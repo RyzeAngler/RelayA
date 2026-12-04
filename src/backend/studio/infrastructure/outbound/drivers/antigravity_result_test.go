@@ -19,7 +19,7 @@ func TestAntigravityReportsDeniedActionWithoutAReply(t *testing.T) {
 			t.Fatal(err)
 		}
 		var reply strings.Builder
-		stream := turnStream{texts: map[string]string{}, emit: func(event agentruntime.NormalizedStreamEvent) error {
+		stream := turnStream{initialized: true, texts: map[string]string{}, emit: func(event agentruntime.NormalizedStreamEvent) error {
 			reply.WriteString(event.Text)
 			return nil
 		}}

@@ -27,7 +27,7 @@ it("keeps same-adapter members and their folds distinct even alongside custom an
     title: "核验",
     task: "检查项目入口",
     role: "verifier",
-    mode: "read_only",
+
     status: "pending",
     depends_on: [],
     input_files: [],
@@ -71,12 +71,16 @@ it("keeps same-adapter members and their folds distinct even alongside custom an
     expect(
       cards
         .slice(0, 2)
-        .every((card) => card.querySelector(".plan-agent-icon .lucide-bot")),
+        .every((card) =>
+          card.querySelector("svg.plan-agent-icon[data-brand='codex']"),
+        ),
     ).toBe(true);
     expect(
       cards
         .slice(2)
-        .every((card) => card.querySelector(".plan-agent-icon .lucide-cpu")),
+        .every((card) =>
+          card.querySelector("svg.plan-agent-icon[data-brand='generic']"),
+        ),
     ).toBe(true);
     const inputs = cards.map(
       (card) =>

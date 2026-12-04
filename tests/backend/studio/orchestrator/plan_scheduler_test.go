@@ -2,6 +2,7 @@ package orchestrator_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -17,6 +18,21 @@ import (
 	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
 	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/planfiles"
 )
+
+// Load the previously shipped room layout. The legacy regressions below require
+// flat paths and YAML verdicts from the original native prompt.
+func legacyPlanRoom(t *testing.T, f *fixture) {
+	t.Helper()
+	db, err := sql.Open("sqlite", f.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	f.room.ActiveSessionID = "sess_" + f.room.ActiveSessionID
+	if _, err := db.Exec("UPDATE rooms SET active_session_id=? WHERE id=?", f.room.ActiveSessionID, f.room.ID); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func planReply(emit func(agentruntime.NormalizedStreamEvent) error, nativeID, verdict string) error {
 	return emitAll(emit, agentruntime.NormalizedStreamEvent{Type: agentruntime.SessionStarted, ProviderSessionID: nativeID},
@@ -34,7 +50,7 @@ func newDraft(t *testing.T, f *fixture, nodes []chatroom.PlanNode) chatroom.Exec
 }
 
 func nodeFor(f *fixture, id string, agentIndex int) chatroom.PlanNode {
-	return chatroom.PlanNode{ID: id, Title: id, AgentID: f.agents[agentIndex].ID, Role: "analyst", Mode: chatroom.ModeReadOnly, Task: "Check " + id, Status: chatroom.NodeStatusPending, OutputFile: path.Join("docs", ".suxuan", f.room.ActiveSessionID, id+".md")}
+	return chatroom.PlanNode{ID: id, Title: id, AgentID: f.agents[agentIndex].ID, Role: "analyst", Task: "Check " + id, Status: chatroom.NodeStatusPending, OutputFile: path.Join("docs", ".suxuan", f.room.ActiveSessionID, id+".md")}
 }
 
 func awaitPlan(t *testing.T, f *fixture, id string, status chatroom.PlanStatus) chatroom.ExecutionPlan {
@@ -71,6 +87,7 @@ func TestPlanReworkReusesNativeSessionsAndRewiresDownstream(t *testing.T) {
 		}}
 	}
 	f := prepare(t, driver(agentruntime.Codex, "done", "done", "done"), driver(agentruntime.Antigravity, "needs_fix", "pass"))
+	legacyPlanRoom(t, f)
 	// The existing Antigravity member has already run a chat turn before Studio learned the protocol.
 	existing := f.agents[1]
 	existing.ProviderSessionID = "native-antigravity"
@@ -102,7 +119,7 @@ func TestPlanReworkReusesNativeSessionsAndRewiresDownstream(t *testing.T) {
 	}
 	for index := range 5 {
 		r := <-requests
-		if !r.NoFileEditHint || strings.Contains(r.Prompt, "[Suxuan Studio Protocol") != (index < 2) || (r.ProviderSessionID == "") != (index == 0) || strings.Contains(r.Prompt, "keep native binding") != (index < 2) {
+		if r.NoFileEditHint || strings.Contains(r.Prompt, "[Suxuan Studio Protocol") != (index < 2) || (r.ProviderSessionID == "") != (index == 0) || strings.Contains(r.Prompt, "keep native binding") != (index < 2) {
 			t.Fatalf("wrong native session or task card on turn %d: %+v", index, r)
 		}
 	}
@@ -134,6 +151,7 @@ func TestBlockedNodeCanRetryWithInstructionsAndFreshArtifact(t *testing.T) {
 		return planReply(emit, "native", "done")
 	}}
 	f := prepareDirectory(t, observer{}, false, driver)
+	legacyPlanRoom(t, f)
 	scheduler := application.NewPlanScheduler(f.plans, f.o, planfiles.Store{})
 	node := nodeFor(f, "inspect", 0)
 	plan := newDraft(t, f, []chatroom.PlanNode{node})
@@ -157,34 +175,90 @@ func TestBlockedNodeCanRetryWithInstructionsAndFreshArtifact(t *testing.T) {
 	}
 }
 
-func TestWorkspaceLockReadersAndCanceledWriter(t *testing.T) {
+func TestWorkspaceLockSerializesSameProjectAndAllowsOtherProjects(t *testing.T) {
 	lock := application.NewWorkspaceLock()
 	root := t.TempDir()
-	read := func() func() {
-		release, err := lock.Acquire(t.Context(), root, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return release
-	}
-	first, second := read(), read()
-	first()
-	first()
-	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
-	defer cancel()
-	if _, err := lock.Acquire(ctx, root, true); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("writer entered active read: %v", err)
-	}
-	second()
-	release, err := lock.Acquire(t.Context(), root, true)
+	release, err := lock.AcquirePlan(t.Context(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer release()
-	ctx2, cancel2 := context.WithTimeout(t.Context(), 25*time.Millisecond)
-	defer cancel2()
-	if _, err := lock.Acquire(ctx2, root, false); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("reader entered active write: %v", err)
+	second, err := lock.AcquirePlan(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second()
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
+	defer cancel()
+	if _, err := lock.AcquirePlan(ctx, root); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("second turn entered a busy project: %v", err)
+	}
+	release()
+	release()
+	next, err := lock.AcquirePlan(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next()
+}
+
+func TestWorkspaceLockSeparatesChatAndPlanTurns(t *testing.T) {
+	lock := application.NewWorkspaceLock()
+	root := t.TempDir()
+	firstChat, err := lock.AcquireChat(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondChat, err := lock.AcquireChat(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondChat()
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
+	defer cancel()
+	if _, err := lock.AcquirePlan(ctx, root); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("plan entered during chat: %v", err)
+	}
+	firstChat()
+	finish, err := lock.AcquirePlan(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer finish()
+	ctx, cancel = context.WithTimeout(t.Context(), 25*time.Millisecond)
+	defer cancel()
+	if _, err := lock.AcquireChat(ctx, root); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("chat entered during plan: %v", err)
+	}
+}
+
+func TestVerifierFinalBlockedReplyPausesDownstreamAfterPassDraft(t *testing.T) {
+	var artifactPath string
+	driver := &fakeDriver{kind: agentruntime.Codex, run: func(_ context.Context, req agentruntime.TurnRequest, emit func(agentruntime.NormalizedStreamEvent) error) error {
+		err := os.WriteFile(filepath.Join(req.WorkingDir, artifactPath), []byte("---\nverdict: pass\n---\nintermediate draft"), 0600)
+		if err != nil {
+			return err
+		}
+		return planReply(emit, "reviewer", "blocked")
+	}}
+	f := prepare(t, driver)
+	legacyPlanRoom(t, f)
+	review, downstream := nodeFor(f, "review", 0), nodeFor(f, "next", 0)
+	review.Role = "verifier"
+	artifactPath = review.OutputFile
+	downstream.DependsOn = []string{review.ID}
+	plan := newDraft(t, f, []chatroom.PlanNode{review, downstream})
+	store := planfiles.Store{}
+	scheduler := application.NewPlanScheduler(f.plans, f.o, store)
+	if _, err := scheduler.Confirm(t.Context(), f.room.ID, plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	plan = awaitPlan(t, f, plan.ID, chatroom.PlanStatusPaused)
+	if plan.Nodes[0].Status != chatroom.NodeStatusBlocked || plan.Nodes[0].Verdict != chatroom.VerdictBlocked || plan.Nodes[1].Status != chatroom.NodeStatusPending || plan.Nodes[1].MessageID != "" {
+		t.Fatalf("verdict or downstream state: %+v", plan.Nodes)
+	}
+	saved, err := store.ReadPlanArtifact(f.root, plan, review.ID)
+	if err != nil || !strings.Contains(saved, "verdict: blocked") || !strings.Contains(saved, "fixture findings") || strings.Contains(saved, "intermediate draft") {
+		t.Fatalf("saved artifact: %q, %v", saved, err)
 	}
 }
 
@@ -222,6 +296,7 @@ func TestCancelPlanOnlyStopsItsOwnJobs(t *testing.T) {
 		return planReply(emit, "native", "done")
 	}}
 	f := prepare(t, driver)
+	legacyPlanRoom(t, f)
 	scheduler := application.NewPlanScheduler(f.plans, f.o, planfiles.Store{})
 	first := newDraft(t, f, []chatroom.PlanNode{nodeFor(f, "slow", 0)})
 	second := newDraft(t, f, []chatroom.PlanNode{nodeFor(f, "queued", 0)})

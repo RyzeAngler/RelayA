@@ -16,8 +16,10 @@ export function ConsensusPanel({ projectID }: { projectID: string }) {
   const consensus = useQuery(studioQueries.consensus(projectID));
   const [editor, setEditor] = useState<ConsensusItem | "new" | null>(null);
   const [deleting, setDeleting] = useState<ConsensusItem | null>(null);
-  const remove = useStudioMutation(studioApi.deleteConsensus, () =>
-    setDeleting(null),
+  const remove = useStudioMutation(
+    [["studio", "consensus", projectID]],
+    studioApi.deleteConsensus,
+    () => setDeleting(null),
   );
   const labels = {
     goal: "项目目标",
@@ -91,8 +93,7 @@ export function ConsensusPanel({ projectID }: { projectID: string }) {
       )}
       <Confirm
         open={Boolean(deleting)}
-        title="删除共识？"
-        description={deleting?.title ?? ""}
+        title={`删除共识「${deleting?.title ?? ""}」？`}
         confirmLabel="删除共识"
         danger
         busy={remove.isPending}

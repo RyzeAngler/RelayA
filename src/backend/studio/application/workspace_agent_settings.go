@@ -64,33 +64,22 @@ func (s *WorkspaceService) validateRoomAgentSettings(ctx context.Context, agent 
 	if strings.TrimSpace(agent.DisplayName) == "" {
 		return fmt.Errorf("%w: display name is required", chatroom.ErrInvalidArgument)
 	}
-	if _, builtin := agentruntime.AgentInfo(agent.AgentType); !builtin {
-		if !agent.FastMode && agent.ReasoningEffort == "" {
-			return nil
-		}
-		driver, err := s.turns.config.Drivers.Lookup(agent.AgentType)
-		if err != nil {
-			return err
-		}
-		provider, ok := driver.(interface {
-			Models(context.Context, bool) (agentruntime.ModelCatalog, error)
-		})
-		if !ok {
-			return fmt.Errorf("%w: adapter has no model catalog", chatroom.ErrInvalidArgument)
-		}
-		catalog, err := provider.Models(ctx, false)
-		if err != nil {
-			return err
-		}
-		return validateModelOptions(catalog, agent)
-	}
-	if agent.AgentType != agentruntime.Codex && agent.FastMode {
-		return fmt.Errorf("%w: fast override is not exposed by this driver", chatroom.ErrInvalidArgument)
-	}
-	if validReasoningEffort(agent.AgentType, agent.ReasoningEffort) {
+	if !agent.FastMode && agent.ReasoningEffort == "" && agent.ModelName == "" {
 		return nil
 	}
-	return fmt.Errorf("%w: unsupported reasoning effort %q", chatroom.ErrInvalidArgument, agent.ReasoningEffort)
+	driver, err := s.turns.config.Drivers.Lookup(agent.AgentType)
+	if err != nil {
+		return err
+	}
+	provider, ok := driver.(ModelSettingsProvider)
+	if !ok {
+		return fmt.Errorf("%w: adapter does not expose model overrides", chatroom.ErrInvalidArgument)
+	}
+	catalog, err := provider.ModelSettingsCatalog(ctx)
+	if err != nil {
+		return err
+	}
+	return validateModelOptions(catalog, agent)
 }
 
 func validateModelOptions(catalog agentruntime.ModelCatalog, agent chatroom.RoomAgent) error {
@@ -116,20 +105,4 @@ func validateModelOptions(catalog agentruntime.ModelCatalog, agent chatroom.Room
 		return fmt.Errorf("%w: unsupported reasoning effort %q", chatroom.ErrInvalidArgument, agent.ReasoningEffort)
 	}
 	return nil
-}
-
-func validReasoningEffort(kind agentruntime.AgentType, effort string) bool {
-	if effort == "" {
-		return true
-	}
-	switch kind {
-	case agentruntime.Codex:
-		return slices.Contains([]string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}, effort)
-	case agentruntime.Antigravity:
-		return slices.Contains([]string{"low", "medium", "high", "xhigh", "max"}, effort)
-	case agentruntime.DeepSeekHarness:
-		return slices.Contains([]string{"off", "low", "high", "max"}, effort)
-	default:
-		return false
-	}
 }

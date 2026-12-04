@@ -14,7 +14,7 @@ const delivered: PlanNode = {
   id: "verify",
   title: "核验",
   role: "verifier",
-  mode: "read_only",
+
   agent_id: "checker",
   task: "对照源码核验",
   depends_on: [],
@@ -113,4 +113,27 @@ describe("plan artifact ownership", () => {
       body: "核验\n---\n原文",
     });
   });
+});
+
+it("resolves each file in a multi-file handoff and separates its verified revision in the preview cache", () => {
+  const deliveries = ["方案.md", "契约.json"].map((name, i) => ({
+    path: "docs/.suxuan/session/codex/" + name,
+    sha256: String(i),
+    bytes: 10,
+  }));
+  const producer = {
+    ...previous,
+    nodes: [{ ...delivered, output_file: deliveries[0].path, deliveries }],
+  };
+  const index = indexPlanArtifacts(current, [producer]);
+  const first = index.get(deliveries[0].path)!;
+  const second = index.get(deliveries[1].path)!;
+  expect(first.path).toBe(deliveries[0].path);
+  expect(second.path).toBe(deliveries[1].path);
+  expect(planArtifactQuery(first).queryKey).not.toEqual(
+    planArtifactQuery(second).queryKey,
+  );
+  expect(
+    planArtifactQuery({ ...second, sha256: "changed" }).queryKey,
+  ).not.toEqual(planArtifactQuery(second).queryKey);
 });

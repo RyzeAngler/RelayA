@@ -1,17 +1,20 @@
+import { SharedMemory } from "./SharedMemory";
+import { fileSession } from "../../api/studioMemory";
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { formatErrorMessage } from "../../api/queries";
 import { studioApi } from "../../api/studioApi";
 import { studioQueries, useStudioMutation } from "../../api/studioQueries";
-import { formatErrorMessage } from "../../api/queries";
-import { Button, CopyButton, Modal } from "../../components/ui";
-import type {
-  RoomAgent,
-  RoomAgentSettings,
-  RoomDetail,
-  StudioAgentType,
+import { QueryError } from "../../components/ui";
+import {
+  supportsStudio,
+  type RoomAgent,
+  type RoomAgentSettings,
+  type RoomDetail,
 } from "../../types/studio";
-import { supportsStudio } from "../../types/studio";
+import { AgentIcon } from "./AgentIcon";
 import { AgentModelControls } from "./AgentModelControls";
+import { WorkspaceDialog } from "./WorkspaceDialog";
 
 export function SessionConfigDrawer({
   detail,
@@ -20,208 +23,170 @@ export function SessionConfigDrawer({
   detail: RoomDetail;
   close: () => void;
 }) {
-  const [confirmSession, setConfirmSession] = useState(false);
-  const reset = useStudioMutation(
-    () => studioApi.newRoomSession(detail.room),
-    close,
+  const catalog = useQuery(studioQueries.catalog());
+  const candidates = catalog.data?.agents.filter(supportsStudio) ?? [];
+  const available = candidates.filter(
+    (item) =>
+      item.available &&
+      !detail.agents.some((agent) => agent.agent_type === item.agent_type),
   );
-  const sources = useQuery(studioQueries.catalog());
-  const [provider, setProvider] = useState<StudioAgentType | "">("");
+  const [provider, setProvider] = useState("");
+  const selected =
+    available.find((item) => item.agent_type === provider) ?? available[0];
   const add = useStudioMutation(
+    [
+      ["studio", "room", detail.room.id],
+      ["studio", "rooms", detail.room.project_id],
+    ],
     studioApi.addAgent.bind(null, detail.room.id),
     () => setProvider(""),
   );
-  const candidates = sources.data?.agents.filter(supportsStudio);
-  const selected = candidates?.find(
-    (item) => item.agent_type === provider && item.available,
-  );
   return (
-    <Modal open title="会话配置" onClose={close} className="v3-config-drawer">
-      <section>
-        <h3>聊天会话</h3>
-        {confirmSession ? (
-          <>
-            <p>
-              开始新聊天将切换当前对话和工作目录，各成员会开启新的原生会话。
-            </p>
-            <Button busy={reset.isPending} onClick={() => reset.mutate()}>
-              确认开始新聊天
-            </Button>
-            <Button
-              disabled={reset.isPending}
-              onClick={() => setConfirmSession(false)}
-            >
-              返回
-            </Button>
-          </>
-        ) : (
-          <Button onClick={() => setConfirmSession(true)}>开始新聊天</Button>
+    <WorkspaceDialog
+      title="会话配置"
+      drawer
+      className="studio-config-drawer"
+      onClose={close}
+    >
+      <div id="configBody">
+        {fileSession(detail.room.active_session_id) && (
+          <SharedMemory
+            key={detail.room.active_session_id}
+            room={detail.room}
+          />
         )}
-        {reset.isError && <p role="alert">{formatErrorMessage(reset.error)}</p>}
-      </section>
-      <h3>成员</h3>
-      {detail.agents.map((agent) => (
-        <MemberSettings
-          key={agent.id}
-          agent={agent}
-          available={candidates?.some(
-            (entry) => entry.agent_type === agent.agent_type && entry.available,
-          )}
-        />
-      ))}
-      <div className="v3-config-add">
-        <select
-          aria-label="添加成员"
-          value={provider}
-          onChange={(event) => {
-            setProvider(
-              candidates?.find((item) => item.agent_type === event.target.value)
-                ?.agent_type ?? "",
-            );
-          }}
-        >
-          <option value="">选择智能体</option>
-          {candidates
-            ?.filter(
-              (item) =>
-                item.available &&
-                !detail.agents.some(
-                  (agent) => agent.agent_type === item.agent_type,
-                ),
-            )
-            .map((item) => (
-              <option key={item.agent_type} value={item.agent_type}>
-                {item.source && item.source !== "builtin"
-                  ? `${item.display_name}（外置插件）`
-                  : item.display_name}
+        {detail.agents.map((agent) => (
+          <MemberSettings
+            key={agent.id}
+            projectID={detail.room.project_id}
+            agent={agent}
+            canRemove={detail.agents.length > 1}
+            available={candidates.some(
+              (item) => item.agent_type === agent.agent_type && item.available,
+            )}
+          />
+        ))}
+        <div className="config-add-member">
+          <select
+            className="select"
+            id="cfgAddSel"
+            aria-label="添加成员"
+            value={selected?.agent_type ?? ""}
+            onChange={(event) => setProvider(event.target.value)}
+          >
+            {!available.length && (
+              <option value="">
+                {catalog.isSuccess ? "全部成员已加入" : ""}
+              </option>
+            )}
+            {available.map((item) => (
+              <option value={item.agent_type} key={item.agent_type}>
+                {item.display_name}
               </option>
             ))}
-        </select>
-        <Button
-          className="compact"
-          busy={add.isPending}
-          disabled={!selected}
-          onClick={() => {
-            if (selected)
-              add.mutate({
-                agent_type: selected.agent_type,
-                display_name: selected.display_name,
-                model_name: "",
-              });
-          }}
-        >
-          添加成员
-        </Button>
-      </div>
-      {sources.isError && (
-        <div role="alert">
-          {formatErrorMessage(sources.error)}{" "}
-          <button type="button" onClick={() => void sources.refetch()}>
-            重试
+          </select>
+          <button
+            type="button"
+            className="btn-primary"
+            id="btnCfgAdd"
+            disabled={!selected || add.isPending}
+            onClick={() => {
+              if (selected)
+                add.mutate({
+                  agent_type: selected.agent_type,
+                  display_name: selected.display_name,
+                  model_name: "",
+                });
+            }}
+          >
+            添加成员
           </button>
         </div>
-      )}
-      {add.isError && <p role="alert">{formatErrorMessage(add.error)}</p>}
-    </Modal>
+        {catalog.isError && (
+          <QueryError
+            error={catalog.error}
+            retry={() => void catalog.refetch()}
+          />
+        )}
+        {add.isError && <p role="alert">{formatErrorMessage(add.error)}</p>}
+      </div>
+    </WorkspaceDialog>
   );
 }
 
 function MemberSettings({
   agent,
+  projectID,
   available,
+  canRemove,
 }: {
   agent: RoomAgent;
-  available?: boolean;
+  projectID: string;
+  available: boolean;
+  canRemove: boolean;
 }) {
-  const [draft, setDraft] = useState<RoomAgentSettings>({
+  const client = useQueryClient();
+  const save = useStudioMutation(
+    [],
+    studioApi.patchRoomAgent.bind(null, agent.id),
+    (updated) => {
+      client.setQueryData(
+        studioQueries.room(agent.room_id).queryKey,
+        (detail) =>
+          detail && {
+            ...detail,
+            agents: detail.agents.map((member) =>
+              member.id === updated.id ? updated : member,
+            ),
+          },
+      );
+    },
+  );
+  const remove = useStudioMutation(
+    [
+      ["studio", "room", agent.room_id],
+      ["studio", "rooms", projectID],
+    ],
+    () => studioApi.removeAgent(agent.room_id, agent.id),
+  );
+  const busy =
+    ["running", "stopping", "tui_attached"].includes(agent.turn_status) ||
+    remove.isPending ||
+    save.isPending;
+  const settings: RoomAgentSettings = {
     model_name: agent.model_name,
     reasoning_effort: agent.reasoning_effort ?? "",
     fast_mode: agent.fast_mode ?? false,
-  });
-  const save = useStudioMutation(
-    studioApi.patchRoomAgent.bind(null, agent.id),
-    (updated) =>
-      setDraft({
-        model_name: updated.model_name,
-        reasoning_effort: updated.reasoning_effort ?? "",
-        fast_mode: updated.fast_mode ?? false,
-      }),
-  );
-  const remove = useStudioMutation(() =>
-    studioApi.removeAgent(agent.room_id, agent.id),
-  );
-  const [confirm, setConfirm] = useState(false);
-  const busy = ["running", "stopping", "tui_attached"].includes(
-    agent.turn_status,
-  );
-  const dirty =
-    draft.model_name !== agent.model_name ||
-    draft.reasoning_effort !== (agent.reasoning_effort ?? "") ||
-    draft.fast_mode !== (agent.fast_mode ?? false);
+  };
   return (
     <section
-      className="surface v3-agent-option"
+      className="card-25d member-settings-card"
       aria-label={agent.display_name}
     >
-      <h3>{agent.display_name}</h3>
-      {available === false && (
-        <p role="status">该成员当前不可用。历史会话已保留。</p>
-      )}
-      {available && (
+      <div className="member-settings-head">
+        <strong>
+          <AgentIcon type={agent.agent_type} size={18} />
+          {agent.display_name}
+        </strong>
+        <button
+          type="button"
+          className="chip-btn"
+          disabled={!canRemove || busy}
+          onClick={() => remove.mutate()}
+        >
+          移除
+        </button>
+      </div>
+      {available ? (
         <AgentModelControls
           provider={agent.agent_type}
-          value={draft}
-          change={setDraft}
-          disabled={busy || save.isPending}
-        />
-      )}
-      <div className="v3-session-id">
-        <span>Session ID</span>
-        {agent.provider_session_id ? (
-          <>
-            <code>{agent.provider_session_id}</code>
-            <CopyButton
-              value={agent.provider_session_id}
-              label="复制 Session ID"
-            />
-          </>
-        ) : (
-          <span className="muted">尚未建立</span>
-        )}
-      </div>
-      <div className="button-row">
-        <Button
-          className="compact"
-          disabled={
-            busy ||
-            !available ||
-            !dirty ||
-            Boolean(draft.model_name && !draft.model_name.trim())
-          }
-          busy={save.isPending}
-          onClick={() => save.mutate(draft)}
-        >
-          保存配置
-        </Button>
-        <Button
-          className="compact"
-          variant={confirm ? "danger" : "ghost"}
+          value={settings}
+          change={save.mutate}
           disabled={busy}
-          busy={remove.isPending}
-          onClick={() => (confirm ? remove.mutate() : setConfirm(true))}
-        >
-          {confirm ? "确认移除" : "移除成员"}
-        </Button>
-        {confirm && (
-          <Button
-            className="compact"
-            variant="ghost"
-            onClick={() => setConfirm(false)}
-          >
-            取消
-          </Button>
-        )}
-      </div>
+        />
+      ) : (
+        <span className="muted">{agent.model_name}</span>
+      )}
       {(save.isError || remove.isError) && (
         <p role="alert">{formatErrorMessage(save.error ?? remove.error)}</p>
       )}

@@ -23,7 +23,7 @@ function dependencyLevels(nodes: DependencyNode[]) {
     const level = levels.get(id);
     if (level !== undefined) return level;
     const node = byId.get(id);
-    // An unsaved draft may temporarily contain a cycle while its dependencies are edited.
+    // Ignore a missing or cyclic dependency when computing display depth.
     if (!node || visiting.has(id)) return -1;
     visiting.add(id);
     let depth = 0;
@@ -50,9 +50,12 @@ export function layoutPlanNodes(
   const compact = canvasWidth < 570;
   const columns = compact ? 1 : 2;
   const gutter = compact ? 16 : 24;
-  const columnGap = 48;
-  const cardWidth = Math.floor(
-    (canvasWidth - gutter * 2 - columnGap * (columns - 1)) / columns,
+  const columnGap = 36;
+  const cardWidth = Math.min(
+    274,
+    Math.floor(
+      (canvasWidth - gutter * 2 - columnGap * (columns - 1)) / columns,
+    ),
   );
   const ranks = dependencyLevels(nodes);
   const bands: string[][][] = [];

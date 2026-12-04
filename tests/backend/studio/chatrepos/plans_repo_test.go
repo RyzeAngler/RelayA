@@ -15,7 +15,7 @@ func TestPlansCommitSourceOnceAndRejectStaleUpdates(t *testing.T) {
 	must(t, err)
 	source := chatroom.RoomMessage{RoomID: f.room.ID, SenderKind: "user", ContentMarkdown: "Analyze project"}
 	draft := chatroom.ExecutionPlan{RoomID: f.room.ID, SessionID: f.room.ActiveSessionID, ClientSubmissionID: "submission", Status: chatroom.PlanStatusDraft, Nodes: []chatroom.PlanNode{
-		{ID: "analyze", Title: "Analyze", Role: "analyst", Task: "Inspect source", AgentID: f.agent.ID, Mode: chatroom.ModeReadOnly, OutputFile: "docs/.suxuan/" + f.room.ActiveSessionID + "/analysis.md", Status: chatroom.NodeStatusPending},
+		{ID: "analyze", Title: "Analyze", Role: "analyst", Task: "Inspect source", AgentID: f.agent.ID, OutputFile: "docs/.suxuan/" + f.room.ActiveSessionID + "/analysis.md", Status: chatroom.NodeStatusPending},
 	}}
 	first, err := plans.CreatePlan(ctx, draft, source, "")
 	must(t, err)
@@ -82,7 +82,7 @@ func TestTemporaryPlannerMustRemainARoomMemberAtCommit(t *testing.T) {
 	must(t, err)
 	source := chatroom.RoomMessage{RoomID: f.room.ID, SenderKind: "user", ContentMarkdown: "安排分工"}
 	draft := chatroom.ExecutionPlan{RoomID: f.room.ID, SessionID: f.room.ActiveSessionID, ClientSubmissionID: "one-off", Status: chatroom.PlanStatusDraft, CreatedByHost: true, Nodes: []chatroom.PlanNode{
-		{ID: "analyze", Title: "Analyze", Role: "analyst", Task: "Inspect source", AgentID: f.agent.ID, Mode: chatroom.ModeReadOnly, OutputFile: "docs/.suxuan/" + f.room.ActiveSessionID + "/analysis.md", Status: chatroom.NodeStatusPending},
+		{ID: "analyze", Title: "Analyze", Role: "analyst", Task: "Inspect source", AgentID: f.agent.ID, OutputFile: "docs/.suxuan/" + f.room.ActiveSessionID + "/analysis.md", Status: chatroom.NodeStatusPending},
 	}}
 	_, err = plans.CreatePlan(t.Context(), draft, source, "departed-member")
 	if !errors.Is(err, chatroom.ErrConflict) {
@@ -136,7 +136,7 @@ func TestRestartBetweenNodeTransitionsLeavesActionablePlan(t *testing.T) {
 	must(t, err)
 	for _, status := range []chatroom.NodeStatus{chatroom.NodeStatusPending, chatroom.NodeStatusCompleted} {
 		draft := chatroom.ExecutionPlan{RoomID: f.room.ID, SessionID: f.room.ActiveSessionID, ClientSubmissionID: string(status), Status: chatroom.PlanStatusRunning, Nodes: []chatroom.PlanNode{
-			{ID: "analysis", Title: "Inspect", Task: "Analyze", AgentID: f.agent.ID, Role: "analyst", Mode: chatroom.ModeReadOnly, OutputFile: "docs/.suxuan/" + f.room.ActiveSessionID + "/" + string(status) + ".md", Status: status},
+			{ID: "analysis", Title: "Inspect", Task: "Analyze", AgentID: f.agent.ID, Role: "analyst", OutputFile: "docs/.suxuan/" + f.room.ActiveSessionID + "/" + string(status) + ".md", Status: status},
 		}}
 		saved, err := plans.CreatePlan(ctx, draft, chatroom.RoomMessage{RoomID: f.room.ID, SenderKind: "user", ContentMarkdown: "Analyze"}, "")
 		must(t, err)

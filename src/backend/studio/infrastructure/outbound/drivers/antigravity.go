@@ -23,6 +23,12 @@ func NewAntigravity(config CommandConfig) (*AntigravityDriver, error) {
 	return &AntigravityDriver{config: normalized}, nil
 }
 
+func antigravityEfforts() []string { return []string{"low", "medium", "high", "xhigh", "max"} }
+
+func (*AntigravityDriver) ModelSettingsCatalog(ctx context.Context) (agentruntime.ModelCatalog, error) {
+	return agentruntime.ModelCatalog{CustomAllowed: true, ReasoningEfforts: antigravityEfforts()}, ctx.Err()
+}
+
 func (*AntigravityDriver) AgentType() agentruntime.AgentType { return agentruntime.Antigravity }
 
 func (d *AntigravityDriver) RunTurn(ctx context.Context, request agentruntime.TurnRequest, emit func(agentruntime.NormalizedStreamEvent) error) error {
@@ -112,15 +118,45 @@ func parseAntigravity(raw json.RawMessage, stream *turnStream) error {
 	}
 	switch event.Event {
 	case "init":
+		stream.initialized = event.ConversationID != ""
 		if event.ConversationID == "" {
 			return errors.New("Antigravity init is missing conversation_id")
 		}
 	case "step_update":
 		return publishAntigravityStep(event.Step, raw, stream)
 	case "result":
+		if !stream.initialized && event.Result.Status != "ERROR" && event.Result.Status != "INVALID" {
+			return fmt.Errorf("%w: Antigravity result before init", agentruntime.ErrUnconfirmed)
+		}
 		stream.terminalRaw = raw
+		stream.terminal = true
 		if event.Result.Status != "SUCCESS" {
-			return fmt.Errorf("Antigravity turn failed (%s): %s", event.Result.Status, event.Result.Error)
+			stream.terminalErr = fmt.Errorf("Antigravity turn failed (%s): %s", event.Result.Status, event.Result.Error)
+			switch event.Result.Status {
+			case "WAITING":
+				stream.terminalErr = errors.Join(agentruntime.ErrAwaitingInput, stream.terminalErr)
+			case "CANCELED":
+				stream.terminalErr = context.Canceled
+			case "INTERRUPTED":
+				stream.terminalErr = errors.Join(agentruntime.ErrInterrupted, stream.terminalErr)
+			case "ERROR":
+				// agy 1.5.24 emits ERROR with the literal "interrupted" on SIGTERM.
+				var message string
+				if json.Unmarshal(event.Result.Error, &message) == nil && message == "interrupted" {
+					stream.terminalErr = errors.Join(agentruntime.ErrInterrupted, stream.terminalErr)
+				}
+			case "INVALID":
+			default:
+				stream.terminalErr = errors.Join(agentruntime.ErrUnconfirmed, stream.terminalErr)
+			}
+			return nil
+		}
+		stream.finalText = event.Result.Response
+		for _, denial := range event.Result.DeniedActions {
+			name := cmp.Or(denial.DisplayName, denial.Action, "工具")
+			if err := stream.publish(agentruntime.NormalizedStreamEvent{Type: agentruntime.ToolStep, CapabilityKind: "runtime", Name: name + " 操作被拒绝"}); err != nil {
+				return err
+			}
 		}
 		if denied := event.Result.DeniedActions; len(denied) > 0 && strings.TrimSpace(event.Result.Response) == "" && strings.TrimSpace(stream.texts["agy_response"]) == "" {
 			name := cmp.Or(strings.TrimSpace(denied[0].DisplayName), strings.TrimSpace(denied[0].Action), "工具")
@@ -163,7 +199,9 @@ func publishAntigravityResult(response string, raw json.RawMessage, stream *turn
 			suffix := strings.TrimPrefix(strings.TrimSpace(response), strings.TrimSpace(previous))
 			return stream.publishText("agy_response", suffix, false, raw)
 		}
-		return errors.New("Antigravity result disagrees with streamed response")
+		// A final response may replace progress text entirely. It is carried
+		// by Completed.FinalText without appending the same text to the stream.
+		return nil
 	}
 	return stream.publishText("agy_response", response, true, raw)
 }

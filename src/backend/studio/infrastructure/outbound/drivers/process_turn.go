@@ -15,9 +15,11 @@ import (
 )
 
 type turnStream struct {
+	initialized bool
 	sessionID   string
 	seenSession bool
 	terminal    bool
+	finalText   string
 	terminalRaw json.RawMessage
 	terminalErr error // A provider-reported failure in a well-formed terminal frame.
 	nativeHint  string
@@ -65,36 +67,42 @@ func runStructuredTurn(ctx context.Context, request agentruntime.TurnRequest, co
 		sessionID: request.ProviderSessionID, nativeHint: nativeHint,
 		texts: make(map[string]string), emit: emit,
 	}
-	processCtx, stop := context.WithCancel(ctx)
-	defer stop()
+	processCtx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
 	var exitTimer *time.Timer
+	var parseErr error
 	err := runProcess(processCtx, command, func(raw json.RawMessage) error {
 		if stream.terminal {
 			return errors.New("studio driver emitted an event after its terminal result")
 		}
-		err := parse(raw, stream)
-		if err == nil && stream.terminalErr != nil {
-			// Let the CLI close stdout normally after reporting the failure.
+		parseErr = parse(raw, stream)
+		if parseErr == nil && stream.terminal {
+			// Let the CLI close stdout normally after reporting its result.
 			// Keep process-tree cleanup bounded if it never exits.
-			exitTimer = time.AfterFunc(time.Second, stop)
+			grace := 10 * time.Second
+			if stream.terminalErr != nil {
+				grace = 2 * time.Second
+			}
+			exitTimer = time.AfterFunc(grace, func() { stop(errors.New("CLI did not exit after reporting its terminal result")) })
 		}
-		return err
+		return parseErr
 	})
 	if exitTimer != nil {
 		exitTimer.Stop()
 	}
-	err = errors.Join(stream.terminalErr, err)
+	err = errors.Join(stream.nativeError(ctx), err)
 	if err == nil && (!stream.seenSession || !stream.terminal) {
-		err = errors.New("studio driver stream ended without a confirmed session and terminal result")
+		err = fmt.Errorf("%w: studio driver stream ended without a confirmed session and terminal result", agentruntime.ErrUnconfirmed)
+	} else if err != nil && stream.terminalErr == nil && ctx.Err() == nil && (stream.terminal || stream.seenSession && parseErr == nil) {
+		err = errors.Join(agentruntime.ErrUnconfirmed, err)
 	}
 	final := agentruntime.NormalizedStreamEvent{
 		Type: agentruntime.Completed, ProviderSessionID: stream.sessionID, RawJSON: stream.terminalRaw,
 	}
 	if err != nil {
-		final.Type, final.Error = agentruntime.Failed, err.Error()
-		if ctx.Err() != nil {
-			final.Type = agentruntime.Cancelled
-		}
+		final.Type, final.Error = terminalEventType(err), err.Error()
+	} else {
+		final.FinalText = stream.finalText
 	}
 	return errors.Join(err, emit(final))
 }
@@ -134,4 +142,30 @@ func (s *turnStream) publishText(itemID, text string, cumulative bool, raw json.
 		return nil
 	}
 	return s.publish(agentruntime.NormalizedStreamEvent{Type: agentruntime.TextDelta, Text: text, RawJSON: raw})
+}
+
+func terminalEventType(err error) agentruntime.EventType {
+	switch {
+	case errors.Is(err, agentruntime.ErrUnconfirmed), errors.Is(err, context.DeadlineExceeded):
+		return agentruntime.Unconfirmed
+	case errors.Is(err, agentruntime.ErrAwaitingInput):
+		return agentruntime.WaitingForInput
+	case errors.Is(err, agentruntime.ErrInterrupted):
+		return agentruntime.Interrupted
+	case errors.Is(err, agentruntime.ErrLimitReached):
+		return agentruntime.LimitReached
+	case errors.Is(err, context.Canceled):
+		return agentruntime.Cancelled
+	default:
+		return agentruntime.Failed
+	}
+}
+
+// A native interruption is a confirmed Studio cancellation only if Studio
+// actually canceled this process. Keep unrelated exit or cleanup errors.
+func (s *turnStream) nativeError(ctx context.Context) error {
+	if errors.Is(ctx.Err(), context.Canceled) && errors.Is(s.terminalErr, agentruntime.ErrInterrupted) {
+		return context.Canceled
+	}
+	return s.terminalErr
 }

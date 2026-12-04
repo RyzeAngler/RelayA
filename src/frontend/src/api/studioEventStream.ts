@@ -18,6 +18,8 @@ const RECONNECT_KEYS: readonly (readonly string[])[] = [
   ["studio", "room"],
   ["studio", "messages"],
   ["studio", "plans"],
+  ["studio", "native-interactions"],
+  ["studio", "memory"],
   ["studio", "consensus"],
   ["studio", "services"],
   ["studio", "usage"],
@@ -65,6 +67,16 @@ export function studioInvalidationKeys(
           : ["studio", "messages"],
       ];
     case "stream.event":
+      if (event.room_id && event.stream_event?.type === "waiting_for_input")
+        return [
+          ["studio", "native-interactions", event.room_id],
+          ["studio", "messages", event.room_id],
+        ];
+      return [
+        event.room_id
+          ? ["studio", "messages", event.room_id]
+          : ["studio", "messages"],
+      ];
     case "conflict.detected":
       return [
         event.room_id

@@ -11,6 +11,7 @@ export interface ServiceState {
   baseUrl: string;
   apiToken: string;
   diagnostics: string;
+  databasePath?: string;
 }
 
 export type ServicesState = Record<ServiceName, ServiceState>;

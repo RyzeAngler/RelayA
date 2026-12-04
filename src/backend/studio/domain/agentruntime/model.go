@@ -13,20 +13,23 @@ const (
 )
 
 type TurnRequest struct {
-	SubmissionID      string `json:"submission_id,omitempty"`
-	RoomAgentID       string `json:"room_agent_id"`
-	WorkingDir        string `json:"working_dir"`
-	Prompt            string `json:"prompt"`
-	ProviderSessionID string `json:"provider_session_id"`
-	NoFileEditHint    bool   `json:"no_file_edit_hint"`
-	Model             string `json:"model"`
-	ReasoningEffort   string `json:"reasoning_effort"`
-	FastMode          bool   `json:"fast_mode"`
+	Interact          InteractionHandler `json:"-"`
+	SubmissionID      string             `json:"submission_id,omitempty"`
+	RoomAgentID       string             `json:"room_agent_id"`
+	WorkingDir        string             `json:"working_dir"`
+	Prompt            string             `json:"prompt"`
+	ProviderSessionID string             `json:"provider_session_id"`
+	NoFileEditHint    bool               `json:"no_file_edit_hint,omitempty"`
+	Model             string             `json:"model"`
+	ReasoningEffort   string             `json:"reasoning_effort"`
+	FastMode          bool               `json:"fast_mode"`
 }
 
 type EventType string
 
 const (
+	// ContextSynced is reserved by Studio and cannot be emitted by providers.
+	ContextSynced  EventType = "context_synced"
 	SessionStarted EventType = "session_started"
 	TextDelta      EventType = "text_delta"
 	ToolStep       EventType = "tool_step"
@@ -39,6 +42,8 @@ const (
 // RawJSON retains the provider event, including usage and tool payloads that the
 // caller may understand more precisely than the common presentation fields.
 type NormalizedStreamEvent struct {
+	FinalText         string          `json:"final_text,omitempty"`
+	Phase             string          `json:"phase,omitempty"`
 	Type              EventType       `json:"type"`
 	ProviderSessionID string          `json:"provider_session_id,omitempty"`
 	Text              string          `json:"text,omitempty"`

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/clireleases"
 	"log/slog"
 	"net"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"strconv"
 	"syscall"
 
+	"github.com/suxuan/suxuan/src/backend/pkg/filelock"
 	"github.com/suxuan/suxuan/src/backend/pkg/httpcors"
 	"github.com/suxuan/suxuan/src/backend/pkg/lifecycle"
 	clientrpc "github.com/suxuan/suxuan/src/backend/pkg/localrpc"
@@ -82,9 +84,13 @@ func run(ctx context.Context, cfg config, logger *slog.Logger) (err error) {
 	if err := os.MkdirAll(filepath.Dir(cfg.dbPath), 0o700); err != nil {
 		return fmt.Errorf("create studio database directory: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(cfg.dbPath), 0700); err != nil {
-		return err
+	// Recovery changes in-flight executions. Elect the sole owner of this
+	// control database before opening it or attempting to recover any work.
+	release, err := acquireControlDB(cfg.dbPath)
+	if err != nil {
+		return fmt.Errorf("open Studio control store: %w", err)
 	}
+	defer func() { err = errors.Join(err, release()) }()
 	db, err := sqlite.Open(ctx, cfg.dbPath)
 	if err != nil {
 		return err
@@ -110,7 +116,7 @@ func run(ctx context.Context, cfg config, logger *slog.Logger) (err error) {
 	rest, err := restapi.New(restapi.Config{
 		Address: cfg.httpAddress, Token: cfg.apiToken,
 		AllowedOrigin: cfg.allowedOrigin, Logger: logger,
-	}, health, restapi.Runtime{Catalog: services.registry, Models: services.registry, Terminals: services.terminals, Services: services.supervisor, Events: services.events, Workspace: services.workspace, Usage: services.usage, Diffs: gitinspect.New(), Planning: services.planning, Scheduler: services.scheduler})
+	}, health, restapi.Runtime{Interactions: &services.turns.Interactions, Memory: services.memory, Releases: clireleases.NewChecker(), Catalog: services.registry, Models: services.registry, Terminals: services.terminals, Services: services.supervisor, Events: services.events, Workspace: services.workspace, Usage: services.usage, Diffs: gitinspect.New(), Planning: services.planning, Scheduler: services.scheduler})
 	if err != nil {
 		return err
 	}
@@ -125,6 +131,21 @@ func run(ctx context.Context, cfg config, logger *slog.Logger) (err error) {
 	go func() { pollDone <- services.poller.Run(ctx) }()
 	serveErr := serveBoth(ctx, cancel, rest, ipc)
 	return errors.Join(serveErr, lifecycleError(<-pollDone))
+}
+
+func acquireControlDB(dbPath string) (func() error, error) {
+	resolved, err := filepath.EvalSymlinks(dbPath)
+	if err == nil {
+		dbPath = resolved
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	dir, err := os.OpenRoot(filepath.Dir(dbPath))
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	return filelock.Acquire(dir, filepath.Base(dbPath)+".studio-lock", true)
 }
 
 func validateConfig(cfg config) error {

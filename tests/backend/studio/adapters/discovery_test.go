@@ -17,6 +17,21 @@ type inventory struct {
 	Diagnostics []string
 }
 
+func TestUnavailableProbeRetainsOnlyAnExecutableInstallation(t *testing.T) {
+	lab := newLab(t)
+	for _, id := range []string{"non-executable", "unsupported-executable"} {
+		install(t, lab.root, id, id, "1.0.0")
+	}
+	inv := catalog(t, lab.start(t), false)
+	for _, id := range []string{"non-executable", "unsupported-executable"} {
+		row := entry(t, inv, id)
+		got := field[string](t, row, "executable")
+		if field[bool](t, row, "available") || field[string](t, row, "diagnostic") != "unsupported CLI" || (got != "") != (id == "unsupported-executable") {
+			t.Errorf("%s: unexpected installation evidence: %+v", id, row)
+		}
+	}
+}
+
 func catalog(t *testing.T, server *daemon, refresh bool) inventory {
 	t.Helper()
 	method, path := "GET", "/agents/catalog"
@@ -184,8 +199,12 @@ func TestDiscoveryIdentityAndRoots(t *testing.T) {
 	for _, id := range reserved {
 		t.Run(id, func(t *testing.T) {
 			path := filepath.Join(lab.root, id)
-			if rows := entries(t, inv, id); len(rows) != 0 {
-				t.Fatalf("reserved adapter %s was published despite there being no built-in CLI on the test PATH", id)
+			// A real macOS installation can be discovered outside the lab PATH.
+			// Its identity must remain built-in; the reserved fixture is never probed.
+			for _, row := range entries(t, inv, id) {
+				if field[string](t, row, "source") != "builtin" || field[string](t, row, "plugin_path") != "" {
+					t.Fatalf("external adapter claimed reserved identity %q: %s", id, row["plugin_path"])
+				}
 			}
 			if !hasDiagnostic(inv.Diagnostics, path) {
 				t.Fatalf("no rejection diagnostic naming reserved adapter %s", id)

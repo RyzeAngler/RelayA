@@ -1,25 +1,19 @@
+import "../hub.css";
 import { useDeferredValue, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import {
-  ChevronRight,
-  Monitor,
-  Network,
-  Search,
-  UsersRound,
-} from "lucide-react";
+import { Monitor, Search, UsersRound } from "lucide-react";
 import { queries } from "../../api/queries";
 import {
   Avatar,
   Badge,
   CopyButton,
   EmptyState,
-  IconButton,
   Loading,
   Modal,
   Pagination,
   QueryError,
 } from "../../components/ui";
-import { formatDate, formatShortId } from "../../lib/format";
+import { formatDate } from "../../lib/format";
 import type { NetworkCenter } from "../../state/workspace";
 
 export function TeamPage({
@@ -37,109 +31,86 @@ export function TeamPage({
     enabled: Boolean(selected),
   });
   return (
-    <div className="page">
-      <header className="page-heading">
-        <div className="heading-group">
-          <h1>组织</h1>
-          {members.data && (
-            <span className="heading-count">
-              {members.data.pagination.total} 位成员
-            </span>
-          )}
-        </div>
-        <label className="search-field">
-          <Search size={18} />
-          <input
-            aria-label="搜索成员"
-            placeholder="搜索成员或设备"
-            value={search}
-            onChange={(event) => {
-              setSearch(event.target.value);
-              setPage(1);
-            }}
+    <section className="page-scroll hub-team" aria-label="组织">
+      <div className="page-full">
+        {(search ||
+          page > 1 ||
+          (members.data?.pagination.total_pages ?? 0) > 1) && (
+          <label className="search-field">
+            <Search size={16} />
+            <input
+              aria-label="搜索成员"
+              value={search}
+              placeholder="搜索成员或设备"
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setPage(1);
+              }}
+            />
+          </label>
+        )}
+        {members.isError && (
+          <QueryError
+            error={members.error}
+            retry={() => void members.refetch()}
           />
-        </label>
-      </header>
-      {members.isError && (
-        <QueryError
-          error={members.error}
-          retry={() => void members.refetch()}
-        />
-      )}
-      {members.isPending ? (
-        <Loading />
-      ) : members.data?.items.length ? (
-        <div className="member-grid">
-          {members.data.items.map((member) => (
-            <article className="surface member-card" key={member.person_id}>
-              <div className="member-top">
-                <Avatar
-                  name={member.display_name}
-                  src={member.avatar_url}
-                  size="large"
-                />
-                <Badge
-                  tone={
-                    member.presence_status === "online" ? "green" : "neutral"
-                  }
+        )}
+        {members.isPending ? (
+          <Loading />
+        ) : members.data?.items.length ? (
+          <div className="mon-agents">
+            {members.data.items.map((member) => {
+              const online = member.presence_status === "online";
+              return (
+                <button
+                  type="button"
+                  className="card-25d hub-member"
+                  key={member.person_id}
+                  aria-label={`查看 ${member.display_name} 的详情`}
+                  onClick={() => setSelected(member.person_id)}
                 >
-                  {member.presence_status === "online" ? "在线" : "离线"}
-                </Badge>
-              </div>
-              <h2>{member.display_name || "未命名成员"}</h2>
-              <p className="muted member-id">
-                {formatShortId(member.person_id)}
-              </p>
-              <div className="member-device">
-                <Monitor size={17} />
-                <span>{member.current_device?.name || "暂无在线设备"}</span>
-                {member.latency_ms !== null && (
-                  <small>{member.latency_ms} ms</small>
-                )}
-              </div>
-              <div className="member-card-footer">
-                <span
-                  className={
-                    member.can_receive_tasks ? "success-text" : "muted"
-                  }
-                >
-                  {member.can_receive_tasks ? "可接收任务" : "暂不可接收"}
-                </span>
-                <div className="button-row">
-                  <IconButton
-                    label={`查看 ${member.display_name} 的协作关系`}
-                    onClick={() =>
-                      onNetwork({ kind: "person", id: member.person_id })
-                    }
-                  >
-                    <Network />
-                  </IconButton>
-                  <IconButton
-                    label={`查看 ${member.display_name} 的详情`}
-                    onClick={() => setSelected(member.person_id)}
-                  >
-                    <ChevronRight />
-                  </IconButton>
-                </div>
-              </div>
-            </article>
-          ))}
-        </div>
-      ) : (
-        !members.isError && (
-          <EmptyState
-            title={search ? "没有匹配的成员" : "暂无组织成员"}
-            icon={<UsersRound />}
+                  <span
+                    className="aura"
+                    style={{
+                      background: online ? "var(--ok)" : "var(--text-muted)",
+                    }}
+                  />
+                  <span className="hub-between">
+                    <b>{member.display_name || member.person_id}</b>
+                    <span className={`badge ${online ? "ok" : ""}`}>
+                      ● {online ? "在线" : "离线"}
+                    </span>
+                  </span>
+                  {member.current_device && (
+                    <span className="mono hub-device">
+                      {member.current_device.name}
+                    </span>
+                  )}
+                  {member.latency_ms != null && (
+                    <span className="mono hub-meta">
+                      延迟 {member.latency_ms} ms
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          !members.isError && (
+            <EmptyState
+              title={search ? "没有匹配的成员" : "暂无组织成员"}
+              icon={<UsersRound />}
+            />
+          )
+        )}
+        {members.data && (
+          <Pagination
+            page={page}
+            totalPages={members.data.pagination.total_pages}
+            onChange={setPage}
           />
-        )
-      )}
-      {members.data && (
-        <Pagination
-          page={page}
-          totalPages={members.data.pagination.total_pages}
-          onChange={setPage}
-        />
-      )}
+        )}
+      </div>
       <Modal
         open={Boolean(selected)}
         onClose={() => setSelected(null)}
@@ -191,6 +162,15 @@ export function TeamPage({
                 <dd>{detail.data.timezone}</dd>
               </div>
             </dl>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => {
+                if (selected) onNetwork({ kind: "person", id: selected });
+              }}
+            >
+              协作图谱 ↗
+            </button>
             <h3 className="subheading">设备</h3>
             {detail.data.devices.map((device) => (
               <div className="device-row" key={device.device_id}>
@@ -216,6 +196,6 @@ export function TeamPage({
           />
         )}
       </Modal>
-    </div>
+    </section>
   );
 }

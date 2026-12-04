@@ -1,8 +1,3 @@
-.execution-mode {
-  font-size: 11px;
-  color: #b4bac6;
-  white-space: nowrap;
-}
 .execution-log {
   flex: 1;
   min-height: 0;

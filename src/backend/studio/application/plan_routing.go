@@ -26,7 +26,7 @@ func buildAddressedPlan(plan *chatroom.ExecutionPlan, room chatroom.Room, member
 	if !slices.ContainsFunc(mentions, func(m MentionToken) bool { return !m.InLeadingPrefix }) {
 		plan.Summary = body
 		plan.AutoConfirm = len(mentions) == 1
-		plan.Nodes = addressedNodes(*plan, mentions, body, request.NoFileEditRequested)
+		plan.Nodes = addressedNodes(*plan, mentions, body)
 		return
 	}
 	if len(mentions) != 2 || mentions[0].AgentID == mentions[1].AgentID {
@@ -37,7 +37,7 @@ func buildAddressedPlan(plan *chatroom.ExecutionPlan, room chatroom.Room, member
 		return
 	}
 
-	nodes := addressedNodes(*plan, mentions, body, request.NoFileEditRequested)
+	nodes := addressedNodes(*plan, mentions, body)
 	nodes[0].Task, nodes[1].Task = first, second
 	nodes[0].Title, nodes[1].Title = first, second
 	nodes[1].DependsOn = []string{nodes[0].ID}
@@ -97,12 +97,11 @@ func handoffTasks(text string) (string, string, bool) {
 	return first, second, true
 }
 
-// Consecutive leading mentions produce independent nodes. A single address
-// retains normal worker permissions unless the caller requests read-only work.
-func addressedNodes(plan chatroom.ExecutionPlan, mentions []MentionToken, task string, readOnly bool) []chatroom.PlanNode {
-	role, mode := "analyst", chatroom.ModeReadOnly
-	if plan.AutoConfirm && !readOnly {
-		role, mode = "developer", chatroom.ModeWriteShared
+// Consecutive leading mentions produce independent nodes.
+func addressedNodes(plan chatroom.ExecutionPlan, mentions []MentionToken, task string) []chatroom.PlanNode {
+	role := "analyst"
+	if plan.AutoConfirm {
+		role = "developer"
 	}
 	nodes := make([]chatroom.PlanNode, 0, len(mentions))
 	seen := make(map[string]bool, len(mentions))
@@ -114,7 +113,7 @@ func addressedNodes(plan chatroom.ExecutionPlan, mentions []MentionToken, task s
 		nodeID := fmt.Sprintf("n%d", len(nodes)+1)
 		nodes = append(nodes, chatroom.PlanNode{
 			ID: nodeID, Title: mention.DisplayName, AgentID: mention.AgentID,
-			Role: role, Mode: mode, Task: task, Status: chatroom.NodeStatusPending,
+			Role: role, Task: task, Status: chatroom.NodeStatusPending,
 			DependsOn: []string{}, InputFiles: []string{},
 			OutputFile: path.Join("docs/.suxuan", plan.SessionID, plan.ID+"-"+nodeID+".md"),
 		})

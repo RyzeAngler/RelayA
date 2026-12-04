@@ -2,7 +2,7 @@
 doc_type: public
 title: "Suxuan Desktop REST API 接口清单"
 audience: api
-last_verified_at: 2026-12-02
+last_verified_at: 2026-12-04
 source_of_truth:
   - "src/backend/infrastructure/inbound/restapi/"
   - "src/backend/studio/infrastructure/inbound/restapi/"
@@ -1362,7 +1362,7 @@ ETag: "7"
 
 ### 9.2 保存设置
 
-「设置」页面的保存操作与「跨机协作 → 跨机智能体」中的默认智能体操作修改同一个 Settings 资源。
+调用方可用 `default_agent_id` 修改默认执行智能体。设置页分别提交资料、存储或通知字段。
 
 **Path**
 
@@ -1796,7 +1796,7 @@ JSON 成功响应为 `{"code":0,"message":"OK","data":...}`；错误为 `{"code"
 | GET | `/projects/{id}/diff` | 无 | `GitDiff` |
 | PATCH | `/projects/{id}` | 可选 `name`、`budget_limit_usd` | 更新后的 `Project` |
 | DELETE | `/projects/{id}` | 无 | `{id}` |
-| GET | `/projects/{id}/rooms` | 无 | `{rooms: Room[]}` |
+| GET | `/projects/{id}/rooms` | 无 | `{rooms: RoomSummary[]}` |
 | POST | `/projects/{id}/rooms` | `{title?,max_handoff_hops?,agents?,host_agent_type?}`，默认上限 `2`。可选主持人按已选成员的类型指定，与初始成员一起保存。空名称待首条用户消息保存后自动生成 | `Room`，`201` |
 | GET | `/rooms/{id}` | 无 | `{room: Room,agents: RoomAgent[]}` |
 | PATCH | `/rooms/{id}` | `{title}` | 更新后的 `Room` |
@@ -1820,8 +1820,8 @@ JSON 成功响应为 `{"code":0,"message":"OK","data":...}`；错误为 `{"code"
 | DELETE | `/consensus/{id}` | 无 | `{id}` |
 | GET | `/agents/catalog` | 无 | `{agents: CatalogEntry[], adapter_dirs: string[], diagnostics: string[]}` |
 | POST | `/agents/catalog/refresh` | 无 Body | 重新扫描受信任目录与内置 CLI，返回 `{agents: CatalogEntry[], adapter_dirs: string[], diagnostics: string[]}` |
-| GET | `/agents/{type}/models` | 无 | `ModelCatalog`；能力由返回字段声明，不支持的选项不可提交 |
-| GET / PATCH | `/agents/{type}/config` | 已停用 | HTTP `410`，路径由本机发现决定，模型由 CLI 或会话成员决定 |
+| GET | `/agents/{type}/release` | 无 | `{status, installed, latest?, source?}`。以最近一次本机扫描获得的 CLI 版本，按语义版本与官方发布源比较。 |
+| GET | `/agents/{type}/models` | 无 | `ModelCatalog`；能力由返回字段声明。探测失败时返回可选的 `probe_failed: true` 和实际错误；客户端可重试 |
 | GET | `/background-services` | 无 | `{services: BackgroundService[]}` |
 | POST | `/background-services` | `{name,command,args,working_dir,port_hint}` | `BackgroundService`，`201` |
 | DELETE | `/background-services` | `{id}` | `{id}` |
@@ -1835,7 +1835,7 @@ JSON 成功响应为 `{"code":0,"message":"OK","data":...}`；错误为 `{"code"
 | GET | `/usage/agents/{type}/capabilities` | 可选 `project_id`、`room_agent_id`、`kind` | `{agent_type,items: CapabilityUsageItem[]}` |
 | POST | `/usage/refresh` | 无 Body | 刷新配额后的用量 Overview |
 
-Studio 成员的 `agent_type` 支持 `codex`、`antigravity`、`deepseek-harness`，须已发现且 `available:true`。Catalog 还可返回只支持 Hub 的 `claude`。创建项目要求可访问的本机目录，保存规范化后的根目录；同一路径不能重复注册。项目 PATCH 不允许修改 `root_path`。`budget_limit_usd` 为非负预算偏好，当前不执行自动停机或计费扣款。
+创建 Studio 成员时，从 `GET /agents/catalog` 选择同时满足 `available: true` 和 `capabilities.studio_chat: true` 的 `agent_type`。内置驱动有 `codex`、`antigravity`、`deepseek-harness` 和 `claude`，本机插件使用自己的 ID。创建项目要求可访问的本机目录，保存规范化后的根目录；同一路径不能重复注册。项目 PATCH 不允许修改 `root_path`。`budget_limit_usd` 为非负预算偏好，当前不执行自动停机或计费扣款。
 
 创建会话携带成员时，响应 `Room.project_sync` 按 Agent 类型给出本次同步结果；单独添加成员时，`RoomAgent.project_sync` 是单个结果。结果格式为 `{status:"registered"|"cwd_only",target?:string}`。Codex 配置解析或写入失败时请求报错，不创建对应的会话或成员。
 
@@ -1851,9 +1851,18 @@ Studio 成员的 `agent_type` 支持 `codex`、`antigravity`、`deepseek-harness
 | 读取当前会话计划 | `GET /rooms/{id}/plans` | `{plans: [...]} ` |
 | 编辑草案 | `PATCH /rooms/{id}/plans/{plan}`，传入 `revision` 和 `nodes` | 更新后的计划，过期版本返回 409 |
 | 确认或取消 | `POST /rooms/{id}/plans/{plan}/confirm` （带已审阅的 `revision`）或 `/cancel` | 当前计划 |
-| 处理暂停节点 | `POST /rooms/{id}/plans/{plan}/resume`，传入 `node_id`、`action`（`retry` 或 `skip`）、`note` | 当前计划 |
-| 阅读产物 | `GET /rooms/{id}/plans/{plan}/nodes/{node}/artifact` | `{content: "..."}` |
+| 处理暂停节点 | `POST /rooms/{id}/plans/{plan}/resume`，传入 `node_id`、`action`（`retry`、`skip` 或 `recheck`）、`note`，确认候选文件时提供 `paths` 数组 | 当前计划 |
+| 阅读产物 | `GET /rooms/{id}/plans/{plan}/nodes/{node}/artifact`，多文件可用查询参数 `path` 选择已登记的项目相对路径 | `{content: "..."}` |
 | 重置房间会话 | `POST /rooms/{id}/new-session`，传入当前 `session_id` | 绑定新会话的房间 |
+
+新会话的提交可带 `delivery_mode`（`auto`、`chat` 或 `files`）与 `outputs`。每个输出包含成员目录内的文件名 `path` 及 `format`（`stage-markdown`、`json` 或 `raw`）。成员按原生会话排队，不同成员可在同一项目中并行工作。
+
+| 会话文件与交互 | 请求 |
+| --- | --- |
+| 读取实际交接画布 | `GET /rooms/{id}/sessions/{session}/canvas` |
+| 读取、追加共享记忆 | `GET/POST /rooms/{id}/sessions/{session}/memory`。追加传 `request_id`、`content`，保存已完成成员回复时加 `source_message_id`。 |
+| 查看原生待处理请求 | `GET /rooms/{id}/native-interactions` |
+| 答复指定请求 | `POST /rooms/{id}/native-interactions/{interaction}/answer`，按请求类型传 `outcome` 或 `answers`。 |
 
 聊天界面通过 `plan.created`、`plan.node.updated`、`plan.paused` 和 `plan.completed` 等 SSE 事件跟踪计划。单成员直聊自动执行，其余计划等待确认。`POST /rooms/{id}/messages` 仅可追加没有接收者的记录，启用全局主持人时请使用计划入口。
 
@@ -1871,8 +1880,9 @@ Studio 成员的 `agent_type` 支持 `codex`、`antigravity`、`deepseek-harness
 | --- | --- |
 | `Project` | `id,name,root_path,is_git_repo,git_branch,budget_limit_usd,created_at,updated_at` |
 | `Room` | `id,project_id,title,active_session_id,host_agent_id,host_provider_session_id,always_use_host,max_handoff_hops,next_seq,created_at,updated_at` |
+| `RoomSummary` | `Room` 字段加 `member_agent_types`。成员按 `display_order,id` 排序，同类成员保留重复项，空房间返回 `[]`。 |
 | `RoomAgent` | `id,room_id,agent_type,display_name,model_name,provider_session_id,native_storage_hint,active_checkpoint_id,last_synced_seq,last_cumulative_input_tokens,last_cumulative_output_tokens,turn_status,active_pid,context_limit_tokens,last_context_tokens,context_occupancy_status,last_error,updated_at` |
-| `RoomMessage` | `id,room_id,seq,sender_kind,sender_agent_id,reply_to_message_id?,no_file_edit_requested,content_markdown,trace_steps,touched_files,conflict_alert,git_diff_stat,status,created_at` |
+| `RoomMessage` | `id,room_id,seq,sender_kind,sender_agent_id,reply_to_message_id?,content_markdown,trace_steps,touched_files,conflict_alert,git_diff_stat,status,created_at` |
 | `ConsensusItem` | `id,project_id,category,title,content,source_message_id,pinned,revision,updated_at` |
 | `RolloverCheckpoint` | `id,room_agent_id,previous_session_id,covered_through_seq,summary_markdown,created_at` |
 | `GitDiff` | `is_git_repo:boolean,branch:string,diff:string,status?:string[],stat?:string,truncated?:boolean`；普通目录返回 `{ "is_git_repo": false, "branch": "", "diff": "" }` |
@@ -1881,19 +1891,21 @@ Studio 成员的 `agent_type` 支持 `codex`、`antigravity`、`deepseek-harness
 
 `ws_path` 是本机 WebSocket 路径，连接时必须来自允许的 UI Origin，并在 30 秒内使用一次性票据。输入和输出使用二进制帧；发送 JSON `{type:"resize",cols,rows}` 改变尺寸，服务端以 `exited` 或 `error` 报告结果。原生终端要求当前安装支持共享 TUI 且成员已绑定 Session，执行中也可接入。各窗格有独立票据和连接，断开后执行继续。首次绑定前或驱动仅提供记录时，界面通过消息和 SSE 展示当前步骤。
 
-`trace_steps` 的每项包含 `type`，可选 `provider_session_id,text,capability_kind,name,touched_files,usage_kind,native_storage_hint,error,raw_json`；`type` 为 `session_started/text_delta/tool_step/raw_usage/completed/failed/cancelled/context_synced`。原生事件的 `raw_json` 保留协议对象，DSH 当前以完整 step 返回内容，不保证逐 Token 流。
+`trace_steps` 的每项包含 `type`，可选 `provider_session_id,text,capability_kind,name,touched_files,usage_kind,native_storage_hint,error,raw_json`；`type` 为 `session_started/text_delta/tool_step/raw_usage/completed/failed/cancelled`。在线事件可以附原生协议对象。等待用户操作、中断、限制和未确认终态可分别收到 `waiting_for_input`、`interrupted`、`limit_reached`、`unconfirmed`。新会话的原始协议对象和正文只在即时流及有界内存缓存中可用。
 
-`context_synced` 是旧版 Studio 保存在执行记录里的共识同步回执。历史回执可继续读取。普通发言只传当轮正文，当前版本不为这类发言生成同步回执。
+适配器发送保留类型 `context_synced` 会收到协议错误。新原生会话首次同时接收目录与模板说明。同一原生会话的续轮传当轮正文和本轮涉及的文件路径。
 
 `conflict_alert` 为 `null` 或 `{files:string[],room_agent_ids:string[],message_ids?:string[],message,detected_at}`。文件重叠来自已观测工具路径，只是提醒；Git Diff 反映整个项目，不能据此把所有修改归因于某个 Agent。
 
 ### 16.5 本机 CLI 发现与后台服务
 
-`GET /agents/catalog` 读取服务启动或最近成功刷新得到的不可变快照。每条 `CatalogEntry` 包含 `agent_type`（严格 kebab-case）、`display_name`、`source`（`builtin | bundled | user | env`）、`plugin_version`、`plugin_path`、`protocol`（`builtin | suxuan.adapter.v1`）、`capabilities`（`studio_chat` / `native_tui` / `hub_task` / `project_register` / `list_models`）、`available`、`native_tui`、`hub_available`、`executable`、`version`、`visibility_boundary` 与 `diagnostic`；顶层同时返回生效的受信任插件目录 `adapter_dirs` 与清单扫描错误 `diagnostics`。`GET /usage/overview` 返回的 `agents[]` 包含 `display_name` 与 `installed` 字段，已卸载插件保留历史用量并回退展示 `agent_type`。
+版本查询只读取发布元数据。Codex、Claude Code、DeepSeek Harness 使用官方 npm 软件包的 latest 渠道，Antigravity 使用本机平台对应的官方 CLI 清单。查询成功时 `status` 取 `available`（有新版）、`current`（版本相同）、`ahead`（本机较新）、`version_unknown`（本机版本无法识别）或 `source_unknown`（无可信发布源）。未扫描到 CLI 返回 404，发布源网络或格式错误返回 502。若本机刚升级，先刷新目录以重新取得本机版本。
+
+`GET /agents/catalog` 读取服务启动或最近成功刷新得到的不可变快照。每条 `CatalogEntry` 包含 `agent_type`（严格 kebab-case）、`display_name`、`source`（`builtin | bundled | user | env`）、`plugin_version`、`plugin_path`、`protocol`（`builtin | suxuan.adapter.v1`）、`capabilities`（`studio_chat` / `read_only` / `native_tui` / `hub_task` / `project_register` / `list_models`）、`available`、`native_tui`、`hub_available`、`executable`、`version`、`visibility_boundary` 与 `diagnostic`；顶层同时返回生效的受信任插件目录 `adapter_dirs` 与清单扫描错误 `diagnostics`。`GET /usage/overview` 返回的 `agents[]` 包含 `display_name` 与 `installed` 字段，已卸载插件保留历史用量并回退展示 `agent_type`。
 
 `CatalogEntry` 包含 `agent_type,display_name,available,hub_available,native_tui,executable,version,install_hint,native_storage_hint,visibility_boundary,desktop_app_available,diagnostic`。`available` 表示 Studio 对话能力，`hub_available` 表示 Hub 协议能力，`native_tui` 表示共享原生终端能力。版本与协议探测独立于模型认证。
 
-旧机器级配置接口返回 `410`。Studio 使用服务环境中发现的活动安装路径，忽略旧版 `agent-config.json` 的路径与模型覆盖。会话成员可以显式选择驱动支持的模型，留空时交给 CLI。
+Studio 使用服务环境中发现的活动安装路径。建房、添加成员和修改成员设置均按驱动的能力校验型号、推理档位与极速模式。内置驱动可离线保存自定义型号，外部插件可在模型目录中禁止自定义型号。留空时沿用 CLI 的模型设置。
 
 `BackgroundService` 包含 `id,name,command,args,working_dir,port_hint,status,pid,pgid,started_at,last_error,updated_at`，`status` 为 `stopped/starting/running/stopping/crashed`。停止、重启和删除由 Studio 所拥有的进程树完成；不会因为历史 PID 相同而认领无关进程。
 
@@ -1905,7 +1917,7 @@ Studio 成员的 `agent_type` 支持 `codex`、`antigravity`、`deepseek-harness
 
 | 字段 | 语义 |
 | --- | --- |
-| `agent_type` | 三种固定类型之一 |
+| `agent_type` | 用量归属的内置驱动或插件 ID。已卸载的插件仍可能有历史用量 |
 | `uncached_input_tokens,cached_input_tokens,cache_write_tokens,output_tokens,reasoning_tokens` | 已归一化累计计数 |
 | `total_input_tokens,total_tokens` | 当前汇总为普通输入＋缓存读取；总 Token 再加输出，reasoning 不重复加算 |
 | `cache_hit_rate` | 缓存读取／总输入，范围 `0..1`，无输入时为 `null` |

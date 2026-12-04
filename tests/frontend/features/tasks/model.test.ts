@@ -32,10 +32,9 @@ describe("task workbench selection", () => {
     expect(selectTasks(tasks, "p_wang", "all", "unrelated")).toEqual([]);
   });
   it.each<[TaskFilter, TaskStatus[]]>([
-    ["pending", ["queued", "pending_acceptance"]],
-    ["ready", ["accepted"]],
+    ["pending", ["queued", "pending_acceptance", "accepted"]],
     ["active", ["starting", "running"]],
-    ["closed", ["completed", "failed", "cancelled", "rejected"]],
+    ["completed", ["completed"]],
   ])(
     "partitions %s without conflating acceptance, execution and terminal states",
     (filter, expected) => {

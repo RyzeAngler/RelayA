@@ -70,14 +70,14 @@ func completeRuntimeFixture(t *testing.T, db *sql.DB, runtime restapi.Runtime, r
 		t.Fatal(err)
 	}
 
-	composer, err := application.NewContextComposer(projects, rooms, messages, consensus, rollover)
+	composer, err := application.NewPlanContextComposer(consensus, rollover)
 	if err != nil {
 		t.Fatal(err)
 	}
 	gate := application.NewRoomAgentGate()
 	git := gitinspect.New()
 	registrar := projectregister.NewWithConfigPath(filepath.Join(directory, "codex", "config.toml"))
-	turns, err := application.NewRoomOrchestrator(application.RoomOrchestratorConfig{ContextComposer: composer, WorkspaceLock: application.NewWorkspaceLock(), Projects: projects, Rooms: rooms, Messages: messages, Gate: gate, Drivers: registry, Git: git, Registrar: registrar, Events: events, Observer: monitor, Clock: realClock{}, Logger: logger})
+	turns, err := application.NewRoomOrchestrator(application.RoomOrchestratorConfig{PlanContext: composer, WorkspaceLock: application.NewWorkspaceLock(), Projects: projects, Rooms: rooms, Messages: messages, Gate: gate, Drivers: registry, Git: git, Registrar: registrar, Events: events, Observer: monitor, Clock: realClock{}, Logger: logger})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func completeRuntimeFixture(t *testing.T, db *sql.DB, runtime restapi.Runtime, r
 	if override != nil {
 		summaryGenerator = override
 	}
-	sessions, err := application.NewNewSessionService(rollover, projects, consensus, summaryGenerator, gate)
+	sessions, err := application.NewSessionRolloverService(rollover, projects, consensus, summaryGenerator, gate)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,6 +109,7 @@ func completeRuntimeFixture(t *testing.T, db *sql.DB, runtime restapi.Runtime, r
 		t.Fatal(err)
 	}
 	scheduler := application.NewPlanScheduler(planRepo, turns, planfiles.Store{})
+	runtime.Memory = application.NewSessionMemoryService(rooms, projects, messages, repo.NewMemoryRepository(db))
 	runtime.Planning = application.NewPlanService(planRepo, rooms, projects, messages, registry, events, scheduler)
 	runtime.Scheduler = scheduler
 	runtime.Workspace, runtime.Usage, runtime.Diffs = workspace, monitor, git

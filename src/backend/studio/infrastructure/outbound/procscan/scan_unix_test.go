@@ -3,6 +3,8 @@
 package procscan
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -10,6 +12,32 @@ import (
 	"testing"
 	"time"
 )
+
+func TestGroupExitRequiresESRCHEvenAfterPermissionRace(t *testing.T) {
+	attempt := 0
+	err := waitForProcessGroupExit(t.Context(), func() error {
+		attempt++
+		switch attempt {
+		case 1:
+			return syscall.EPERM
+		case 2:
+			return nil // Still present.
+		default:
+			return syscall.ESRCH
+		}
+	})
+	if err != nil || attempt != 3 {
+		t.Fatalf("group confirmation after %d probes: %v", attempt, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	err = waitForProcessGroupExit(ctx, func() error {
+		cancel()
+		return syscall.EPERM
+	})
+	if !errors.Is(err, context.Canceled) || !errors.Is(err, syscall.EPERM) {
+		t.Fatalf("unconfirmed group exit must report the observation failure: %v", err)
+	}
+}
 
 func TestProcessObservationSkipsTransientPerProcessErrors(t *testing.T) {
 	for _, err := range []error{os.ErrNotExist, syscall.ESRCH, syscall.EPERM, syscall.EACCES, syscall.EINVAL} {

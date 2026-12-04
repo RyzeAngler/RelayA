@@ -1,24 +1,18 @@
-import { useId, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
-import {
-  Check,
-  ChevronRight,
-  CircleAlert,
-  CircleDot,
-  Clock3,
-  FileText,
-  ListEnd,
-  Pencil,
-  RotateCcw,
-  ShieldCheck,
-} from "lucide-react";
+import { useId, useState, type ReactNode } from "react";
+import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
+import { studioPlans } from "../../api/studioPlans";
+import { studioQueries } from "../../api/studioQueries";
+import { FileText } from "lucide-react";
 import { Loading, QueryError } from "../../components/ui";
-import type { PlanNode } from "../../types/studioPlans";
+import type { ExecutionPlan, PlanNode } from "../../types/studioPlans";
 import { AgentIcon } from "./AgentIcon";
 import { MessageContent } from "./MessageContent";
 import { displayMentions } from "./composerModel";
 import {
   artifactAvailability,
+  nodeArtifacts,
+  artifactPath,
+  isRawArtifact,
   splitArtifactDocument,
   hasArtifactReceipt,
   planArtifactQuery,
@@ -29,15 +23,23 @@ import "./plan-task-card.css";
 
 export { PlanTaskView } from "./PlanTaskView";
 
-const status = {
-  pending: { label: "等待依赖", icon: Clock3 },
-  ready: { label: "已排队", icon: Clock3 },
-  running: { label: "执行中", icon: CircleDot },
-  completed: { label: "已完成", icon: Check },
-  failed: { label: "失败", icon: CircleAlert },
-  blocked: { label: "需处理", icon: CircleAlert },
-  skipped: { label: "已跳过", icon: ListEnd },
+const statusLabels: Record<PlanNode["status"], string> = {
+  pending: "等待依赖",
+  ready: "已排队",
+  running: "执行中",
+  completed: "已完成",
+  failed: "失败",
+  blocked: "需处理",
+  skipped: "已跳过",
 };
+export function nodeStatusLabel(
+  status: PlanNode["status"],
+  planStatus: ExecutionPlan["status"],
+) {
+  return status === "pending" && planStatus === "draft"
+    ? "待确认"
+    : statusLabels[status];
+}
 const verdicts: Record<string, string> = {
   done: "已交付",
   pass: "通过",
@@ -47,12 +49,10 @@ const verdicts: Record<string, string> = {
 function Port({
   node,
   side,
-  hint,
   children,
 }: {
   node: PlanNode;
   side: TaskPort;
-  hint: string;
   children: ReactNode;
 }) {
   const { expanded, toggle } = usePlanTaskView();
@@ -61,9 +61,9 @@ function Port({
   const id = useId();
   const label = side === "input" ? "输入" : "输出";
   return (
-    <div className="plan-port">
+    <div>
       <button
-        className="plan-port-toggle"
+        className="dag-sec-btn"
         type="button"
         aria-label={node.title + "的" + label}
         aria-expanded={open}
@@ -71,11 +71,14 @@ function Port({
         data-plan-port={side}
         onClick={() => toggle(key)}
       >
-        <ChevronRight size={14} aria-hidden="true" />
-        <strong>{label}</strong>
-        <span>{hint}</span>
+        <span>▾ {label}</span>
+        <span>点击展开/收起</span>
       </button>
-      <div id={id} className="plan-port-content" hidden={!open}>
+      <div
+        id={id}
+        className={`dag-sec-content ${open ? "" : "collapsed"}`}
+        hidden={!open}
+      >
         {open && children}
       </div>
     </div>
@@ -84,7 +87,7 @@ function Port({
 
 function ArtifactLink({ artifact }: { artifact: PlanArtifact }) {
   const { preview } = usePlanTaskView();
-  const path = artifact.node.output_file;
+  const path = artifactPath(artifact);
   return (
     <button
       type="button"
@@ -105,6 +108,13 @@ function ArtifactExcerpt({ artifact }: { artifact: PlanArtifact }) {
   if (result.isError)
     return (
       <QueryError error={result.error} retry={() => void result.refetch()} />
+    );
+  if (isRawArtifact(artifact))
+    return (
+      <pre className="artifact-raw">
+        {result.data.content.slice(0, 320)}
+        {result.data.content.length > 320 ? "…" : ""}
+      </pre>
     );
   const { body: content } = splitArtifactDocument(result.data.content);
   return (
@@ -147,7 +157,7 @@ function InputFile({ path }: { path: string }) {
 function NodeOutput({ node }: { node: PlanNode }) {
   const { plan } = usePlanTaskView();
   if (hasArtifactReceipt(node)) {
-    const artifact = { plan, node };
+    const artifacts = nodeArtifacts(plan, node);
     return (
       <>
         {node.verdict && (
@@ -156,11 +166,18 @@ function NodeOutput({ node }: { node: PlanNode }) {
             {verdicts[node.verdict] ?? node.verdict}
           </p>
         )}
-        <ArtifactExcerpt artifact={artifact} />
-        <ArtifactLink artifact={artifact} />
+        {artifacts.length === 1 && <ArtifactExcerpt artifact={artifacts[0]} />}
+        {artifacts.map((file) => (
+          <ArtifactLink key={artifactPath(file)} artifact={file} />
+        ))}
       </>
     );
   }
+  if (
+    node.status === "completed" &&
+    ["auto", "chat"].includes(node.delivery_mode ?? "")
+  )
+    return <p>回复已显示在聊天中。</p>;
   const ended = artifactAvailability(plan, node) === "unavailable";
   return (
     <>
@@ -178,107 +195,111 @@ function NodeOutput({ node }: { node: PlanNode }) {
   );
 }
 
+function ResolveDelivery({
+  plan,
+  node,
+}: {
+  plan: ExecutionPlan;
+  node: PlanNode;
+}) {
+  const cache = useQueryClient();
+  const [paths, setPaths] = useState<string[]>([]);
+  const resolve = useMutation({
+    mutationFn: (action: "retry" | "recheck") =>
+      studioPlans.resolve(plan, node, action, paths),
+    onSuccess: () =>
+      cache.invalidateQueries({
+        queryKey: studioQueries.plans(plan.room_id, plan.session_id).queryKey,
+      }),
+  });
+  const choose =
+    !!node.native_completed &&
+    !node.outputs?.length &&
+    !!node.candidates?.length;
+  return (
+    <fieldset disabled={resolve.isPending}>
+      <legend>处理本轮交付</legend>
+      {choose &&
+        node.candidates?.map((p) => (
+          <label key={p}>
+            <input
+              type="checkbox"
+              checked={paths.includes(p)}
+              onChange={(e) =>
+                setPaths(
+                  e.target.checked
+                    ? [...paths, p]
+                    : paths.filter((x) => x !== p),
+                )
+              }
+            />
+            {p}
+          </label>
+        ))}
+      {node.native_completed && (!!node.outputs?.length || choose) && (
+        <button
+          disabled={choose && !paths.length}
+          onClick={() => resolve.mutate("recheck")}
+        >
+          重新检查文件
+        </button>
+      )}
+      <button onClick={() => resolve.mutate("retry")}>让成员重新执行</button>
+      {resolve.isError && <p role="alert">{resolve.error.message}</p>}
+    </fieldset>
+  );
+}
+
 interface PlanTaskCardProps {
   node: PlanNode;
   nodes: PlanNode[];
   sourceMessage?: string;
-  onEdit?: () => void;
-  intervention?: ReactNode;
 }
 export function PlanTaskCard({
   node,
   nodes,
   sourceMessage,
-  onEdit,
-  intervention,
 }: PlanTaskCardProps) {
-  const { plan, agents, artifacts } = usePlanTaskView();
+  const { plan, agents } = usePlanTaskView();
   const member = agents.get(node.agent_id);
   const displayName = member?.display_name ?? node.agent_id;
   const dependencies = (node.depends_on ?? []).map(
     (id) => nodes.find((item) => item.id === id)?.title ?? id,
   );
   const inputFiles = [...new Set(node.input_files ?? [])];
-  const pendingCount = inputFiles.filter((path) => {
-    const producer = artifacts.get(path.toLowerCase());
-    return (
-      producer &&
-      artifactAvailability(producer.plan, producer.node) === "waiting"
-    );
-  }).length;
-  const inputHint = inputFiles.length
-    ? `${inputFiles.length} 份引用${pendingCount ? ` · ${pendingCount} 份待交付` : ""}`
-    : "任务说明";
-  const outputHint = {
-    delivered: "1 份产物",
-    waiting: "待生成",
-    unavailable: "未交付",
-  }[artifactAvailability(plan, node)];
-  const state = status[node.status];
-  const StatusIcon = state.icon;
-  const returned = node.verdict === "needs_fix";
   const target =
     node.on_needs_fix &&
     nodes.find((item) => item.id === node.on_needs_fix?.return_to_node_id);
   return (
     <article
-      className="plan-task-card nodrag nopan"
+      className="dag-node nodrag nopan"
       data-plan-node={node.id}
       data-status={node.status}
       aria-label={displayName + " · " + node.title}
     >
-      <div className="plan-task-heading">
-        <div className="plan-task-identity">
+      <div>
+        <div className="dag-member-row">
           <span className="plan-task-member">
-            <AgentIcon type={member?.agent_type} />
-            <strong title={member?.agent_type}>{displayName}</strong>
+            <AgentIcon type={member?.agent_type} size={16} />
+            <strong>{displayName}</strong>
           </span>
           <span
-            className="plan-task-state"
-            data-tone={returned ? "revise" : node.status}
+            className={`badge ${node.status === "completed" ? "ok" : "info"}`}
           >
-            <StatusIcon size={12} aria-hidden="true" />
-            {plan.status === "draft" && node.status === "pending"
-              ? "待确认"
-              : state.label}
+            {nodeStatusLabel(node.status, plan.status)}
           </span>
         </div>
-        <div className="plan-task-title">
-          <span className="plan-step-index">
+        <div className="dag-task-title">
+          <span className="mono">
             {String(
-              nodes.findIndex((item) => item.id === node.id) + 1,
+              nodes.findIndex((entry) => entry.id === node.id) + 1,
             ).padStart(2, "0")}
           </span>
-          <h3>{node.title}</h3>
-          {onEdit && (
-            <button
-              type="button"
-              className="plan-task-edit"
-              onClick={onEdit}
-              title="编辑节点"
-              aria-label={"编辑节点 · " + node.title}
-            >
-              <Pencil size={14} />
-            </button>
-          )}
+          {node.title}
         </div>
-        {(node.round > 0 || returned) && (
-          <div className="plan-task-outcome">
-            {node.round > 0 && (
-              <span>
-                <RotateCcw size={12} />第 {node.round} 轮修订
-              </span>
-            )}
-            {returned && (
-              <span>
-                <ShieldCheck size={12} />
-                核验需修订
-              </span>
-            )}
-          </div>
-        )}
       </div>
-      <Port node={node} side="input" hint={inputHint}>
+      <Port node={node} side="input">
+        {node.round > 0 && <small>第 {node.round} 轮修订</small>}
         <p className="plan-task-instruction">{node.task}</p>
         {!!dependencies.length && (
           <small>前置步骤 · {dependencies.join("、")}</small>
@@ -302,11 +323,8 @@ export function PlanTaskCard({
             ，最多 {node.on_needs_fix.max_rounds} 轮
           </small>
         )}
-        <small>
-          工作区权限 · {node.mode === "read_only" ? "只读" : "可写"}
-        </small>
       </Port>
-      <Port node={node} side="output" hint={outputHint}>
+      <Port node={node} side="output">
         <NodeOutput node={node} />
       </Port>
       {node.error_text && (
@@ -314,7 +332,11 @@ export function PlanTaskCard({
           {node.error_text}
         </p>
       )}
-      {intervention}
+      {plan.status === "paused" &&
+        node.delivery_mode &&
+        (node.status === "failed" || node.status === "blocked") && (
+          <ResolveDelivery node={node} plan={plan} />
+        )}
     </article>
   );
 }

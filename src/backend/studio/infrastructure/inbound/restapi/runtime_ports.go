@@ -33,17 +33,24 @@ type EventSource interface {
 	Subscribe() (<-chan studioevent.Event, func())
 }
 
+type ReleaseChecker interface {
+	Check(context.Context, agentruntime.CatalogEntry) (agentruntime.ReleaseComparison, error)
+}
+
 type Runtime struct {
-	Planning  PlanEditor
-	Scheduler PlanExecution
-	Catalog   AgentCatalog
-	Models    ModelCatalog
-	Terminals TerminalSessions
-	Services  BackgroundServices
-	Events    EventSource
-	Workspace Workspace
-	Usage     UsageMonitor
-	Diffs     interface {
+	Interactions NativeInteractionService
+	Memory       SessionMemory
+	Releases     ReleaseChecker
+	Planning     PlanEditor
+	Scheduler    PlanExecution
+	Catalog      AgentCatalog
+	Models       ModelCatalog
+	Terminals    TerminalSessions
+	Services     BackgroundServices
+	Events       EventSource
+	Workspace    Workspace
+	Usage        UsageMonitor
+	Diffs        interface {
 		ReadDiff(context.Context, string) (chatroom.GitDiff, error)
 	}
 }

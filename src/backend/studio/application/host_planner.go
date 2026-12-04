@@ -47,9 +47,9 @@ type hostDraft struct {
 
 const hostInstructions = `你是素弦房间的独立主持人。只规划，不修改文件，不在 shell 启动任何 Agent。只输出单个 JSON 对象，包含 summary 和 nodes。
 task 只描述任务与验收条件，执行端统一封装 Markdown 产物和 YAML frontmatter。请勿要求节点省略该封装。
-节点必须有 id、title、agent_id、role、mode、task、depends_on、input_files、output_file。只使用提供的成员 ID。
-role 限 analyst、developer、verifier、summarizer。分析、审核采用 read_only，改代码采用 write_shared。
-没有先后关系的任务可以并行。有依赖的节点填写 depends_on，把上游输出路径加入 input_files。
+节点必须有 id、title、agent_id、role、task、depends_on、input_files、output_file。只使用提供的成员 ID。
+role 限 analyst、developer、verifier、summarizer，表示节点职责。
+没有先后关系的节点使用空的 depends_on。有依赖的节点填写 depends_on，把上游输出路径加入 input_files。
 核验节点提供 on_needs_fix 对象，return_to_node_id 指向所核验的祖先，max_rounds 不超过给出的上限。
 每个 output_file 使用给出的 output_prefix 加独立文件名和 .md 后缀。已有产物只用作输入。`
 
@@ -88,13 +88,39 @@ func (s *PlanService) hostDraft(ctx context.Context, room chatroom.Room, project
 	var artifacts []string
 	for _, previous := range history {
 		for _, node := range previous.Nodes {
-			if node.Verdict != "" {
+			if chatroom.IsFileSession(plan.SessionID) {
+				for _, ref := range node.Deliveries {
+					artifacts = append(artifacts, ref.Path)
+				}
+			} else if node.Verdict != "" && node.OutputFile != "" {
 				artifacts = append(artifacts, node.OutputFile)
 			}
 		}
 	}
 	prefix := path.Join("docs/.suxuan", room.ActiveSessionID, plan.ID) + "-"
-	payload, err := json.Marshal(map[string]any{"request": text, "members": roster, "available_artifacts": artifacts, "max_rounds": room.MaxHandoffHops, "output_prefix": prefix})
+	instructions := hostInstructions
+	values := map[string]any{"request": text, "members": roster, "available_artifacts": artifacts, "max_rounds": room.MaxHandoffHops, "output_prefix": prefix}
+	if chatroom.IsFileSession(plan.SessionID) {
+		instructions = dispatchInstructions
+		labels := make([]string, 0, len(members))
+		tokens, _, err := parsePlanMentions(text, nil, members)
+		if err != nil {
+			return hostDraft{}, err
+		}
+		for _, m := range members {
+			labels = append(labels, m.ArtifactDir)
+		}
+		for i := range tokens {
+			for _, m := range members {
+				if m.ID == tokens[i].AgentID {
+					tokens[i].DisplayName = m.ArtifactDir
+					break
+				}
+			}
+		}
+		values = map[string]any{"request": displayMentionText(text, tokens), "members": labels, "available_files": artifacts}
+	}
+	payload, err := json.Marshal(values)
 	if err != nil {
 		return hostDraft{}, err
 	}
@@ -107,7 +133,7 @@ func (s *PlanService) hostDraft(ctx context.Context, room chatroom.Room, project
 	}
 	prompt := string(payload)
 	if providerSessionID == "" {
-		prompt = hostInstructions + "\n" + prompt
+		prompt = instructions + "\n" + prompt
 	}
 	request := agentruntime.TurnRequest{
 		RoomAgentID: driverKey,
@@ -145,11 +171,16 @@ func (s *PlanService) hostDraft(ctx context.Context, room chatroom.Room, project
 			}
 			request.ProviderSessionID = sessionID
 		}
-		draft, err := decodeHostDraft(output)
+		var draft hostDraft
+		if chatroom.IsFileSession(plan.SessionID) {
+			draft, err = decodeMemberWork(output, plan.SessionID, members)
+		} else {
+			draft, err = decodeHostDraft(output)
+		}
 		if err == nil {
 			err = chatroom.ValidatePlanNodes(room.ActiveSessionID, draft.Nodes, members, room.MaxHandoffHops)
 		}
-		if err == nil {
+		if err == nil && !chatroom.IsFileSession(plan.SessionID) {
 			for _, node := range draft.Nodes {
 				if !strings.HasPrefix(node.OutputFile, prefix) {
 					err = errors.New("output_file must start with " + prefix)
@@ -164,7 +195,7 @@ func (s *PlanService) hostDraft(ctx context.Context, room chatroom.Room, project
 		if attempt == 2 {
 			return hostDraft{}, fmt.Errorf("%w: %w", ErrHostPlanning, err)
 		}
-		request.Prompt = fmt.Sprintf("计划校验失败：%v。按以下契约返回更正后的完整 JSON。\n%s\n%s", err, hostInstructions, payload)
+		request.Prompt = fmt.Sprintf("计划校验失败：%v。按以下契约返回更正后的完整 JSON。\n%s\n%s", err, instructions, payload)
 	}
 }
 
@@ -194,6 +225,13 @@ func hostTurn(ctx context.Context, driver StudioDriver, request agentruntime.Tur
 			}
 			output.WriteString(event.Text)
 		case agentruntime.Completed:
+			if event.FinalText != "" {
+				if len(event.FinalText) > 256<<10 {
+					return errors.New("主持人输出超过大小限制")
+				}
+				output.Reset()
+				output.WriteString(event.FinalText)
+			}
 			completed = true
 		case agentruntime.Failed:
 			return fmt.Errorf("主持人执行失败: %s", event.Error)

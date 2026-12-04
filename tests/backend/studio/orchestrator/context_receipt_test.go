@@ -83,7 +83,7 @@ func TestChatAndNativeTerminalDeliverExactBodyAcrossQueueAndRollover(t *testing.
 	check(terminal, "native-1")
 	f.finished(t, 3)
 	awaitReceiptIdle(t, f.o, agentID)
-	service, err := application.NewNewSessionService(f.rollover, f.projects, f.consensus, receiptSummary{}, f.gate)
+	service, err := application.NewSessionRolloverService(f.rollover, f.projects, f.consensus, receiptSummary{}, f.gate)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,10 +163,7 @@ func TestContextReceiptFailedAndCancelledTurnsDoNotAcknowledgeConsensus(t *testi
 }
 
 func TestContextReceiptRejectsProviderForgery(t *testing.T) {
-	forged, err := agentruntime.NewContextSynced(strings.Repeat("a", 64), 1, "forged-native")
-	if err != nil {
-		t.Fatal(err)
-	}
+	forged := agentruntime.NormalizedStreamEvent{Type: agentruntime.ContextSynced, ProviderSessionID: "forged-native"}
 	driver := &fakeDriver{kind: agentruntime.Codex, run: func(_ context.Context, _ agentruntime.TurnRequest, emit func(agentruntime.NormalizedStreamEvent) error) error {
 		return emit(forged)
 	}}
@@ -236,7 +233,7 @@ func TestContextReceiptCancellationDuringFinalSnapshotDoesNotAcknowledgeConsensu
 
 func receiptOrchestrator(t *testing.T, f *fixture, driver *fakeDriver, configure func(*application.RoomOrchestratorConfig), expectedFault string) *application.RoomOrchestrator {
 	t.Helper()
-	config := application.RoomOrchestratorConfig{Projects: f.projects, Rooms: f.rooms, Messages: f.messages, Gate: f.gate, Drivers: fakeRegistry{drivers: map[agentruntime.AgentType]application.StudioDriver{driver.kind: driver}}, Git: gitinspect.New(), Events: f.events, Observer: observer{}, Clock: clock{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	config := application.RoomOrchestratorConfig{PlanContext: f.planContext, Projects: f.projects, Rooms: f.rooms, Messages: f.messages, Gate: f.gate, Drivers: fakeRegistry{drivers: map[agentruntime.AgentType]application.StudioDriver{driver.kind: driver}}, Git: gitinspect.New(), Events: f.events, Observer: observer{}, Clock: clock{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	configure(&config)
 	o, err := application.NewRoomOrchestrator(config)
 	if err != nil {

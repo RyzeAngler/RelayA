@@ -8,6 +8,7 @@ export function Modal({
   open,
   onClose,
   title,
+  ariaLabel,
   children,
   className = "",
   busy = false,
@@ -15,12 +16,19 @@ export function Modal({
 }: {
   open: boolean;
   onClose: () => void;
-  title: string;
   children: ReactNode;
   className?: string;
   busy?: boolean;
   description?: string;
-}) {
+} & (
+  | { title: string; ariaLabel?: never }
+  | { title?: never; ariaLabel: string }
+)) {
+  const closeButton = (
+    <Dialog.Close className="icon-button" aria-label="关闭" disabled={busy}>
+      <X size={18} />
+    </Dialog.Close>
+  );
   return (
     <Dialog.Root
       open={open}
@@ -31,17 +39,18 @@ export function Modal({
       <Dialog.Portal>
         <Dialog.Backdrop className="dialog-backdrop" />
         <Dialog.Viewport className="dialog-viewport">
-          <Dialog.Popup className={`dialog ${className}`}>
-            <header className="dialog-header">
-              <Dialog.Title>{title}</Dialog.Title>
-              <Dialog.Close
-                className="icon-button"
-                aria-label="关闭"
-                disabled={busy}
-              >
-                <X size={18} />
-              </Dialog.Close>
-            </header>
+          <Dialog.Popup
+            className={`dialog ${className}`}
+            aria-label={ariaLabel}
+          >
+            {title !== undefined ? (
+              <header className="dialog-header">
+                <Dialog.Title>{title}</Dialog.Title>
+                {closeButton}
+              </header>
+            ) : (
+              closeButton
+            )}
             {description && (
               <Dialog.Description className="dialog-description">
                 {description}
@@ -68,7 +77,7 @@ export function Confirm({
 }: {
   open: boolean;
   title: string;
-  description: string;
+  description?: string;
   confirmLabel: string;
   onConfirm: () => void;
   onClose: () => void;

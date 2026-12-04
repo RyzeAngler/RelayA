@@ -32,7 +32,7 @@ func TestRolloverSummaryUsageIsObservedUnderPreviousNativeSessionAndIndependentE
 				observer.err = errors.New("usage database unavailable")
 			}
 			raw := json.RawMessage(`{"usage":{"input_tokens":4500,"cached_input_tokens":1000,"output_tokens":20}}`)
-			driver := &fakeDriver{kind: agentruntime.Codex, run: func(_ context.Context, request agentruntime.TurnRequest, emit func(agentruntime.NormalizedStreamEvent) error) error {
+			driver := &fakeDriver{kind: agentruntime.Codex, readOnly: true, run: func(_ context.Context, request agentruntime.TurnRequest, emit func(agentruntime.NormalizedStreamEvent) error) error {
 				if request.ProviderSessionID != "previous-native" || !request.NoFileEditHint {
 					t.Fatal("summary did not use existing read-only session")
 				}

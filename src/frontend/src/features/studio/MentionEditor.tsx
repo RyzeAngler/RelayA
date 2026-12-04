@@ -1,3 +1,4 @@
+import { AgentIcon } from "./AgentIcon";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import {
   encodeMention,
@@ -279,7 +280,8 @@ export function MentionEditor({
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => accept(member)}
             >
-              @{member.display_name}
+              <AgentIcon type={member.agent_type} size={16} /> @
+              {member.display_name}
               {choices.some(
                 (other) =>
                   other.id !== member.id &&

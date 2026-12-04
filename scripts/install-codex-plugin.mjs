@@ -17,7 +17,7 @@ if (args.includes("--help") || !marketplace) {
   if (!args.includes("--help")) process.exitCode = 1;
 } else {
   const environment = { ...process.env };
-  if (option("--codex")) environment.RELAYA_CODEX_PATH = resolve(option("--codex"));
+  if (option("--codex")) environment.SUXUAN_CODEX_PATH = resolve(option("--codex"));
   if (option("--codex-home")) environment.CODEX_HOME = resolve(option("--codex-home"));
   const executable = resolveCodexExecutable(environment);
   const run = createCodexRunner({ executable, environment });

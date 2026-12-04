@@ -30,6 +30,12 @@ func (o *RoomOrchestrator) saveAgent(ctx context.Context, job *roomJob, agent ch
 	if err := o.config.Rooms.UpdateRoomAgent(ctx, agent); err != nil {
 		return fmt.Errorf("persist room agent: %w", err)
 	}
+	// The terminal agent row is committed before its SSE notification can be observed.
+	if agent.TurnStatus == "idle" || agent.TurnStatus == "error" {
+		job.terminalMu.Lock()
+		job.terminalSaved = true
+		job.terminalMu.Unlock()
+	}
 	return o.publish(ctx, "agent.updated", job.project.ID, job.room.ID, job.agentID, nil, &agent, nil, nil)
 }
 func (o *RoomOrchestrator) rememberFault(id string, err error) {

@@ -20,8 +20,15 @@ type StudioDriverRegistry interface {
 	Catalog(context.Context) ([]agentruntime.CatalogEntry, error)
 }
 
+// ModelSettingsProvider declares which explicit options a driver accepts
+// when a member is created or updated. An empty override uses CLI defaults.
+type ModelSettingsProvider interface {
+	ModelSettingsCatalog(context.Context) (agentruntime.ModelCatalog, error)
+}
+
 type StudioAdapter interface {
 	StudioDriver
+	ModelSettingsProvider
 	PrepareProject(context.Context, string) (chatroom.ProjectSync, error)
 	Models(context.Context, bool) (agentruntime.ModelCatalog, error)
 	TerminalCommandResolver

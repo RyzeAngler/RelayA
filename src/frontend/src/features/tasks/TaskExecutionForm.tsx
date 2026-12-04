@@ -1,109 +1,106 @@
-import { ArrowRight, ChevronDown } from "lucide-react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { studioQueries } from "../../api/studioQueries";
-import { Button } from "../../components/ui";
-import { DirectoryPickerField } from "../../components/PathPickerFields";
+import { AgentIcon } from "../studio/AgentIcon";
+import { getDesktopBridge } from "../../lib/desktopBridge";
 import type { EligibleAgent } from "../../types/api";
 
 export function TaskExecutionForm({
-  mustAccept,
   directory,
   agentId,
   agents,
-  selectedAgent,
   isActionPending,
-  hasUnavailableFiles,
   onDirectoryChange,
   onAgentChange,
-  onExecute,
 }: {
-  mustAccept: boolean;
   directory: string;
   agentId: string;
   agents: EligibleAgent[];
-  selectedAgent?: EligibleAgent;
   isActionPending: boolean;
-  hasUnavailableFiles: boolean;
   onDirectoryChange: (directory: string) => void;
   onAgentChange: (agentId: string) => void;
-  onExecute: () => void;
 }) {
   const projects = useQuery(studioQueries.projects());
+  const [choosing, setChoosing] = useState(false);
+  const [error, setError] = useState("");
+  const selectDirectory = getDesktopBridge()?.selectDirectory;
+  const registered = projects.data?.projects ?? [];
+  async function chooseProject(value: string) {
+    setError("");
+    if (value !== "@pick-directory") {
+      onDirectoryChange(value);
+      return;
+    }
+    if (!selectDirectory) return;
+    setChoosing(true);
+    try {
+      const path = await selectDirectory({
+        title: "选择本机项目目录",
+        defaultPath: directory || undefined,
+      });
+      if (path) onDirectoryChange(path);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "无法打开系统选择器");
+    } finally {
+      setChoosing(false);
+    }
+  }
   return (
-    <footer className="task-footer execution-controls">
-      <div className="execution-fields">
-        <DirectoryPickerField
-          label="本机项目目录"
+    <>
+      <label className="hub-field">
+        <span>1. 选择本地执行项目</span>
+        <select
+          className="select"
+          aria-label="已打开项目"
           value={directory}
-          onChange={onDirectoryChange}
-          disabled={isActionPending}
-        />
-        <div className="select-shell inset">
-          <select
-            aria-label="已打开项目"
-            value={
-              projects.data?.projects.some(
-                (item) => item.root_path === directory,
-              )
-                ? directory
-                : ""
-            }
-            disabled={isActionPending}
-            onChange={(event) => onDirectoryChange(event.target.value)}
-          >
-            <option value="" disabled>
-              {projects.isError ? "无法读取已打开项目" : "从已打开项目中选择"}
+          disabled={isActionPending || choosing}
+          onChange={(event) => void chooseProject(event.target.value)}
+        >
+          <option value="" disabled>
+            选择本地项目
+          </option>
+          {registered.map((project) => (
+            <option key={project.id} value={project.root_path}>
+              {project.name} — {project.root_path}
             </option>
-            {projects.data?.projects.map((project) => (
-              <option key={project.id} value={project.root_path}>
-                {project.name}
-              </option>
-            ))}
-          </select>
-          <ChevronDown size={15} />
-        </div>
-        <div className="select-shell inset">
-          <select
-            aria-label="执行智能体"
-            value={agentId}
-            disabled={isActionPending}
-            onChange={(event) => onAgentChange(event.target.value)}
-          >
-            <option value="" disabled>
-              选择智能体
-            </option>
-            {agentId && !selectedAgent && (
-              <option value={agentId} disabled>
-                智能体已不可用
-              </option>
+          ))}
+          {directory &&
+            !registered.some((project) => project.root_path === directory) && (
+              <option value={directory}>{directory}</option>
             )}
-            {agents.map((agent) => (
-              <option
-                key={agent.agent_id}
-                value={agent.agent_id}
-                disabled={!agent.selectable}
-              >
-                {agent.display_name}
-                {!agent.selectable
-                  ? ` · ${agent.unavailable_reason || "不可用"}`
-                  : ""}
-              </option>
-            ))}
-          </select>
-          <ChevronDown size={15} />
+          {selectDirectory && (
+            <option value="@pick-directory">选择其他目录…</option>
+          )}
+        </select>
+      </label>
+      {(error || projects.isError) && (
+        <small role="alert">{error || "无法读取已打开项目"}</small>
+      )}
+      <fieldset className="hub-agent-field" disabled={isActionPending}>
+        <legend>
+          <span>2. 选择执行的智能体</span>
+        </legend>
+        <div className="accept-agent-pills">
+          {agents.map((agent) => (
+            <button
+              key={agent.agent_id}
+              data-agent-id={agent.agent_id}
+              type="button"
+              disabled={!agent.selectable}
+              aria-pressed={agentId === agent.agent_id}
+              title={agent.unavailable_reason ?? undefined}
+              className={`accept-agent-pill ${agentId === agent.agent_id ? "picked" : ""}`}
+              onClick={() => onAgentChange(agent.agent_id)}
+            >
+              <AgentIcon type={agent.agent_type} size={16} />
+              <span>{agent.display_name}</span>
+            </button>
+          ))}
+          {!agents.length && (
+            <span className="hub-meta">当前没有可执行此任务的智能体</span>
+          )}
         </div>
-      </div>
-      <Button
-        variant="primary"
-        busy={isActionPending}
-        disabled={
-          !directory.trim() || !selectedAgent?.selectable || hasUnavailableFiles
-        }
-        onClick={onExecute}
-      >
-        {mustAccept ? "接受并执行" : "执行任务"}
-        <ArrowRight size={19} />
-      </Button>
-    </footer>
+      </fieldset>
+    </>
   );
 }

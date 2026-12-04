@@ -156,7 +156,11 @@ func TestDeepSeekRejectsInvalidStreamsAndUnfinishedTurns(t *testing.T) {
 			defer cancel()
 			var terminal agentruntime.NormalizedStreamEvent
 			err := driver.RunTurn(ctx, agentruntime.TurnRequest{WorkingDir: t.TempDir(), Prompt: "answer"}, func(event agentruntime.NormalizedStreamEvent) error { terminal = event; return nil })
-			if err == nil || terminal.Type != agentruntime.Failed {
+			want := agentruntime.Failed
+			if mode == "missing_terminal" {
+				want = agentruntime.Unconfirmed
+			}
+			if err == nil || terminal.Type != want {
 				t.Fatalf("%s falsely completed: %v %+v", mode, err, terminal)
 			}
 			if (mode == "malformed" || mode == "wrong_id") && (strings.Contains(err.Error(), "shutdown") || strings.Contains(err.Error(), "broken pipe")) {

@@ -1,6 +1,7 @@
 package chatrepos_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -59,5 +60,34 @@ func TestCreateRoomWithAgentsRollsBackAndPreservesOrder(t *testing.T) {
 	}
 	if agents[0].ModelName != first.ModelName || agents[0].ReasoningEffort != first.ReasoningEffort || !agents[0].FastMode {
 		t.Fatalf("unexpected model settings: %+v", agents[0])
+	}
+}
+
+func TestRoomListSummarizesMembersInDisplayOrder(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	empty, err := f.rooms.CreateRoom(ctx, chatroom.Room{ProjectID: f.project.ID})
+	must(t, err)
+	populated, err := f.rooms.CreateRoomWithAgents(ctx, chatroom.Room{ProjectID: f.project.ID}, []chatroom.RoomAgent{
+		{ID: "member-z", DisplayName: "Writer", AgentType: agentruntime.Codex},
+		{ID: "member-b", DisplayName: "Reviewer", AgentType: agentruntime.Codex},
+		{ID: "member-a", DisplayName: "Planner", AgentType: agentruntime.Antigravity},
+	})
+	must(t, err)
+	// The API appends members in order. Seed a tie to exercise the ID tie-breaker.
+	_, err = f.db.ExecContext(ctx, "UPDATE room_agents SET display_order=1 WHERE id='member-a'")
+	must(t, err)
+	rooms, err := f.rooms.ListRooms(ctx, f.project.ID)
+	must(t, err)
+	membersByRoom := make(map[string][]agentruntime.AgentType, len(rooms))
+	for _, room := range rooms {
+		membersByRoom[room.ID] = room.MemberAgentTypes
+	}
+	if got := membersByRoom[empty.ID]; got == nil || len(got) != 0 {
+		t.Fatalf("empty room should serialize an empty array, got %#v", got)
+	}
+	want := []agentruntime.AgentType{agentruntime.Codex, agentruntime.Antigravity, agentruntime.Codex}
+	if got := membersByRoom[populated.ID]; !slices.Equal(got, want) {
+		t.Fatalf("room members = %v, want %v", got, want)
 	}
 }

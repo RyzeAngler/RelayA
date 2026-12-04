@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, nativeTheme } = require("electron");
+const { app, BrowserWindow, ipcMain } = require("electron");
 const { createFixtureServer } = require("./fixture-server.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -24,7 +24,13 @@ let servicesState;
 fs.mkdirSync(output, { recursive: true });
 app.commandLine.appendSwitch("force-device-scale-factor", "1");
 app.disableHardwareAcceleration();
+// Vite replaces hashed chunks on each build. Keep the test window on one
+// complete build while other workspace checks are running.
+const dist = path.join(profile, "fixture-ui");
+fs.cpSync(path.resolve(__dirname, "../dist"), dist, { recursive: true });
+app.once("will-quit", () => fs.rmSync(dist, { recursive: true, force: true }));
 const api = createFixtureServer({
+  dist,
   fixture,
   token: "ui-hub-token",
   studioToken: "ui-studio-token",
@@ -88,6 +94,7 @@ async function input(selector, value) {
   await pause(120);
 }
 async function screenshot(name, bounds) {
+  win.webContents.sendInputEvent({ type: "mouseMove", x: 5, y: 5 });
   await until(
     `!document.querySelector('[data-sonner-toast]')`,
     "transient notifications cleared",
@@ -103,18 +110,20 @@ async function screenshot(name, bounds) {
   captures.push({ name, ...capture.getSize() });
 }
 async function captureThemes(name) {
-  const previous = nativeTheme.themeSource;
-  try {
-    for (const theme of ["light", "dark"]) {
-      nativeTheme.themeSource = theme;
+  const previous = await evaluate("document.documentElement.dataset.theme");
+  for (const theme of ["light", "dark", previous]) {
+    if ((await evaluate("document.documentElement.dataset.theme")) !== theme) {
+      await clickLabel(theme === "dark" ? "切换深色主题" : "切换浅色主题");
       await until(
-        `document.documentElement.dataset.appearance === 'system' && matchMedia('(prefers-color-scheme: ${theme})').matches`,
+        `document.documentElement.dataset.theme === '${theme}'`,
         `${theme} theme`,
       );
-      await screenshot(`${name}-${theme}`);
     }
-  } finally {
-    nativeTheme.themeSource = previous;
+    if (
+      theme !== previous ||
+      !captures.some((c) => c.name === `${name}-${theme}`)
+    )
+      await screenshot(`${name}-${theme}`);
   }
 }
 function passed(name) {
@@ -122,8 +131,11 @@ function passed(name) {
   console.log(`PASS ${name}`);
 }
 async function openSettings() {
-  await clickText("设置");
-  await until(`!!document.querySelector('#network-key')`, "settings");
+  await clickLabel("设置");
+  await until(
+    `!!document.querySelector(".storage-settings")`,
+    "storage settings",
+  );
 }
 async function run() {
   await app.whenReady();
@@ -193,15 +205,40 @@ async function run() {
     errors.push(JSON.stringify(details)),
   );
   await win.loadURL(`http://127.0.0.1:${server.address().port}/`);
-  await clickText("跨机协作");
   await until(
-    `document.querySelectorAll('.task-card').length===4`,
+    `document.querySelectorAll('.hub-task-row').length===4`,
     "four real API task cards",
   );
+  assert.deepEqual(
+    await evaluate(`[
+    document.querySelector(".top-frame").getBoundingClientRect().height,
+    document.querySelector(".workspace-rail").getBoundingClientRect().width
+  ]`),
+    [36, 48],
+  );
+  assert.ok(
+    await evaluate(
+      `!document.querySelector("#workspace-sidebar,[aria-label=用量]") && !!document.querySelector(".workspace-rail [aria-current=page][aria-label=任务]")`,
+    ),
+  );
+  passed("Hub rail, workspace switch and 36px/48px L-shaped shell");
+  assert.equal(
+    await evaluate(
+      "document.querySelector('.hub-list').getBoundingClientRect().width",
+    ),
+    350,
+  );
+  assert.deepEqual(
+    await evaluate(
+      "[...document.querySelectorAll('.hub-filter-row .chip-btn')].map(el=>el.textContent)",
+    ),
+    ["全部", "待处理", "执行中", "已完成"],
+  );
   await captureThemes("tasks");
+  await clickLabel("搜索和排序任务");
   await input('[aria-label="搜索任务"]', "部署");
   assert.equal(
-    await evaluate(`document.querySelectorAll('.task-card').length`),
+    await evaluate(`document.querySelectorAll('.hub-task-row').length`),
     1,
   );
   await input('[aria-label="搜索任务"]', "不存在的任务");
@@ -209,102 +246,81 @@ async function run() {
   await input('[aria-label="搜索任务"]', "");
   await input('[aria-label="任务范围"]', "sent");
   assert.equal(
-    await evaluate(`document.querySelectorAll('.task-card').length`),
+    await evaluate(`document.querySelectorAll('.hub-task-row').length`),
     2,
   );
   await input('[aria-label="任务范围"]', "all");
   await clickExpression(
-    `[...document.querySelectorAll('.filter-button')].find(el=>el.textContent.startsWith('待接受'))`,
+    `[...document.querySelectorAll('.hub-filter-row .chip-btn')].find(el=>el.textContent==='待处理')`,
   );
   assert.equal(
-    await evaluate(`document.querySelectorAll('.task-card').length`),
-    1,
+    await evaluate(`document.querySelectorAll('.hub-task-row').length`),
+    2,
   );
   await clickText("全部");
   await clickLabel("任务排序");
   await clickText("最近更新");
   await clickLabel("任务排序");
   await clickText("创建时间");
+  await clickLabel("搜索和排序任务");
   passed("task search, empty results, mailbox and lifecycle filters");
   await clickExpression(
-    `[...document.querySelectorAll('.task-heading')].find(el=>el.textContent.includes('发布版本审查'))`,
+    `[...document.querySelectorAll('.hub-task-row')].find(el=>el.textContent.includes('发布版本审查'))`,
   );
   await until(
-    `!!document.querySelector('button[aria-label="选择本机项目目录"]')`,
+    `!!document.querySelector('select[aria-label="已打开项目"]')`,
     "execution controls",
   );
-  await clickLabel("选择本机项目目录");
-  await input('select[aria-label="执行智能体"]', "a_claude");
-  await clickLabel("收起任务");
+  assert.equal(
+    await evaluate(
+      `document.querySelector(".hub-detail-heading h2").textContent`,
+    ),
+    "发布版本审查",
+    "detail title survives loading payload.title from the Hub response",
+  );
+  await input('[aria-label="已打开项目"]', "@pick-directory");
+  await click('[data-agent-id="a_claude"]');
   await clickExpression(
-    `[...document.querySelectorAll('.task-heading')].find(el=>el.textContent.includes('更新部署文档'))`,
+    `[...document.querySelectorAll('.hub-task-row')].find(el=>el.textContent.includes('更新部署文档'))`,
   );
   await clickExpression(
-    `[...document.querySelectorAll('.task-heading')].find(el=>el.textContent.includes('发布版本审查'))`,
+    `[...document.querySelectorAll('.hub-task-row')].find(el=>el.textContent.includes('发布版本审查'))`,
   );
   await until(
-    `document.querySelector('button[aria-label="选择本机项目目录"] .path-picker-value')?.title==='/work/Suxuan'&&document.querySelector('select[aria-label="执行智能体"]')?.value==='a_claude'`,
+    `document.querySelector('select[aria-label="已打开项目"]')?.value==='/work/Suxuan'&&document.querySelector('[data-agent-id="a_claude"]')?.getAttribute('aria-pressed')==='true'`,
     "per-task draft restoration",
   );
   passed("task draft survives task switching");
   await evaluate(
-    `document.querySelector('.task-card.expanded .button-primary').scrollIntoView({block:'center',behavior:'instant'})`,
+    `document.querySelector('.hub-detail .btn-primary').scrollIntoView({block:'center',behavior:'instant'})`,
   );
-  const primary = await evaluate(
-    `(() => { const r=document.querySelector('.task-card.expanded .button-primary').getBoundingClientRect(); return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}; })()`,
+  const primary = await evaluate(`(() => {
+    const button=document.querySelector('.hub-detail .btn-primary');
+    return {visible:button.getBoundingClientRect().height>0, enabled:!button.disabled, pill:document.querySelector(".accept-agent-pill.picked")?.dataset.agentId};
+  })()`);
+  assert.deepEqual(primary, { visible: true, enabled: true, pill: "a_claude" });
+  passed(
+    "accept action and selected agent pill reflect the local execution draft",
   );
-  const debug = win.webContents.debugger;
-  debug.attach("1.3");
-  try {
-    await debug.sendCommand("Input.dispatchMouseEvent", {
-      type: "mouseMoved",
-      ...primary,
-    });
-    await until(
-      `document.querySelector('.task-card.expanded .button-primary').matches(':hover')`,
-      "task action is hovered",
-    );
-    await debug.sendCommand("Input.dispatchMouseEvent", {
-      type: "mousePressed",
-      ...primary,
-      button: "left",
-      buttons: 1,
-      clickCount: 1,
-    });
-    await until(
-      `Math.abs(new DOMMatrix(getComputedStyle(document.querySelector('.task-card.expanded .button-primary')).transform).a-0.97)<0.005`,
-      "pressed button scales even while hovered",
-    );
-    await debug.sendCommand("Input.dispatchMouseEvent", {
-      type: "mouseMoved",
-      x: 5,
-      y: 5,
-      buttons: 1,
-    });
-    await debug.sendCommand("Input.dispatchMouseEvent", {
-      type: "mouseReleased",
-      x: 5,
-      y: 5,
-      button: "left",
-      clickCount: 1,
-    });
-  } finally {
-    debug.detach();
-  }
-  passed("pointer press animation has precedence over hover");
   await screenshot("workbench-desktop");
   await clickLabel("查看协作关系");
   await until(
-    `document.querySelectorAll('.react-flow__node').length===3`,
-    "current task relationship graph",
-  );
-  assert.equal(
-    await evaluate(`document.querySelector('.network-depth select').value`),
-    "1",
+    `document.querySelectorAll('.react-flow__node').length>3`,
+    "current task and real related tasks",
   );
   assert.ok(
     await evaluate(
-      `!document.querySelector('.network-toolbar strong,.network-footer strong') && !!document.querySelector('.relationship-node.central strong')`,
+      "!document.querySelector('.network-toolbar,.network-footer') && !!document.querySelector('.graph-node.center')",
+    ),
+  );
+  await clickLabel("图谱操作");
+  assert.equal(
+    await evaluate(`document.querySelector('.network-depth select').value`),
+    "2",
+  );
+  assert.ok(
+    await evaluate(
+      `!document.querySelector('.network-toolbar strong,.network-footer strong') && !!document.querySelector('.graph-node.center strong')`,
     ),
     "current task name appears only in its node",
   );
@@ -314,7 +330,7 @@ async function run() {
     "related tasks explicitly expanded",
   );
   await until(
-    `(() => { const canvas=document.querySelector('.network-canvas').getBoundingClientRect(); return [...document.querySelectorAll('.react-flow__node')].every(node=>{const r=node.getBoundingClientRect();return r.left>=canvas.left && r.right<=canvas.right && r.top>=canvas.top && r.bottom<=canvas.bottom;}); })()`,
+    `(() => { const canvas=document.querySelector('.hub-graph-canvas').getBoundingClientRect(); return [...document.querySelectorAll('.react-flow__node')].every(node=>{const r=node.getBoundingClientRect();return r.left>=canvas.left && r.right<=canvas.right && r.top>=canvas.top && r.bottom<=canvas.bottom;}); })()`,
     "expanded nodes automatically fit the canvas",
   );
   await click(".react-flow__controls-zoomout");
@@ -331,30 +347,10 @@ async function run() {
   assert.ok(
     await evaluate(`!document.querySelector('[aria-label="返回上一个中心"]')`),
   );
-  await evaluate(
-    `document.querySelector('.react-flow__node[data-id="task:RA-042"]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`,
-  );
-  await pause(120);
-  assert.ok(
-    await evaluate(`!document.querySelector('[aria-label="返回上一个中心"]')`),
-    "recentering the current node creates no history",
-  );
-  await until(
-    `document.querySelectorAll('.relationship-flow-dot').length > 0`,
-    "moving edge dots",
-  );
   assert.ok(
     await evaluate(
-      `[...document.querySelectorAll('.react-flow__edge-path')].every(el=>el.getAttribute('marker-end')?.includes('url('))`,
+      `[...document.querySelectorAll('.react-flow__edge-path')].every(el=>el.getAttribute('d')?.includes('L'))`,
     ),
-  );
-  const dotPosition = `(() => { const matrix=document.querySelector('.relationship-flow-dot').getCTM(); return {x:matrix.e,y:matrix.f}; })()`;
-  const dotStart = await evaluate(dotPosition);
-  await pause(450);
-  const dotEnd = await evaluate(dotPosition);
-  assert.ok(
-    Math.hypot(dotEnd.x - dotStart.x, dotEnd.y - dotStart.y) > 3,
-    "SVG dot moves along the edge",
   );
   const taskNode = '.react-flow__node[data-id="task:RA-043"]';
   const taskPoint = await evaluate(
@@ -372,10 +368,6 @@ async function run() {
     graphTransform,
     "hover preserves user zoom",
   );
-  await until(
-    `(() => {const edge=document.querySelector('.highlighted-edge .react-flow__edge-path');return !!edge&&getComputedStyle(edge).strokeWidth==='2px';})()`,
-    "highlighted task edge has a 2px stroke",
-  );
   win.webContents.sendInputEvent({ type: "mouseMove", x: 5, y: 5 });
   await until(
     `!document.querySelector('.highlighted-edge,.dimmed-edge')`,
@@ -386,7 +378,9 @@ async function run() {
     await evaluate(
       `document.querySelector('.network-footer strong').textContent`,
     ),
-    await evaluate(`document.querySelector('${taskNode} strong').textContent`),
+    await evaluate(
+      `document.querySelector('${taskNode} strong').textContent.replace('RA-043 ', '')`,
+    ),
   );
   win.webContents.sendInputEvent({ type: "mouseMove", x: 5, y: 5 });
   await until(
@@ -422,44 +416,24 @@ async function run() {
     `document.querySelector('.react-flow__pane').dispatchEvent(new MouseEvent('click',{bubbles:true}))`,
   );
   await until(
-    `!!document.querySelector('.relationship-flow-dot') && !document.querySelector('.highlighted-edge,.dimmed-edge')`,
+    `!document.querySelector('.highlighted-edge,.dimmed-edge')`,
     "pane clears selection",
   );
-  win.webContents.debugger.attach("1.3");
-  await win.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", {
-    features: [{ name: "prefers-reduced-motion", value: "reduce" }],
-  });
-  assert.equal(
-    await evaluate(
-      `getComputedStyle(document.querySelector('.relationship-flow-dot')).display`,
-    ),
-    "none",
-  );
-  assert.ok(
-    await evaluate(
-      `[...document.querySelectorAll('.react-flow__edge-path')].every(el=>!!el.getAttribute('marker-end'))`,
-    ),
-  );
-  await win.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", {
-    features: [],
-  });
-  win.webContents.debugger.detach();
   passed(
-    "network dots move with end arrows, hover and selection highlight task paths, scope and pane clear focus, reduced motion hides dots",
+    "real directed edges, task hover, selection, scope and backdrop focus",
   );
   await click('.react-flow__node[data-id="task:RA-043"]');
   await clickText("以此为中心");
   await until(
-    `!!document.querySelector('.react-flow__node[data-id="task:RA-043"] .central')`,
+    `!!document.querySelector('.react-flow__node[data-id="task:RA-043"] [data-center=true]')`,
     "new network center",
   );
   assert.equal(
     await evaluate(`document.querySelector('.network-depth select').value`),
-    "1",
+    "2",
   );
-  assert.equal(
-    await evaluate(`document.querySelectorAll('.react-flow__node').length`),
-    3,
+  assert.ok(
+    await evaluate(`document.querySelectorAll('.react-flow__node').length>3`),
   );
   assert.ok(
     await evaluate(
@@ -468,13 +442,16 @@ async function run() {
   );
   await clickLabel("返回上一个中心");
   await until(
-    `!!document.querySelector('.react-flow__node[data-id="task:RA-042"] .central') && !document.querySelector('[aria-label="返回上一个中心"]') && document.querySelectorAll('.react-flow__node').length===3`,
+    `!!document.querySelector('.react-flow__node[data-id="task:RA-042"] [data-center=true]') && !document.querySelector('[aria-label="返回上一个中心"]') && document.querySelectorAll('.react-flow__node').length>3`,
     "last history entry returns and hides control",
   );
   passed(
     "network back control appears only for actual center history and hides when exhausted",
   );
+  await clickLabel("图谱操作");
+  win.webContents.sendInputEvent({ type: "mouseMove", x: 5, y: 5 });
   await captureThemes("network");
+  await clickLabel("图谱操作");
   assert.ok(
     await evaluate(
       `new DOMMatrix(getComputedStyle(document.querySelector('.react-flow__viewport')).transform).a >= 0.7`,
@@ -492,29 +469,31 @@ async function run() {
     1,
   );
   await input('[aria-label="查找网络节点"]', "");
-  await clickText("任务");
+  await clickLabel("任务");
   await until(
-    `!document.querySelector('.network-dialog') && !!document.querySelector('.task-card.expanded')`,
+    `!document.querySelector('.graph-stage') && !!document.querySelector('.hub-detail')`,
     "task tab restores the expanded task",
   );
   passed("relationship graph list returns to the expanded task");
   await clickLabel("查看协作关系");
   await until(
-    `document.querySelectorAll('.react-flow__node').length===3 && document.querySelector('.network-depth select')?.value==='1'`,
-    "reopened task resets range and graph view",
+    `document.querySelectorAll('.react-flow__node').length>3 && !document.querySelector('.network-toolbar,.network-list,.network-footer')`,
+    "task graph reopens with default layout",
   );
-  assert.ok(
-    await evaluate(
-      `!document.querySelector('.network-list,.network-toolbar strong,.network-footer strong')`,
-    ),
+  await evaluate(
+    `document.querySelector('.react-flow__node[data-id="task:RA-042"]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`,
   );
-  await clickText("任务");
-  await until(`!document.querySelector('.network-dialog')`, "task tab");
+  await until(
+    `document.querySelector('.hub-detail-heading h2')?.textContent==='发布版本审查'`,
+    "double-click opens the corresponding task",
+  );
+  await clickLabel("任务");
+  await until(`!document.querySelector('.graph-stage')`, "task tab");
   passed(
-    "task network opens with current task only, omits repeated titles and resets graph view on reopen",
+    "task graph shows real related tasks, double-click opens the task and secondary controls are collapsed by default",
   );
   await clickExpression(
-    `[...document.querySelectorAll('.task-heading')].find(el=>el.textContent.includes('环境迁移检查'))`,
+    `[...document.querySelectorAll('.hub-task-row')].find(el=>el.textContent.includes('环境迁移检查'))`,
   );
   await until(
     `!!document.querySelector('.artifact')`,
@@ -543,16 +522,16 @@ async function run() {
   fs.unlinkSync(downloadPath);
   passed("completed task artifact downloads with authenticated request");
   await clickExpression(
-    `[...document.querySelectorAll('.task-heading')].find(el=>el.textContent.includes('整理测试结果'))`,
+    `[...document.querySelectorAll('.hub-task-row')].find(el=>el.textContent.includes('整理测试结果'))`,
   );
   await until(
-    `document.querySelector('button[aria-label="选择本机项目目录"] .path-picker-value')?.title === ""`,
+    `document.querySelector('select[aria-label="已打开项目"]')?.value === ""`,
     "pending task starts without a directory",
   );
-  await clickLabel("选择本机项目目录");
-  await clickText("接受并执行");
+  await input('[aria-label="已打开项目"]', "@pick-directory");
+  await clickText("接受并独立执行");
   await until(
-    `document.querySelector('.task-card.expanded .folio-tab')?.textContent==='执行中'`,
+    `document.querySelector('.hub-execution .badge')?.textContent==='执行中'`,
     "start status",
   );
   assert.ok(
@@ -572,12 +551,12 @@ async function run() {
     "one request accepts and executes with the chosen directory and current revision",
   );
   await clickExpression(
-    `[...document.querySelectorAll('.task-heading')].find(el=>el.textContent.includes('更新部署文档'))`,
+    `[...document.querySelectorAll('.hub-task-row')].find(el=>el.textContent.includes('更新部署文档'))`,
   );
   await clickText("取消任务");
   await clickText("请求取消");
   await until(
-    `document.querySelector('.task-card.expanded .folio-tab')?.textContent==='取消中'`,
+    `document.querySelector('.hub-execution .badge')?.textContent==='取消中'`,
     "cancellation pending",
   );
   assert.equal(
@@ -589,16 +568,18 @@ async function run() {
   fixture.tasks.push(rejected);
   publish("task.created");
   await until(
-    `document.querySelectorAll('.task-card').length===5`,
+    `document.querySelectorAll('.hub-task-row').length===5`,
     "incoming task",
   );
   await clickExpression(
-    `[...document.querySelectorAll('.task-heading')].find(el=>el.textContent.includes('待拒绝任务'))`,
+    `[...document.querySelectorAll('.hub-task-row')].find(el=>el.textContent.includes('待拒绝任务'))`,
   );
-  await clickText("拒绝");
   await clickText("拒绝任务");
+  await clickExpression(
+    `[...document.querySelectorAll('[role="alertdialog"] button,[role="dialog"] button')].find(el=>el.textContent.trim()==="拒绝任务")`,
+  );
   await until(
-    `document.querySelector('.task-card.expanded .folio-tab')?.textContent==='已拒绝'`,
+    `document.querySelector('.hub-execution .badge')?.textContent==='已拒绝'`,
     "rejected state",
   );
   assert.equal(rejected.status, "rejected");
@@ -613,17 +594,17 @@ async function run() {
     });
   publish("task.updated");
   await until(
-    `document.querySelectorAll('.task-card').length===8`,
+    `document.querySelectorAll('.hub-task-row').length===8`,
     "task pagination",
   );
   await clickLabel("下一页");
   assert.equal(
-    await evaluate(`document.querySelectorAll('.task-card').length`),
+    await evaluate(`document.querySelectorAll('.hub-task-row').length`),
     1,
   );
   await clickLabel("上一页");
   assert.equal(
-    await evaluate(`document.querySelectorAll('.task-card').length`),
+    await evaluate(`document.querySelectorAll('.hub-task-row').length`),
     8,
   );
   fixture.tasks = fixture.tasks.filter(
@@ -631,17 +612,18 @@ async function run() {
   );
   publish("task.updated");
   await until(
-    `document.querySelectorAll('.task-card').length===4`,
+    `document.querySelectorAll('.hub-task-row').length===4`,
     "pagination reset",
   );
   passed(
     "reject confirmation and pagination remain consistent after SSE updates",
   );
-  await clickText("协作网络");
+  await clickLabel("协作图谱");
   await until(
-    `document.querySelector('.network-dialog')?.textContent.includes('我的协作网络')`,
+    `document.querySelector('.graph-stage .graph-node.center')?.textContent.includes('MEMBER')`,
     "personal graph",
   );
+  await clickLabel("图谱操作");
   assert.deepEqual(
     await evaluate(
       `[...document.querySelectorAll('.network-depth select')].at(-1).textContent.trim()`,
@@ -662,18 +644,8 @@ async function run() {
   );
   await input(".network-depth select", "all");
   passed("personal graph filters tasks in the list view");
-  await clickText("跨机智能体");
-  await until(`document.querySelectorAll('.agent-card').length===2`, "agents");
-  await clickText("设为默认");
-  await until(
-    `document.querySelector('.agent-claude .default-label')?.textContent.includes('默认智能体')`,
-    "default persisted",
-  );
-  assert.equal(fixture.settings.default_agent_id, "a_claude");
-  passed("default agent persists through settings API");
-  await captureThemes("hub-agents");
-  await clickText("组织");
-  await until(`document.querySelectorAll('.member-card').length===2`, "team");
+  await clickLabel("组织");
+  await until(`document.querySelectorAll('.hub-member').length===2`, "team");
   await captureThemes("team");
   await clickLabel("查看 林远 的详情");
   await until(
@@ -687,65 +659,56 @@ async function run() {
   await clickLabel("选择数据目录");
   await clickLabel("选择文件目录");
   await until(
-    `document.querySelector('button[aria-label="选择数据目录"] .path-picker-value')?.title === '/work/SuxuanData' && document.querySelector('button[aria-label="选择文件目录"] .path-picker-value')?.title === '/work/SuxuanFiles'`,
-    "settings read-only picker values",
+    `document.querySelector('#setDataDir')?.textContent === '/work/SuxuanData' && document.querySelector('#setFileDir')?.textContent === '/work/SuxuanFiles'`,
+    "settings picker values",
   );
-  await input(".profile-settings .field input", "王宁的工作台");
-  await clickText("跨机协作");
+  await clickText("保存目录配置");
+  await until(
+    `!document.querySelector('#setDataDir').disabled`,
+    "storage save settled",
+  );
+  assert.equal(fixture.settings.storage.data_directory, "/work/SuxuanData");
+  assert.equal(fixture.settings.storage.file_directory, "/work/SuxuanFiles");
+  passed("real directory picker selections saved through settings endpoint");
+  await clickText("个人资料");
+  await input("#setDisplayName", "王宁的工作台");
+  await clickLabel("任务");
   await until(
     `document.querySelector('.confirm-dialog')?.textContent.includes('离开设置')`,
     "unsaved guard",
   );
   await clickText("返回");
-  assert.equal(
-    await evaluate(
-      `document.querySelector('.profile-settings .field input').value`,
-    ),
-    "王宁的工作台",
-  );
   fixture.settings.revision++;
   publish("settings.updated");
   await pause(500);
   assert.equal(
-    await evaluate(
-      `document.querySelector('.profile-settings .field input').value`,
-    ),
+    await evaluate(`document.querySelector('#setDisplayName').value`),
     "王宁的工作台",
   );
-  await clickText("保存设置");
-  await until(
-    `[...document.querySelectorAll('button')].some(el=>el.textContent==='载入最新设置')`,
-    "conflict recovery",
-  );
-  assert.ok(
-    !(
-      await evaluate(`document.querySelector('.v3-services').textContent`)
-    ).includes("异常"),
-  );
+  await clickText("保存资料");
   await clickText("载入最新设置");
   await clickText("放弃更改");
-  await until(`!document.querySelector('.confirm-dialog')`, "reload settings");
-  await input(".profile-settings .field input", "王宁的工作台");
-  await clickText("保存设置");
   await until(
-    `document.querySelector('.saved-at')?.textContent.includes('上次保存')`,
-    "settings saved",
+    `!document.querySelector('.confirm-dialog')`,
+    "settings conflict resolved",
+  );
+  await input("#setDisplayName", "王宁的工作台");
+  await clickText("保存资料");
+  await until(
+    `!document.querySelector('#setDisplayName').disabled`,
+    "profile saved",
   );
   assert.equal(fixture.settings.profile.display_name, "王宁的工作台");
   passed("dirty settings survive refresh, conflict and navigation guards");
-  await clickText("生成");
+  await clickText("跨机连接与密钥");
+  await clickText("重新生成");
   assert.equal(
-    await evaluate(`document.querySelector('#network-key').value.length`),
+    await evaluate(`document.querySelector('#setPairKey').value.length`),
     64,
   );
-  await clickLabel("显示网络密钥");
-  assert.equal(
-    await evaluate(`document.querySelector('#network-key').type`),
-    "text",
-  );
-  await clickText("保存连接");
+  await clickText("保存密钥");
   await until(
-    `document.querySelector('#network-key').value===''`,
+    `document.querySelector('#setPairKey').value===''`,
     "key cleared after save",
   );
   assert.ok(
@@ -756,17 +719,14 @@ async function run() {
         req.body.keyLength === 64,
     ),
   );
-  await clickText("清除密钥");
-  await clickText("返回");
-  assert.equal(fixture.connection.enabled, true);
-  passed("network key generation, visibility, save and discard");
+  passed("network key generation and write-only persistence");
   win.setContentSize(390, 844);
   await pause(400);
   await screenshot("settings-mobile");
   assert.ok(
     await evaluate(`document.documentElement.scrollWidth<=window.innerWidth+1`),
   );
-  await clickText("跨机协作");
+  await clickLabel("任务");
   await pause(300);
   await screenshot("workbench-mobile");
   assert.ok(
@@ -782,7 +742,7 @@ async function run() {
   );
   assert.equal(
     await evaluate(
-      `getComputedStyle(document.querySelector('.task-card')).animationName`,
+      `getComputedStyle(document.querySelector('.hub-task-row')).animationName`,
     ),
     "none",
   );
@@ -795,13 +755,11 @@ async function run() {
     "read failure",
   );
   assert.equal(
-    await evaluate(`document.querySelectorAll('.task-card').length`),
+    await evaluate(`document.querySelectorAll('.hub-task-row').length`),
     4,
   );
   assert.ok(
-    !(
-      await evaluate(`document.querySelector('.v3-services').textContent`)
-    ).includes("异常"),
+    !(await evaluate(`Boolean(document.querySelector(".service-banner"))`)),
   );
   passed("task request failure keeps cached tasks and local health");
   api.setTaskFailure(false);

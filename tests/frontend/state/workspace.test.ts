@@ -19,7 +19,7 @@ describe("workspace state", () => {
   it("reveals a task opened from the network outside current filters", () => {
     const state = useWorkspace.getState();
     state.setTaskView({
-      filter: "closed",
+      filter: "completed",
       scope: "sent",
       search: "unrelated",
       taskPage: 4,

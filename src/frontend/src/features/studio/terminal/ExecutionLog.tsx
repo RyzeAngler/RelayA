@@ -66,7 +66,6 @@ function TurnLog({ message }: { message: RoomMessage }) {
   const steps = message.trace_steps ?? [];
   const pieces: (string | StreamTrace)[] = [];
   for (const step of steps) {
-    if (step.type === "context_synced") continue;
     if (step.type === "text_delta") {
       const index = pieces.length - 1;
       if (typeof pieces[index] === "string") pieces[index] += step.text ?? "";
@@ -134,7 +133,7 @@ export function ExecutionLog({
     );
   return (
     <div
-      className="execution-log"
+      className="run-body execution-log"
       ref={panel}
       aria-label={agent.display_name + " 执行记录"}
       onScroll={() => {

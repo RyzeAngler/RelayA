@@ -123,7 +123,7 @@ func collectProcess(ctx, userContext context.Context, command *exec.Cmd, tree pr
 	if processErr != nil {
 		processErr = fmt.Errorf("studio driver exited: %w; %s", processErr, diagnostics.String())
 	}
-	return errors.Join(ctx.Err(), streamErr, processErr)
+	return errors.Join(context.Cause(ctx), streamErr, processErr)
 }
 
 func ownProcessLifetime(ctx, userContext context.Context, command *exec.Cmd, tree proctree.Tree) error {

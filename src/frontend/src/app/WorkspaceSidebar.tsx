@@ -1,124 +1,173 @@
-import {
-  Activity,
-  Bot,
-  FolderPlus,
-  Network,
-  Plus,
-  Search,
-  Settings,
-} from "lucide-react";
 import type { ReactNode } from "react";
+import { useAppearance, useResolvedAppearance } from "../state/appearance";
 import type { Page } from "../state/workspace";
-
-export type ServiceIndicator = "ready" | "failed" | "connecting";
+import { WorkspaceIcon } from "./WorkspaceIcon";
 
 export const workspaceEntries = [
-  { page: "agents", label: "智能体", icon: Bot },
-  { page: "tasks", label: "跨机协作", icon: Network },
-  { page: "monitor", label: "用量", icon: Activity },
-  { page: "settings", label: "设置", icon: Settings },
+  { page: "tasks", label: "任务", title: "跨机协作 · 任务", tip: "跨机任务" },
+  {
+    page: "team",
+    label: "组织",
+    title: "跨机协作 · 组织成员",
+    tip: "组织成员",
+  },
+  {
+    page: "network",
+    label: "协作图谱",
+    title: "跨机协作 · 协作图谱",
+    tip: "协作图谱",
+  },
+  {
+    page: "agents",
+    label: "智能体",
+    title: "本机智能体 CLI",
+    tip: "本机智能体 CLI",
+  },
+  { page: "monitor", label: "用量", title: "用量监控", tip: "用量监控" },
+  { page: "settings", label: "设置", title: "设置", tip: "设置" },
 ] as const;
 
-const serviceLabels: Record<ServiceIndicator, string> = {
-  ready: "在线",
-  failed: "异常",
-  connecting: "连接中",
-};
-
-export function isWorkspaceEntry(page: Page, entry: Page) {
+export function WorkspaceRail({
+  page,
+  hub,
+  onNavigate,
+  onSwitch,
+}: {
+  page: Page;
+  hub: boolean;
+  onNavigate: (page: Page) => void;
+  onSwitch: () => void;
+}) {
+  const appearance = useResolvedAppearance();
+  const setAppearance = useAppearance((s) => s.setAppearance);
+  const switchLabel =
+    page === "agents" || page === "monitor" || page === "settings"
+      ? hub
+        ? "返回跨机协作"
+        : "返回本机工作台"
+      : hub
+        ? "切换至本机工作台"
+        : "切换至跨机协作";
+  const button = ({
+    page: target,
+    label,
+    tip,
+  }: (typeof workspaceEntries)[number]) => (
+    <button
+      key={target}
+      type="button"
+      className={`rail-icon-btn has-tip${page === target ? " active" : ""}`}
+      aria-label={label}
+      data-tip={tip}
+      aria-current={page === target ? "page" : undefined}
+      onClick={() => onNavigate(target)}
+    >
+      <WorkspaceIcon name={target} />
+    </button>
+  );
   return (
-    page === entry ||
-    (entry === "tasks" && ["team", "network", "hub-agents"].includes(page))
+    <nav
+      className="left-rail workspace-rail"
+      aria-label={hub ? "跨机协作导航" : "本机工作台导航"}
+    >
+      <div className="rail-group">
+        <button
+          type="button"
+          className={`suxuan-switch workspace-switch has-tip${hub ? " is-hub" : ""}`}
+          aria-label={switchLabel}
+          data-tip={switchLabel}
+          aria-pressed={hub}
+          onClick={onSwitch}
+        >
+          <svg
+            viewBox="0 0 24 24"
+            width={hub ? 20 : 18}
+            height={hub ? 20 : 18}
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <text
+              x={hub ? 3.5 : 5}
+              y={hub ? 18 : 18.5}
+              fontFamily="Georgia, serif"
+              fontStyle="italic"
+              fontWeight="700"
+              fontSize={hub ? 16 : 18}
+            >
+              S
+            </text>
+            {hub ? (
+              <>
+                <circle cx="18.5" cy="6.5" r="2.1" />
+                <circle cx="18.5" cy="17.5" r="2.1" opacity=".75" />
+                <path
+                  d="M18.5 8.6v6.8"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                  strokeLinecap="round"
+                />
+              </>
+            ) : (
+              <circle cx="17.5" cy="17.5" r="1.4" opacity=".55" />
+            )}
+          </svg>
+        </button>
+        <div className="rail-divider" />
+        {workspaceEntries
+          .filter(
+            ({ page: dest }) =>
+              dest === "agents" ||
+              (hub
+                ? ["tasks", "team", "network"].includes(dest)
+                : dest === "monitor"),
+          )
+          .map(button)}
+      </div>
+      <div className="rail-group">
+        <button
+          type="button"
+          className="rail-icon-btn has-tip"
+          aria-label={appearance === "dark" ? "切换浅色主题" : "切换深色主题"}
+          data-tip="切换深色 / 浅色外观"
+          onClick={() =>
+            setAppearance(appearance === "dark" ? "light" : "dark")
+          }
+        >
+          <WorkspaceIcon name="appearance" />
+        </button>
+        {workspaceEntries
+          .filter((entry) => entry.page === "settings")
+          .map(button)}
+      </div>
+    </nav>
   );
 }
 
 export function WorkspaceSidebar({
-  page,
-  hub,
-  studio,
-  onNavigate,
   onNew,
   onOpen,
-  onPalette,
-  search,
-  onSearch,
   children,
 }: {
-  page: Page;
-  hub: ServiceIndicator;
-  studio: ServiceIndicator;
-  onNavigate: (page: Page) => void;
   onNew: () => void;
   onOpen: () => void;
-  onPalette: () => void;
-  search: string;
-  onSearch: (value: string) => void;
   children: ReactNode;
 }) {
   return (
-    <aside
-      className={`v3-sidebar${/Mac.*Electron/.test(navigator.userAgent) ? " native-macos" : ""}`}
-      id="workspace-sidebar"
-      aria-label="工作台侧边栏"
-    >
-      <div className="v3-sidebar-brand" title="Suxuan · 素弦">
-        <img
-          src="/suxuan-icon.png"
-          alt=""
-          width={20}
-          height={20}
-          className="v3-brand-mark"
-        />
-        <span className="v3-brand-name">Suxuan</span>
-        <span className="v3-brand-sub">素弦</span>
-      </div>
-      <div className="v3-sidebar-tools">
-        <button type="button" className="v3-new" onClick={onNew}>
-          <Plus size={14} />
-          新建会话
+    <aside className="proj-pane" id="workspace-sidebar" aria-label="项目与会话">
+      <div className="proj-actions">
+        <button
+          type="button"
+          className="btn-primary"
+          onClick={onNew}
+          aria-label="新建会话"
+        >
+          + 新建会话
         </button>
-        <button type="button" className="v3-nav-item v3-open" onClick={onOpen}>
-          <FolderPlus size={14} />
+        <button type="button" className="btn-secondary" onClick={onOpen}>
           添加项目
         </button>
       </div>
-      <div className="v3-sidebar-search">
-        <Search size={13} aria-hidden />
-        <input
-          type="search"
-          aria-label="搜索项目与会话"
-          placeholder="搜索项目与会话"
-          value={search}
-          onChange={(event) => onSearch(event.target.value)}
-        />
-        <button
-          type="button"
-          className="v3-shortcut"
-          onClick={onPalette}
-          aria-label="命令面板"
-        >
-          ⌘K
-        </button>
-      </div>
-      <div className="v3-sidebar-tree">{children}</div>
-      <nav className="v3-secondary" aria-label="主导航">
-        {workspaceEntries.map(({ page: target, label, icon: Icon }) => (
-          <button
-            key={target}
-            type="button"
-            className="v3-nav-item"
-            aria-current={isWorkspaceEntry(page, target) ? "page" : undefined}
-            onClick={() => onNavigate(target)}
-          >
-            <Icon size={15} />
-            {label}
-          </button>
-        ))}
-      </nav>
-      <div className="v3-services" aria-label="本机服务状态">
-        <span data-status={studio}>Studio {serviceLabels[studio]}</span>
-        <span data-status={hub}>Hub {serviceLabels[hub]}</span>
-      </div>
+      <div className="proj-list v3-sidebar-tree">{children}</div>
     </aside>
   );
 }

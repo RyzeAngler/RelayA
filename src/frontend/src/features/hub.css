@@ -1,0 +1,304 @@
+.main-content:has(> .hub-tasks-wrap, > .hub-team, > .graph-stage) {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.hub-filter-row,
+.hub-parties,
+.hub-state,
+.hub-action-row,
+.hub-file,
+.hub-id {
+  display: flex;
+  align-items: center;
+}
+.hub-filter-row {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.hub-filter-row .select {
+  width: auto;
+  height: 26px;
+  font-size: 11.5px;
+}
+.hub-task-count,
+.hub-id,
+.hub-meta,
+.hub-field > span,
+.hub-agent-field > legend > span,
+.hub-parties {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.hub-task-count {
+  padding: 0;
+}
+.hub-between {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.hub-id {
+  gap: 5px;
+  overflow-wrap: anywhere;
+}
+.hub-task-row .badge,
+.hub-member .badge {
+  line-height: inherit;
+}
+.hub-task-row strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.hub-list,
+.hub-detail,
+.hub-task-row {
+  min-width: 0;
+}
+.hub-detail-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.hub-detail-heading h2 {
+  line-height: inherit;
+  margin: 2px 0 0;
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.hub-detail-heading button {
+  flex-shrink: 0;
+}
+.hub-detail .card-25d {
+  flex-shrink: 0;
+}
+.hub-detail .card-25d > strong {
+  font-weight: 600;
+}
+.hub-description,
+.hub-device {
+  color: var(--text-secondary);
+}
+.hub-description,
+.hub-context p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.hub-parties,
+.hub-action-row,
+.hub-state {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.hub-context {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+.hub-context h3 {
+  font-size: 12px;
+  margin: 8px 0 2px;
+}
+.hub-context p {
+  margin: 0 0 6px;
+}
+.hub-file {
+  gap: 5px;
+  margin: 4px 0;
+}
+.hub-field {
+  display: block;
+}
+.hub-field .select {
+  margin-top: 4px;
+  width: 100%;
+}
+.hub-agent-field {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.hub-agent-field legend {
+  font: inherit;
+  padding: 0;
+}
+.hub-agent-field .accept-agent-pills {
+  margin-top: 6px;
+}
+.hub-team .hub-member {
+  font: inherit;
+  text-align: left;
+  min-width: 0;
+}
+.hub-member b {
+  font-size: 14px;
+}
+.hub-device {
+  font-size: 11px;
+}
+.hub-member > span:not(.aura) {
+  position: relative;
+}
+.hub-tasks-wrap .task-search-tools {
+  padding: 6px 16px;
+}
+.hub-tasks-wrap > .pagination {
+  flex-shrink: 0;
+}
+.graph-stage .hub-graph-canvas {
+  position: absolute;
+  inset: 0;
+}
+.graph-stage .react-flow {
+  background: transparent;
+  --xy-background-color: transparent;
+}
+.graph-stage .graph-node {
+  position: relative;
+  width: 174px;
+  overflow: hidden;
+}
+.graph-node strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  margin-top: 2px;
+}
+.graph-node .hub-node-kind {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+.graph-node .hub-node-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+.graph-node .aura {
+  width: 90px;
+  height: 90px;
+  top: -25px;
+  right: -20px;
+}
+.graph-node .react-flow__handle {
+  opacity: 0;
+  pointer-events: none;
+}
+.graph-stage .react-flow__edge.highlighted-edge .react-flow__edge-path {
+  filter: brightness(1.3);
+}
+.graph-stage .network-toolbar,
+.graph-stage .network-footer {
+  position: absolute;
+  left: 12px;
+  right: 48px;
+  z-index: 5;
+  margin: 0;
+  padding: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+}
+.graph-stage .network-toolbar {
+  top: 8px;
+}
+.graph-stage .network-footer {
+  bottom: 10px;
+  left: 62px;
+}
+.graph-stage .network-list {
+  position: absolute;
+  inset: 104px 10px 76px;
+  overflow: auto;
+}
+.hub-graph-tools-trigger {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  opacity: 0;
+}
+.graph-stage:hover .hub-graph-tools-trigger,
+.hub-graph-tools-trigger:hover,
+.hub-graph-tools-trigger:focus-visible,
+.hub-graph-tools-trigger[aria-expanded="true"] {
+  opacity: 1;
+}
+@media (max-width: 900px) {
+  .hub-tasks-wrap .hub-split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(90px, 34%) minmax(0, 1fr);
+  }
+  .hub-list {
+    border-right: 0;
+    border-bottom: 1px solid var(--border-hairline);
+  }
+  .hub-detail {
+    padding: 14px;
+  }
+}
+
+.graph-stage .network-search {
+  position: absolute;
+  left: 12px;
+  right: 48px;
+  top: 60px;
+}
+
+.hub-detail-heading .hub-meta button {
+  display: inline;
+  padding: 0;
+  min-height: 0;
+  height: auto;
+  font: inherit;
+  color: inherit;
+  border: 0;
+  box-shadow: none;
+  background: none;
+}
+.hub-request-toggle {
+  line-height: inherit;
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  gap: 4px;
+  font-size: inherit;
+  font-weight: 600;
+}
+.hub-request-toggle svg {
+  color: var(--text-muted);
+}
+
+.graph-node
+  .react-flow__handle:is(.react-flow__handle-left, .react-flow__handle-right) {
+  width: 0;
+  height: 0;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  top: 29px;
+}
+.graph-node .react-flow__handle-right {
+  right: 3px;
+}
+.graph-node .react-flow__handle-left {
+  left: -1px;
+}
+.graph-node[data-kind="task"] .react-flow__handle-left.target {
+  top: 27px;
+}
+.graph-node[data-kind="task"] .react-flow__handle-left.source {
+  top: 37px;
+}

@@ -9,7 +9,9 @@ import (
 	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
 )
 
-func (o *RoomOrchestrator) run(job *roomJob) error {
+var errForeignReceipt = errors.New("provider cannot emit studio-owned context sync receipts")
+
+func (o *RoomOrchestrator) run(job *roomJob) (result error) {
 	if err := job.context.Err(); err != nil {
 		return o.finish(job, chatroom.RoomAgent{}, false, err)
 	}
@@ -22,13 +24,21 @@ func (o *RoomOrchestrator) run(job *roomJob) error {
 	if err != nil {
 		return o.finish(job, agent, false, err)
 	}
-	if job.planTurn != nil || o.config.WorkspaceLock != nil {
-		unlockWorkspace, err := o.workspaces.Acquire(job.context, job.project.RootPath, !job.noFileEdit)
+	acquireWorkspace := o.workspaces.AcquireChat
+	if job.planTurn != nil && chatroom.IsFileSession(job.room.ActiveSessionID) && o.fileDispatch != nil {
+		release, err := o.fileDispatch.acquireWriter(job.project.RootPath, job.room.ActiveSessionID)
 		if err != nil {
 			return o.finish(job, agent, false, err)
 		}
-		defer unlockWorkspace()
+		defer func() { result = errors.Join(result, release()) }()
+	} else if job.planTurn != nil {
+		acquireWorkspace = o.workspaces.AcquirePlan
 	}
+	unlockWorkspace, err := acquireWorkspace(job.context, job.project.RootPath)
+	if err != nil {
+		return o.finish(job, agent, false, err)
+	}
+	defer unlockWorkspace()
 	if turn := job.planTurn; turn != nil {
 		if err := turn.observer.OnNodeTurnStarted(job.context, turn.plan.ID, turn.node.ID, job.message.ID); err != nil {
 			if errors.Is(err, errPlanPaused) {
@@ -38,9 +48,19 @@ func (o *RoomOrchestrator) run(job *roomJob) error {
 			return o.finish(job, agent, false, err)
 		}
 		first := agent.ProviderSessionID == "" || agent.ProviderSessionID != agent.ProtocolSessionID
-		job.prompt = composePlanTask(turn.plan, turn.node, first)
-		if first && o.config.ContextComposer != nil {
-			contextPrompt, err := o.config.ContextComposer.planContext(job.context, job.project.ID, agent)
+		if chatroom.IsFileSession(turn.plan.SessionID) {
+			job.prompt = composeMemberTask(turn.plan, turn.node, agent, first)
+		} else {
+			job.prompt = composePlanTask(turn.plan, turn.node, first)
+		}
+		if first {
+			compose := o.config.PlanContext.Compose
+			if source, ok := o.config.PlanContext.(interface {
+				ComposeFileContext(context.Context, string, chatroom.RoomAgent) (string, error)
+			}); ok && chatroom.IsFileSession(turn.plan.SessionID) {
+				compose = source.ComposeFileContext
+			}
+			contextPrompt, err := compose(job.context, job.project.ID, agent)
 			if err != nil {
 				return o.finish(job, agent, false, err)
 			}
@@ -76,6 +96,7 @@ func (o *RoomOrchestrator) run(job *roomJob) error {
 	o.mu.Unlock()
 
 	completed, err := o.runNative(job, &agent, driver)
+	job.nativeError = err != nil
 	o.mu.Lock()
 	delete(o.active, agent.ID)
 	o.mu.Unlock()
@@ -83,7 +104,7 @@ func (o *RoomOrchestrator) run(job *roomJob) error {
 		err = errors.New("provider completed without a persistent native session identity")
 	}
 	if err == nil && !completed {
-		err = errors.New("provider exited without a completed event")
+		err = agentruntime.ErrUnconfirmed
 	}
 	return o.finish(job, agent, completed, err)
 }
@@ -93,8 +114,9 @@ func (o *RoomOrchestrator) runNative(job *roomJob, agent *chatroom.RoomAgent, dr
 	var terminalErr error
 	job.driverStarted = true
 	request := agentruntime.TurnRequest{SubmissionID: job.submissionID, RoomAgentID: agent.ID, WorkingDir: job.project.RootPath, Prompt: job.prompt,
-		ProviderSessionID: agent.ProviderSessionID, NoFileEditHint: job.noFileEdit, Model: agent.ModelName,
+		ProviderSessionID: agent.ProviderSessionID, Model: agent.ModelName,
 		ReasoningEffort: agent.ReasoningEffort, FastMode: agent.FastMode}
+	request.Interact = o.Interactions.Request(job.room.ID, agent.ID)
 	stopFlushing := o.startStreamFlusher(job)
 	err := driver.RunTurn(job.context, request, func(event agentruntime.NormalizedStreamEvent) error {
 		if err := o.consume(job, agent, event); err != nil {
@@ -102,12 +124,20 @@ func (o *RoomOrchestrator) runNative(job *roomJob, agent *chatroom.RoomAgent, dr
 		}
 		if event.Type == agentruntime.Completed {
 			completed = true
+			job.finalText = event.FinalText
 		}
 		if event.Type == agentruntime.Failed {
 			terminalErr = fmt.Errorf("provider failed: %s", event.Error)
 		}
-		if event.Type == agentruntime.Cancelled {
+		switch event.Type {
+		case agentruntime.Cancelled:
 			terminalErr = context.Canceled
+		case agentruntime.Unconfirmed:
+			terminalErr = agentruntime.ErrUnconfirmed
+		case agentruntime.Interrupted:
+			terminalErr = agentruntime.ErrInterrupted
+		case agentruntime.LimitReached:
+			terminalErr = agentruntime.ErrLimitReached
 		}
 		return nil
 	})
@@ -119,7 +149,7 @@ func (o *RoomOrchestrator) runNative(job *roomJob, agent *chatroom.RoomAgent, dr
 
 func (o *RoomOrchestrator) consume(job *roomJob, agent *chatroom.RoomAgent, event agentruntime.NormalizedStreamEvent) error {
 	if event.Type == agentruntime.ContextSynced {
-		return errors.New("provider cannot emit studio-owned context sync receipts")
+		return errForeignReceipt
 	}
 	if err := o.captureSession(job, agent, event); err != nil {
 		return err
@@ -168,6 +198,9 @@ func (o *RoomOrchestrator) finish(job *roomJob, agent chatroom.RoomAgent, comple
 	}
 	job.mu.Lock()
 	flushText(job)
+	if completed && cause == nil && job.finalText != "" {
+		job.message.ContentMarkdown = job.finalText
+	}
 	if job.driverStarted {
 		if snapshot, err := o.config.Git.Snapshot(ctx, job.project.RootPath); err == nil {
 			job.message.GitDiffStat = "项目全局 Git 快照（归属未确认）\n" + snapshot.DiffStat
@@ -189,6 +222,9 @@ func (o *RoomOrchestrator) finish(job *roomJob, agent chatroom.RoomAgent, comple
 		agent.TurnStatus, agent.ActivePID = "idle", 0
 		if cause != nil && !onlyCancellation(cause) {
 			agent.TurnStatus, agent.LastError = "error", cause.Error()
+			if job.nativeError && chatroom.IsFileSession(job.room.ActiveSessionID) {
+				agent.LastError = nativeFailureLabel(cause)
+			}
 		} else {
 			agent.LastError = ""
 		}
@@ -196,12 +232,29 @@ func (o *RoomOrchestrator) finish(job *roomJob, agent chatroom.RoomAgent, comple
 	}
 	persistenceErr := errors.Join(messageErr, agentErr)
 	if turn := job.planTurn; turn != nil && !job.parked {
-		hookErr := turn.observer.OnNodeTurnFinished(ctx, turn.plan.ID, turn.node.ID, job.project.RootPath, job.message, errors.Join(cause, persistenceErr))
+		receipt := job.message
+		hookCause := cause
+		if chatroom.IsFileSession(turn.plan.SessionID) {
+			receipt.ContentMarkdown = job.finalText
+			if cause != nil && job.nativeError {
+				hookCause = errors.New(nativeFailureLabel(cause))
+			}
+		}
+		hookErr := turn.observer.OnNodeTurnFinished(ctx, turn.plan.ID, turn.node.ID, job.project.RootPath, receipt, errors.Join(hookCause, persistenceErr))
 		persistenceErr = errors.Join(persistenceErr, hookErr)
 	}
 	o.rememberFault(job.message.ID, persistenceErr)
 	return errors.Join(cause, persistenceErr)
 }
+func nativeFailureLabel(err error) string {
+	for _, expected := range []error{errForeignReceipt, agentruntime.ErrAwaitingInput, agentruntime.ErrUnconfirmed, agentruntime.ErrInterrupted, agentruntime.ErrLimitReached, context.DeadlineExceeded, context.Canceled} {
+		if errors.Is(err, expected) {
+			return expected.Error()
+		}
+	}
+	return "CLI 执行失败，详见本轮实时执行记录"
+}
+
 func setTerminalMessage(job *roomJob, completed bool, cause error) {
 	job.message.Status = "completed"
 	if cause != nil || !completed {
@@ -212,8 +265,17 @@ func setTerminalMessage(job *roomJob, completed bool, cause error) {
 	}
 	if cause != nil {
 		eventType := agentruntime.Failed
-		if job.message.Status == "cancelled" {
+		switch {
+		case job.message.Status == "cancelled":
 			eventType = agentruntime.Cancelled
+		case errors.Is(cause, agentruntime.ErrUnconfirmed):
+			eventType = agentruntime.Unconfirmed
+		case errors.Is(cause, agentruntime.ErrAwaitingInput):
+			eventType = agentruntime.WaitingForInput
+		case errors.Is(cause, agentruntime.ErrLimitReached):
+			eventType = agentruntime.LimitReached
+		case errors.Is(cause, agentruntime.ErrInterrupted):
+			eventType = agentruntime.Interrupted
 		}
 		steps := job.message.TraceSteps
 		if len(steps) == 0 || steps[len(steps)-1].Type != eventType || steps[len(steps)-1].Error != cause.Error() {

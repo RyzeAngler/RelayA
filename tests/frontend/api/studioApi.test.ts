@@ -42,7 +42,10 @@ describe("Studio REST contracts", () => {
       name: "新名称",
       budget_limit_usd: 5,
     });
-    await studioApi.createRoom("p/1", "开发室");
+    await studioApi.createRoom("p/1", {
+      title: "开发室",
+      agents: [{ agent_type: "codex", display_name: "Codex", model_name: "" }],
+    });
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       "http://127.0.0.1:44002/api/studio/v1/projects",
       "http://127.0.0.1:44002/api/studio/v1/projects/p%2F1",
@@ -72,7 +75,7 @@ describe("Studio REST contracts", () => {
     );
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual(input);
   });
-  it("confirms the exact revision returned after a draft edit", async () => {
+  it("confirms the revision displayed for the selected plan", async () => {
     const saved: ExecutionPlan = {
       session_id: "session",
       plan_seq: 1,
@@ -86,18 +89,11 @@ describe("Studio REST contracts", () => {
       revision: 8,
       nodes: [],
     };
-    fetchMock.mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      json: async () => ({ code: 0, data: saved }),
-    });
-    const updated = await studioPlans.edit({ ...saved, revision: 7 }, []);
-    await studioPlans.action(updated, "confirm");
+    await studioPlans.action(saved, "confirm");
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "http://127.0.0.1:44002/api/studio/v1/rooms/room/plans/plan/confirm",
+    );
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
-      revision: 7,
-      nodes: [],
-    });
-    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
       revision: 8,
     });
   });

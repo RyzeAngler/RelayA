@@ -2,8 +2,11 @@ package application
 
 import (
 	"context"
+
 	"errors"
 	"fmt"
+	"path"
+	"slices"
 	"strings"
 	"sync"
 
@@ -15,13 +18,19 @@ import (
 // Driver calls run outside this lock in the existing per-agent worker queue.
 type PlanScheduler struct {
 	PlanArtifacts
-	mu    sync.Mutex
-	plans PlanStore
-	turns *RoomOrchestrator
+	writers sessionWriters
+	mu      sync.Mutex
+	plans   PlanStore
+	before  map[string][]string // keyed by the in-flight message, guarded by mu
+	turns   *RoomOrchestrator
 }
 
 func NewPlanScheduler(plans PlanStore, turns *RoomOrchestrator, artifacts PlanArtifacts) *PlanScheduler {
-	return &PlanScheduler{PlanArtifacts: artifacts, plans: plans, turns: turns}
+	s := &PlanScheduler{PlanArtifacts: artifacts, plans: plans, turns: turns, before: make(map[string][]string)}
+	if _, ok := artifacts.(SessionFiles); ok {
+		turns.fileDispatch = s
+	}
+	return s
 }
 
 func planNode(plan *chatroom.ExecutionPlan, id string) *chatroom.PlanNode {
@@ -49,6 +58,23 @@ func (s *PlanScheduler) current(ctx context.Context, roomID, planID string) (cha
 }
 
 func (s *PlanScheduler) publish(ctx context.Context, kind string, plan chatroom.ExecutionPlan, projectID string) error {
+	if chatroom.IsFileSession(plan.SessionID) {
+		project, err := s.turns.config.Projects.GetProject(ctx, projectID)
+		if err != nil {
+			return err
+		}
+		files, err := s.sessionFiles()
+		if err != nil {
+			return err
+		}
+		plans, err := s.plans.ListPlans(ctx, plan.RoomID, plan.SessionID)
+		if err != nil {
+			return err
+		}
+		if err := files.SyncGraph(project.RootPath, plans); err != nil {
+			return err
+		}
+	}
 	return s.turns.config.Events.PublishRoomEvent(ctx, chatroom.RoomEvent{
 		ID: uuid.NewString(), Type: kind, RoomID: plan.RoomID, ProjectID: projectID, Plan: &plan, OccurredAt: s.turns.config.Clock.Now().UTC(),
 	})
@@ -139,6 +165,9 @@ func (s *PlanScheduler) advance(ctx context.Context, plan chatroom.ExecutionPlan
 	}
 	// Confirmation has committed. An HTTP disconnect must not orphan a durable claim.
 	ctx = context.WithoutCancel(ctx)
+	if chatroom.IsFileSession(plan.SessionID) {
+		attachDependencyOutputs(plan.Nodes)
+	}
 	done := make(map[string]bool)
 	for _, node := range plan.Nodes {
 		if node.Status == chatroom.NodeStatusCompleted || node.Status == chatroom.NodeStatusSkipped {
@@ -153,7 +182,6 @@ func (s *PlanScheduler) advance(ctx context.Context, plan chatroom.ExecutionPlan
 		}
 		return saved, err
 	}
-	var advanceErr error
 	for i := range plan.Nodes {
 		node := plan.Nodes[i]
 		if node.Status != chatroom.NodeStatusPending || !dependenciesSatisfied(node.DependsOn, done) {
@@ -162,11 +190,14 @@ func (s *PlanScheduler) advance(ctx context.Context, plan chatroom.ExecutionPlan
 		plan.Nodes[i].Status = chatroom.NodeStatusReady
 		saved, err := s.plans.SavePlan(ctx, plan)
 		if err != nil {
-			return plan, errors.Join(advanceErr, err)
+			return plan, err
 		}
 		plan = saved
-		advanceErr = errors.Join(advanceErr, s.publish(ctx, "plan.node.updated", plan, projectID))
-		if err := s.turns.EnqueuePlanNode(ctx, plan, plan.Nodes[i], s); err != nil {
+		err = s.publish(ctx, "plan.node.updated", plan, projectID)
+		if err == nil {
+			err = s.turns.EnqueuePlanNode(ctx, plan, plan.Nodes[i], s)
+		}
+		if err != nil {
 			plan.Nodes[i].Status = chatroom.NodeStatusFailed
 			plan.Nodes[i].ErrorText = err.Error()
 			plan.Status = chatroom.PlanStatusPaused
@@ -174,10 +205,10 @@ func (s *PlanScheduler) advance(ctx context.Context, plan chatroom.ExecutionPlan
 			if saveErr == nil {
 				saveErr = s.publish(ctx, "plan.paused", saved, projectID)
 			}
-			return saved, errors.Join(advanceErr, err, saveErr)
+			return saved, errors.Join(err, saveErr)
 		}
 	}
-	return plan, advanceErr
+	return plan, nil
 }
 
 func dependenciesSatisfied(dependencies []string, done map[string]bool) bool {
@@ -225,7 +256,11 @@ func (s *PlanScheduler) OnNodeTurnStarted(ctx context.Context, planID, nodeID, m
 	if err != nil {
 		return err
 	}
-	if err := s.RequireNewOutput(project.RootPath, plan.SessionID, node.OutputFile); err != nil {
+	if chatroom.IsFileSession(plan.SessionID) {
+		if err := s.beginMemberDelivery(ctx, project.RootPath, plan, *node, messageID); err != nil {
+			return err
+		}
+	} else if err := s.RequireNewOutput(project.RootPath, plan.SessionID, node.OutputFile); err != nil {
 		return err
 	}
 	node.Status, node.MessageID = chatroom.NodeStatusRunning, messageID
@@ -257,8 +292,19 @@ func (s *PlanScheduler) OnNodeTurnFinished(ctx context.Context, planID, nodeID, 
 	if err != nil {
 		return err
 	}
+	defer delete(s.before, message.ID)
 	node.MessageID = message.ID
-	if runErr == nil {
+	if runErr == nil && chatroom.IsFileSession(plan.SessionID) {
+		node.NativeCompleted = true
+		// Commit the native receipt before opening the output. A restart can
+		// recheck a named file without sending the task to the provider again.
+		plan, err = s.plans.SavePlan(ctx, plan)
+		if err != nil {
+			return err
+		}
+		node = planNode(&plan, nodeID)
+		runErr = s.finishMemberDelivery(ctx, projectRoot, plan, node, message)
+	} else if runErr == nil {
 		node.Verdict, runErr = s.Capture(projectRoot, plan, *node, message.ContentMarkdown)
 	}
 	kind := "plan.node.updated"
@@ -266,7 +312,7 @@ func (s *PlanScheduler) OnNodeTurnFinished(ctx context.Context, planID, nodeID, 
 	case runErr != nil:
 		node.Status, node.ErrorText = chatroom.NodeStatusFailed, runErr.Error()
 	case node.Verdict == chatroom.VerdictBlocked:
-		node.Status, node.ErrorText = chatroom.NodeStatusBlocked, "节点请求人工裁决"
+		node.Status, node.ErrorText = chatroom.NodeStatusBlocked, "节点未能完成，计划已暂停"
 	case node.Verdict == chatroom.VerdictNeedsFix:
 		if node.OnNeedsFix == nil || node.Round >= min(node.OnNeedsFix.MaxRounds, room.MaxHandoffHops) {
 			node.Status, node.ErrorText = chatroom.NodeStatusBlocked, "核验未通过，已达到返工上限或未设置回流目标"
@@ -287,9 +333,11 @@ func (s *PlanScheduler) OnNodeTurnFinished(ctx context.Context, planID, nodeID, 
 	if err != nil {
 		return err
 	}
-	eventErr := s.publish(ctx, kind, saved, room.ProjectID)
+	if err := s.publish(ctx, kind, saved, room.ProjectID); err != nil {
+		return err
+	}
 	_, err = s.advance(ctx, saved, room.ProjectID)
-	return errors.Join(eventErr, err)
+	return err
 }
 
 func (s *PlanScheduler) Cancel(ctx context.Context, roomID, planID string) (chatroom.ExecutionPlan, error) {
@@ -322,6 +370,14 @@ func (s *PlanScheduler) Cancel(ctx context.Context, roomID, planID string) (chat
 }
 
 func (s *PlanScheduler) Resume(ctx context.Context, roomID, planID, nodeID, decision, instruction string) (chatroom.ExecutionPlan, error) {
+	return s.resolveNode(ctx, roomID, planID, nodeID, decision, instruction, nil)
+}
+
+func (s *PlanScheduler) Recheck(ctx context.Context, roomID, planID, nodeID string, paths []string) (chatroom.ExecutionPlan, error) {
+	return s.resolveNode(ctx, roomID, planID, nodeID, "recheck", "", paths)
+}
+
+func (s *PlanScheduler) resolveNode(ctx context.Context, roomID, planID, nodeID, decision, instruction string, selected []string) (chatroom.ExecutionPlan, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	plan, room, err := s.current(ctx, roomID, planID)
@@ -340,6 +396,32 @@ func (s *PlanScheduler) Resume(ctx context.Context, roomID, planID, nodeID, deci
 		return plan, err
 	}
 	switch decision {
+	case "recheck":
+		if !node.NativeCompleted {
+			return plan, fmt.Errorf("%w: 尚未确认原生回合成功", chatroom.ErrConflict)
+		}
+		if len(node.Outputs) == 0 {
+			if len(selected) == 0 {
+				return plan, fmt.Errorf("%w: 请选择本轮产生的文件", chatroom.ErrInvalidArgument)
+			}
+			seen := map[string]bool{}
+			for _, candidate := range selected {
+				if !slices.Contains(node.Candidates, candidate) || seen[candidate] {
+					return plan, chatroom.ErrInvalidArgument
+				}
+				seen[candidate] = true
+				format := "stage-markdown"
+				if strings.EqualFold(path.Ext(candidate), ".json") {
+					format = "json"
+				}
+				node.Outputs = append(node.Outputs, chatroom.DeliverySpec{Path: candidate, Format: format})
+			}
+			node.OutputFile = node.Outputs[0].Path
+		}
+		if err := s.finishMemberDelivery(ctx, project.RootPath, plan, node, chatroom.RoomMessage{}); err != nil {
+			return plan, err
+		}
+		node.Status, node.ErrorText = chatroom.NodeStatusCompleted, ""
 	case "skip":
 		node.Status, node.ErrorText = chatroom.NodeStatusSkipped, instruction
 	case "retry", "continue":
@@ -347,10 +429,30 @@ func (s *PlanScheduler) Resume(ctx context.Context, roomID, planID, nodeID, deci
 		if strings.TrimSpace(instruction) != "" {
 			node.Task += "\n人工裁决：" + instruction
 		}
-		previous := node.OutputFile
-		node.OutputFile = freshOutput(plan, "retry")
-		for i := range plan.Nodes {
-			replaceReferences(plan.Nodes[i].InputFiles, previous, node.OutputFile)
+		if chatroom.IsFileSession(plan.SessionID) {
+			node.NativeCompleted, node.Candidates = false, nil
+			node.Round++
+			node.Deliveries, node.OutputSHA256, node.OutputBytes = nil, "", 0
+			for j := range node.Outputs {
+				spec := &node.Outputs[j]
+				previous := spec.Path
+				ext := path.Ext(previous)
+				spec.Path = fmt.Sprintf("%s-修订%d%s", strings.TrimSuffix(previous, ext), node.Round, ext)
+				for i := range plan.Nodes {
+					replaceReferences(plan.Nodes[i].InputFiles, previous, spec.Path)
+				}
+			}
+			if len(node.Outputs) > 0 {
+				node.OutputFile = node.Outputs[0].Path
+			} else {
+				node.OutputFile = ""
+			}
+		} else {
+			previous := node.OutputFile
+			node.OutputFile = freshOutput(plan, "retry")
+			for i := range plan.Nodes {
+				replaceReferences(plan.Nodes[i].InputFiles, previous, node.OutputFile)
+			}
 		}
 	default:
 		return plan, fmt.Errorf("%w: expected retry or skip", chatroom.ErrInvalidArgument)

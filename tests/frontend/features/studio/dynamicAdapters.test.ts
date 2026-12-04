@@ -36,6 +36,7 @@ describe("dynamic adapter plugin presentation", () => {
       plugin_path: "/work/adapters/gemini-cli",
       protocol: "suxuan.adapter.v1",
       capabilities: {
+        read_only: false,
         studio_chat: true,
         native_tui: false,
         hub_task: false,
@@ -55,7 +56,12 @@ describe("dynamic adapter plugin presentation", () => {
     };
     expect(supportsStudio(plugin)).toBe(true);
     expect(supportsNativeTUI(plugin)).toBe(false);
-    expect(supportsHubTask(plugin)).toBe(false);
+    expect(
+      supportsHubTask({
+        ...plugin,
+        capabilities: { ...plugin.capabilities, hub_task: true },
+      }),
+    ).toBe(false);
     expect(adapterToneClass(plugin.agent_type)).toBe("external");
     expect(formatAgentFallback("gemini-cli")).toBe("Gemini Cli");
   });
@@ -67,8 +73,10 @@ describe("dynamic adapter plugin presentation", () => {
         display_name: "Codex",
         source: "builtin",
         plugin_version: "builtin",
+        plugin_path: "",
         protocol: "builtin",
         capabilities: {
+          read_only: false,
           studio_chat: true,
           native_tui: true,
           hub_task: true,
@@ -91,8 +99,10 @@ describe("dynamic adapter plugin presentation", () => {
         display_name: "Gemini CLI",
         source: "user",
         plugin_version: "1.0.0",
+        plugin_path: "/fixture/gemini",
         protocol: "suxuan.adapter.v1",
         capabilities: {
+          read_only: false,
           studio_chat: true,
           native_tui: false,
           hub_task: false,
@@ -100,6 +110,8 @@ describe("dynamic adapter plugin presentation", () => {
           list_models: false,
         },
         available: true,
+        hub_available: false,
+        native_tui: false,
         executable: "/fixture/bin/gemini",
         version: "0.9.0",
         install_hint: "",
@@ -111,15 +123,40 @@ describe("dynamic adapter plugin presentation", () => {
     ];
     await render(
       createElement(AgentConfigGrid, {
-        agents: entries,
-        adapterDirs: ["/work/Suxuan/adapters"],
+        agents: [
+          ...entries,
+          {
+            ...entries[0],
+            agent_type: "incompatible",
+            display_name: "Incompatible CLI",
+            available: false,
+            hub_available: false,
+          },
+          {
+            ...entries[0],
+            agent_type: "uninstalled",
+            display_name: "Missing CLI",
+            executable: "",
+            available: false,
+            hub_available: false,
+          },
+        ],
       }),
     );
     const cards = document.querySelectorAll(".studio-agent-config");
-    expect(cards.length).toBe(2);
-    expect(document.body.textContent).toContain("外置插件 v1.0.0");
-    expect(document.body.textContent).toContain("suxuan.adapter.v1");
-    expect(document.body.textContent).toContain("原生终端");
-    expect(document.body.textContent).toContain("/work/Suxuan/adapters");
+    expect(cards.length).toBe(3);
+    expect(
+      [...cards].find((card) => card.textContent?.includes("Incompatible CLI"))
+        ?.textContent,
+    ).toContain("不可用");
+    expect(document.body.textContent).not.toContain("Missing CLI");
+    expect(document.body.textContent).toContain("Gemini CLI");
+    expect(document.body.textContent).toContain("/fixture/bin/gemini");
+    expect(document.body.textContent).not.toMatch(
+      /原生终端|插件目录|suxuan.adapter.v1/,
+    );
+    expect(
+      [...cards].every((card) => card.textContent?.includes("检查更新")),
+    ).toBe(true);
   });
 });

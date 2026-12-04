@@ -1,327 +1,365 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bell, ChevronDown, Database } from "lucide-react";
-import { DirectoryPickerField } from "../../components/PathPickerFields";
 import { toast } from "sonner";
 import { desktopApi } from "../../api/desktopApi";
 import { queries } from "../../api/queries";
-import {
-  Avatar,
-  Button,
-  Confirm,
-  CopyButton,
-  Loading,
-  QueryError,
-  Section,
-} from "../../components/ui";
-import { formatDate, formatShortId } from "../../lib/format";
+import type { DesktopServices } from "../../api/useDesktopServices";
+import { Confirm, Loading, QueryError } from "../../components/ui";
+import { getDesktopBridge } from "../../lib/desktopBridge";
 import { useWorkspace } from "../../state/workspace";
-import type { SettingsData } from "../../types/api";
+import type { SettingsData, SettingsPatch } from "../../types/api";
+import { AppearanceSetting } from "./AppearanceSetting";
 import { ConnectionSettings } from "./ConnectionSettings";
 import { LocalServiceSettings } from "./LocalServiceSettings";
-import type { DesktopServices } from "../../api/useDesktopServices";
-import { AppearanceSetting } from "./AppearanceSetting";
 
-function toEditableSettings(settings: SettingsData) {
-  return {
-    name: settings.profile.display_name,
-    agentId: settings.default_agent_id ?? "",
-    dataDirectory: settings.storage.data_directory,
-    fileDirectory: settings.storage.file_directory,
-    received: settings.notifications.task_received,
-    completed: settings.notifications.task_completed,
-  };
-}
-export function SettingsPage({ services }: { services: DesktopServices }) {
-  const settings = useQuery(queries.settings());
+const panes = [
+  ["storage", "数据与存储", "数据与存储目录"],
+  ["connection", "跨机连接与密钥", "跨机连接与配对密钥"],
+  ["profile", "个人资料", "个人资料"],
+  ["appearance", "外观与通知", "外观与通知"],
+  ["services", "本地服务状态", "本地服务运行状态"],
+] as const;
+type Pane = (typeof panes)[number][0];
+
+export function SettingsPage({
+  services,
+  openConnection,
+}: {
+  services: DesktopServices;
+  openConnection: boolean;
+}) {
+  const [pane, setPane] = useState<Pane>(
+    openConnection ? "connection" : "storage",
+  );
+  const [destination, setDestination] = useState<Pane | null>(null);
+  const settingsDirty = useWorkspace((state) => state.settingsDirty);
+  const setSettingsDirty = useWorkspace((state) => state.setSettingsDirty);
+  const ready = services.state.hub.status === "ready";
+  const settings = useQuery({ ...queries.settings(), enabled: ready });
+  useEffect(() => () => setSettingsDirty(false), [setSettingsDirty]);
   return (
-    <div className="page settings-page">
-      <header className="page-heading">
-        <h1>设置</h1>
-      </header>
-      <AppearanceSetting />
-      {settings.isError && (
-        <QueryError
-          error={settings.error}
-          retry={() => void settings.refetch()}
-        />
-      )}
-      {settings.data ? (
-        <SettingsEditor settings={settings.data} services={services} />
-      ) : (
-        settings.isPending && <Loading />
-      )}
+    <div className="settings-split">
+      <nav className="settings-nav" aria-label="设置分类">
+        {panes.map(([value, label]) => (
+          <button
+            type="button"
+            className={`settings-nav-btn${value === pane ? " active" : ""}`}
+            aria-current={value === pane ? "page" : undefined}
+            key={value}
+            onClick={() => {
+              if (value !== pane) {
+                if (settingsDirty) setDestination(value);
+                else setPane(value);
+              }
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+      <div className="settings-content">
+        <div className="settings-inner">
+          <h2>{panes.find(([value]) => value === pane)?.[2]}</h2>
+          {pane === "storage" && (
+            <section className="card-25d" aria-label="数据库文件位置">
+              <strong>数据库文件位置</strong>
+              <dl>
+                {(["hub", "studio"] as const).map((service) => (
+                  <div key={service}>
+                    <dt>{service === "hub" ? "Hub" : "Studio"}</dt>
+                    <dd className="mono">
+                      {services.state[service].databasePath ||
+                        "服务未提供数据库路径"}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          )}
+          {pane === "services" ? (
+            <LocalServiceSettings services={services} />
+          ) : pane === "appearance" ? (
+            <div className="card-25d">
+              <AppearanceSetting />
+              {ready && settings.data && (
+                <NotificationSettings settings={settings.data} />
+              )}
+            </div>
+          ) : !ready ? (
+            <p role="status">Hub 服务尚未就绪</p>
+          ) : pane === "connection" ? (
+            <ConnectionSettings onDirtyChange={setSettingsDirty} />
+          ) : settings.data ? (
+            <SettingsForm
+              key={pane}
+              settings={settings.data}
+              pane={pane}
+              setDirty={setSettingsDirty}
+            />
+          ) : settings.isPending ? (
+            <Loading />
+          ) : null}
+          {settings.isError && !["connection", "services"].includes(pane) && (
+            <QueryError
+              error={settings.error}
+              retry={() => void settings.refetch()}
+            />
+          )}
+        </div>
+      </div>
+      <Confirm
+        open={destination !== null}
+        title="放弃未保存的更改？"
+        confirmLabel="放弃更改"
+        onClose={() => setDestination(null)}
+        onConfirm={() => {
+          if (destination) setPane(destination);
+          setSettingsDirty(false);
+          setDestination(null);
+        }}
+      />
     </div>
   );
 }
 
-function SettingsEditor({
-  settings,
-  services,
-}: {
-  settings: SettingsData;
-  services: DesktopServices;
-}) {
+function useSaveSettings() {
   const client = useQueryClient();
-  const agents = useQuery(queries.agents());
-  const [base, setBase] = useState(settings);
-  const [draft, setDraft] = useState(() => toEditableSettings(settings));
-  const [isConnectionDirty, setIsConnectionDirty] = useState(false);
-  const [isDiscardDialogOpen, setIsDiscardDialogOpen] = useState(false);
-  const avatarInput = useRef<HTMLInputElement>(null);
-  const setDirty = useWorkspace((state) => state.setSettingsDirty);
-  const isDirty =
-    JSON.stringify(draft) !== JSON.stringify(toEditableSettings(base));
-  useEffect(() => {
-    if (!isDirty && settings.revision !== base.revision) {
-      setBase(settings);
-      setDraft(toEditableSettings(settings));
-    }
-  }, [settings, base.revision, isDirty]);
-  useEffect(() => {
-    setDirty(isDirty || isConnectionDirty);
-    return () => setDirty(false);
-  }, [isDirty, isConnectionDirty, setDirty]);
-  const update = <K extends keyof typeof draft>(
-    key: K,
-    value: (typeof draft)[K],
-  ) => setDraft((current) => ({ ...current, [key]: value }));
-  const save = useMutation({
-    mutationFn: () =>
-      desktopApi.updateSettings(
-        {
-          profile: { display_name: draft.name.trim() },
-          ...(draft.agentId ? { default_agent_id: draft.agentId } : {}),
-          storage: {
-            data_directory: draft.dataDirectory.trim(),
-            file_directory: draft.fileDirectory.trim(),
-          },
-          notifications: {
-            task_received: draft.received,
-            task_completed: draft.completed,
-          },
-        },
-        base.revision,
-      ),
+  return useMutation({
+    mutationFn: ({
+      patch,
+      revision,
+    }: {
+      patch: SettingsPatch;
+      revision: number;
+    }) => desktopApi.updateSettings(patch, revision),
     onSuccess: (result) => {
-      setBase(result.settings);
-      setDraft(toEditableSettings(result.settings));
       client.setQueryData(queries.settings().queryKey, result.settings);
       void client.invalidateQueries({ queryKey: ["node"] });
-      void client.invalidateQueries({ queryKey: ["agents"] });
-      toast.success(
-        result.restart_required
-          ? "已保存，目录变更将在重启后生效"
-          : "设置已保存",
-      );
+      toast.success("设置已保存");
     },
   });
+}
+
+function SettingsForm({
+  settings,
+  pane,
+  setDirty,
+}: {
+  settings: SettingsData;
+  pane: "storage" | "profile";
+  setDirty: (dirty: boolean) => void;
+}) {
+  const [edit, setEdit] = useState<SettingsData | null>(null);
+  const [discard, setDiscard] = useState(false);
+  const client = useQueryClient();
+  const current = edit ?? settings;
+  const save = useSaveSettings();
   const reload = useMutation({
-    mutationFn: () => desktopApi.getSettings(),
+    mutationFn: desktopApi.getSettings,
     onSuccess: (value) => {
       client.setQueryData(queries.settings().queryKey, value);
-      setBase(value);
-      setDraft(toEditableSettings(value));
-      setIsDiscardDialogOpen(false);
+      setEdit(null);
+      setDiscard(false);
       save.reset();
     },
   });
-  const avatar = useMutation({
-    mutationFn: async (file: File) => {
-      if (
-        !["image/png", "image/jpeg", "image/webp"].includes(file.type) ||
-        file.size > 5 * 1024 * 1024
-      )
-        throw new Error("请选择不超过 5 MB 的 PNG、JPEG 或 WebP 图片");
-      return desktopApi.uploadAvatar(file);
-    },
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ["settings"] });
-      void client.invalidateQueries({ queryKey: ["node"] });
-      toast.success("头像已更新");
-    },
-  });
+  useEffect(() => {
+    setDirty(edit !== null);
+    return () => setDirty(false);
+  }, [edit, setDirty]);
   return (
     <form
-      className="settings-stack"
+      className={`card-25d ${pane}-settings`}
       onSubmit={(event) => {
         event.preventDefault();
-        if (isDirty && !save.isPending) save.mutate();
+        if (save.isPending) return;
+        const patch =
+          pane === "profile"
+            ? { profile: { display_name: current.profile.display_name.trim() } }
+            : { storage: current.storage };
+        save.mutate(
+          { patch, revision: current.revision },
+          { onSuccess: () => setEdit(null) },
+        );
       }}
     >
-      <section className="surface profile-settings">
-        <div className="avatar-editor">
-          <Avatar
-            name={draft.name}
-            src={settings.profile.avatar_url}
-            size="large"
+      {pane === "storage" ? (
+        (
+          [
+            ["data_directory", "Hub 数据目录偏好（仅记录）", "数据目录"],
+            ["file_directory", "MCP 结果缓存的上级目录", "文件目录"],
+          ] as const
+        ).map(([field, label, pickerTitle]) => (
+          <StoragePath
+            key={field}
+            label={label}
+            pickerTitle={pickerTitle}
+            value={current.storage[field]}
+            disabled={save.isPending}
+            onChange={(path) =>
+              setEdit({
+                ...current,
+                storage: { ...current.storage, [field]: path },
+              })
+            }
           />
-          <Button
-            busy={avatar.isPending}
-            onClick={() => avatarInput.current?.click()}
-          >
-            更换头像
-          </Button>
+        ))
+      ) : (
+        <>
+          <label className="setting-label" htmlFor="setDisplayName">
+            显示名称
+          </label>
           <input
-            ref={avatarInput}
-            type="file"
-            className="visually-hidden"
-            accept="image/png,image/jpeg,image/webp"
-            aria-label="上传头像"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file) avatar.mutate(file);
-              event.target.value = "";
-            }}
-          />
-        </div>
-        <label className="field">
-          <span>显示名称</span>
-          <input
+            id="setDisplayName"
+            className="input"
+            value={current.profile.display_name}
             required
             maxLength={80}
-            value={draft.name}
-            onChange={(event) => update("name", event.target.value)}
             disabled={save.isPending}
-          />
-        </label>
-        <div className="profile-id">
-          <span className="muted">成员 ID</span>
-          <code>{formatShortId(settings.profile.person_id)}</code>
-          <CopyButton value={settings.profile.person_id} />
-        </div>
-      </section>
-      <ConnectionSettings onDirtyChange={setIsConnectionDirty} />
-      <div className="settings-columns">
-        <Section
-          title="执行与存储"
-          icon={<Database />}
-          className="storage-settings"
-        >
-          <div className="settings-fields">
-            <label className="field horizontal">
-              <span>默认智能体</span>
-              <div className="select-shell inset">
-                <select
-                  value={draft.agentId}
-                  onChange={(event) => update("agentId", event.target.value)}
-                  disabled={save.isPending || agents.isPending}
-                >
-                  <option value="" disabled>
-                    选择智能体
-                  </option>
-                  {draft.agentId &&
-                    !agents.data?.items.some(
-                      (agent) => agent.agent_id === draft.agentId,
-                    ) && <option value={draft.agentId}>当前默认智能体</option>}
-                  {agents.data?.items.map((agent) => (
-                    <option key={agent.agent_id} value={agent.agent_id}>
-                      {agent.display_name}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown size={15} />
-              </div>
-            </label>
-            {agents.isError && (
-              <QueryError
-                error={agents.error}
-                retry={() => void agents.refetch()}
-              />
-            )}
-            {(["dataDirectory", "fileDirectory"] as const).map((key) => (
-              <DirectoryPickerField
-                key={key}
-                label={key === "dataDirectory" ? "数据目录" : "文件目录"}
-                value={draft[key]}
-                allowCreate
-                disabled={save.isPending}
-                onChange={(value) => update(key, value)}
-              />
-            ))}
-          </div>
-        </Section>
-        <NotificationSettings
-          draft={draft}
-          disabled={save.isPending}
-          update={update}
-        />
-      </div>
-      <footer className="settings-footer">
-        <span className="muted saved-at">
-          {isDirty
-            ? "有未保存的更改"
-            : `上次保存 ${formatDate(settings.last_saved_at)}`}
-        </span>
-        <div className="button-row">
-          <Button
-            disabled={!isDirty || save.isPending}
-            onClick={() => setIsDiscardDialogOpen(true)}
-          >
-            取消
-          </Button>
-          {save.isError && (
-            <Button onClick={() => setIsDiscardDialogOpen(true)}>
-              载入最新设置
-            </Button>
-          )}
-          <Button
-            type="submit"
-            variant="primary"
-            busy={save.isPending}
-            disabled={
-              !isDirty ||
-              !draft.name.trim() ||
-              !draft.dataDirectory.trim() ||
-              !draft.fileDirectory.trim()
+            onChange={(e) =>
+              setEdit({
+                ...current,
+                profile: { ...current.profile, display_name: e.target.value },
+              })
             }
+          />
+          {current.profile.person_id && (
+            <div className="member-id mono">
+              成员 ID：{current.profile.person_id}
+            </div>
+          )}
+        </>
+      )}
+      <div className="setting-submit">
+        <button
+          type="submit"
+          className="btn-primary"
+          disabled={
+            save.isPending ||
+            (pane === "profile" && !current.profile.display_name.trim())
+          }
+        >
+          {pane === "storage" ? "保存目录配置" : "保存资料"}
+        </button>
+      </div>
+      {save.isError && (
+        <>
+          <QueryError error={save.error} />
+          <button
+            type="button"
+            className="chip-btn"
+            onClick={() => setDiscard(true)}
           >
-            保存设置
-          </Button>
-        </div>
-      </footer>
-      <LocalServiceSettings settings={settings} services={services} />
+            载入最新设置
+          </button>
+        </>
+      )}
       <Confirm
-        open={isDiscardDialogOpen}
-        title="放弃未保存的设置？"
-        description="将重新载入服务器上已保存的设置。"
+        open={discard}
+        title="放弃未保存的更改？"
         confirmLabel="放弃更改"
-        onClose={() => setIsDiscardDialogOpen(false)}
         busy={reload.isPending}
+        error={reload.error}
+        onClose={() => setDiscard(false)}
         onConfirm={() => reload.mutate()}
       />
     </form>
   );
 }
-
-function NotificationSettings({
-  draft,
+function StoragePath({
+  label,
+  pickerTitle,
+  value,
   disabled,
-  update,
+  onChange,
 }: {
-  draft: Pick<ReturnType<typeof toEditableSettings>, "received" | "completed">;
+  label: string;
+  pickerTitle: string;
+  value: string;
   disabled: boolean;
-  update: (key: "received" | "completed", checked: boolean) => void;
+  onChange: (path: string) => void;
 }) {
+  const select = getDesktopBridge()?.selectDirectory;
+  const picker = useMutation({
+    mutationFn: async () =>
+      select?.({
+        title: `选择${pickerTitle}`,
+        defaultPath: value || undefined,
+        allowCreate: true,
+      }),
+    onSuccess: (path) => {
+      if (path) onChange(path);
+    },
+  });
+  const id = pickerTitle === "数据目录" ? "setDataDir" : "setFileDir";
   return (
-    <Section title="通知" icon={<Bell />} className="notification-settings">
-      <div className="notification-fields">
-        {(["received", "completed"] as const).map((key) => (
-          <label className="switch-row" key={key}>
-            <span>{key === "received" ? "收到新任务" : "任务完成"}</span>
-            <input
-              type="checkbox"
-              role="switch"
-              checked={draft[key]}
-              disabled={disabled}
-              onChange={(event) => update(key, event.target.checked)}
-            />
-            <span className="switch-track" aria-hidden="true">
-              <span />
-            </span>
-          </label>
-        ))}
-      </div>
-    </Section>
+    <>
+      <label className="setting-label" htmlFor={id}>
+        {label}
+      </label>
+      {select ? (
+        <button
+          type="button"
+          id={id}
+          className="input mono storage-path"
+          aria-label={`选择${pickerTitle}`}
+          disabled={disabled || picker.isPending}
+          onClick={() => picker.mutate()}
+        >
+          {value}
+        </button>
+      ) : (
+        <input
+          id={id}
+          className="input mono"
+          required
+          value={value}
+          disabled={disabled}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      )}
+      {picker.isError && <QueryError error={picker.error} />}
+    </>
+  );
+}
+
+function NotificationSettings({ settings }: { settings: SettingsData }) {
+  const save = useSaveSettings();
+  const refresh = useQueryClient();
+  return (
+    <>
+      <p>任务通知偏好仅保存在本机，当前版本尚不推送系统通知。</p>
+      {(
+        [
+          ["task_received", "收到跨机任务时通知"],
+          ["task_completed", "跨机任务完成时通知"],
+        ] as const
+      ).map(([field, label]) => (
+        <label className="settings-row" key={field}>
+          <span>{label}</span>
+          <input
+            type="checkbox"
+            checked={settings.notifications[field]}
+            disabled={save.isPending}
+            onChange={(event) =>
+              save.mutate({
+                patch: { notifications: { [field]: event.target.checked } },
+                revision: settings.revision,
+              })
+            }
+          />
+        </label>
+      ))}
+      {save.isError && (
+        <QueryError
+          error={save.error}
+          retry={() =>
+            void refresh.invalidateQueries({
+              queryKey: queries.settings().queryKey,
+            })
+          }
+        />
+      )}
+    </>
   );
 }

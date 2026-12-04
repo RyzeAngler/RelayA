@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -16,6 +17,9 @@ import (
 
 //go:embed schema.sql
 var schema string
+
+//go:embed session_files.sql
+var sessionFilesSchema string
 
 // ErrIncompatibleSchema rejects databases without a supported schema.
 var ErrIncompatibleSchema = errors.New("incompatible studio sqlite schema")
@@ -36,6 +40,15 @@ func Open(ctx context.Context, path string) (_ *sql.DB, err error) {
 	query.Add("_pragma", "foreign_keys(1)")
 	query.Add("_pragma", "busy_timeout(5000)")
 	u.RawQuery = query.Encode()
+	if info, statErr := os.Stat(absolute); statErr == nil && info.Size() > 0 {
+		// Closing even an idle writable SQLite connection can checkpoint an
+		// abandoned WAL. Check the contract before opening one on existing data.
+		if err := validateExistingFile(ctx, u); err != nil {
+			return nil, err
+		}
+	} else if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		return nil, fmt.Errorf("inspect studio database file: %w", statErr)
+	}
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
 		return nil, fmt.Errorf("open studio sqlite: %w", err)
@@ -52,18 +65,42 @@ func Open(ctx context.Context, path string) (_ *sql.DB, err error) {
 	return db, nil
 }
 
+func validateExistingFile(ctx context.Context, uri url.URL) (err error) {
+	query := uri.Query()
+	query.Set("mode", "ro")
+	uri.RawQuery = query.Encode()
+	db, err := sql.Open("sqlite", uri.String())
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+	_, err = inspectSchema(ctx, db)
+	if errors.Is(err, errSessionMigration) {
+		return nil
+	}
+	return err
+}
+
+func inspectSchema(ctx context.Context, db *sql.DB) (empty bool, err error) {
+	objects, err := schemaObjects(ctx, db)
+	if err != nil {
+		return false, fmt.Errorf("inspect studio schema: %w", err)
+	}
+	if len(objects) == 0 {
+		return true, nil
+	}
+	err = validateSchema(ctx, objects)
+	return false, err
+}
+
 func initialize(ctx context.Context, db *sql.DB) error {
 	if err := checkIntegrity(ctx, db); err != nil {
 		return err
 	}
-	objects, err := schemaObjects(ctx, db)
-	if err != nil {
-		return fmt.Errorf("inspect studio schema: %w", err)
-	}
-	if len(objects) != 0 {
-		if err := ensureSchema(ctx, db, objects); err != nil {
-			return err
-		}
+	empty, err := inspectSchema(ctx, db)
+	migrate := errors.Is(err, errSessionMigration)
+	if err != nil && !migrate {
+		return err
 	}
 	var journal string
 	if err := db.QueryRowContext(ctx, "PRAGMA journal_mode = WAL").Scan(&journal); err != nil {
@@ -72,8 +109,11 @@ func initialize(ctx context.Context, db *sql.DB) error {
 	if journal != "wal" {
 		return fmt.Errorf("studio WAL mode unavailable: %s", journal)
 	}
-	if len(objects) == 0 {
-		return createSchema(ctx, db)
+	if empty {
+		return applySchema(ctx, db, schema+sessionFilesSchema)
+	}
+	if migrate {
+		return applySchema(ctx, db, sessionFilesSchema)
 	}
 	return nil
 }
@@ -89,7 +129,7 @@ func checkIntegrity(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-func createSchema(ctx context.Context, db *sql.DB) (err error) {
+func applySchema(ctx context.Context, db *sql.DB, ddl string) (err error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin studio schema: %w", err)
@@ -103,9 +143,12 @@ func createSchema(ctx context.Context, db *sql.DB) (err error) {
 		}
 	}()
 	// Journal mode is selected before the transaction, not inside schema DDL.
-	ddl := strings.ReplaceAll(schema, "PRAGMA journal_mode = WAL;", "")
+	ddl = strings.ReplaceAll(ddl, "PRAGMA journal_mode = WAL;", "")
 	if _, err = tx.ExecContext(ctx, ddl); err != nil {
 		return fmt.Errorf("create studio schema: %w", err)
+	}
+	if err = backfillMemberDirectories(ctx, tx); err != nil {
+		return err
 	}
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("commit studio schema: %w", err)

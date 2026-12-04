@@ -63,7 +63,6 @@ func (o *RoomOrchestrator) EnqueuePlanNode(ctx context.Context, plan chatroom.Ex
 	message, err := o.config.Messages.AppendMessage(ctx, chatroom.RoomMessage{
 		ID: uuid.NewString(), RoomID: room.ID, ReplyToMessageID: plan.SourceMsgID,
 		SenderKind: "agent", SenderAgentID: agent.ID, Status: "queued",
-		NoFileEditRequested: node.Mode == chatroom.ModeReadOnly,
 	})
 	if err != nil {
 		return err
@@ -71,7 +70,7 @@ func (o *RoomOrchestrator) EnqueuePlanNode(ctx context.Context, plan chatroom.Ex
 	jobCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	job := &roomJob{
 		context: jobCtx, cancel: cancel, room: room, project: project, message: message,
-		submissionID: message.ID, agentID: agent.ID, noFileEdit: message.NoFileEditRequested,
+		submissionID: message.ID, agentID: agent.ID,
 		planTurn: &planTurn{plan: plan, node: node, observer: observer},
 	}
 	if err := o.publish(ctx, "turn.queued", project.ID, room.ID, agent.ID, &message, nil, nil, nil); err != nil {

@@ -2,7 +2,10 @@ package orchestrator_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync/atomic"
@@ -112,7 +115,7 @@ func TestSharedAgentGateBlocksOnlyTheHeldAgentAndPreservesQueuedTurn(t *testing.
 func TestDriverSummaryUsesExistingReadOnlySessionAndRejectsPartialOrEditingResult(t *testing.T) {
 	for _, mode := range []string{"success", "partial", "editing"} {
 		t.Run(mode, func(t *testing.T) {
-			driver := &fakeDriver{kind: agentruntime.Codex, run: func(_ context.Context, request agentruntime.TurnRequest, emit func(agentruntime.NormalizedStreamEvent) error) error {
+			driver := &fakeDriver{kind: agentruntime.Codex, readOnly: true, run: func(_ context.Context, request agentruntime.TurnRequest, emit func(agentruntime.NormalizedStreamEvent) error) error {
 				if request.ProviderSessionID != "existing" || !request.NoFileEditHint {
 					return errors.New("summary changed session or write policy")
 				}
@@ -217,6 +220,13 @@ func TestSubmissionRetryPreservesQueuedTargetAndRejectsDifferentPayload(t *testi
 	first, err := f.o.PostMessage(t.Context(), f.room.ID, req)
 	if err != nil {
 		t.Fatal(err)
+	}
+	payload, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.RequestDigest != fmt.Sprintf("%x", sha256.Sum256(payload)) {
+		t.Fatal("persisted retry identity differs from the current message contract")
 	}
 	replay, err := f.o.PostMessage(t.Context(), f.room.ID, req)
 	if err != nil || replay.ID != first.ID {

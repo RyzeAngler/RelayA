@@ -85,7 +85,8 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 describe("live room composer", () => {
-  it("inserts an atomic chip and sends once while another member runs", async () => {
+  it("sends once while another member runs and refreshes only this room and its project list", async () => {
+    const invalidate = vi.spyOn(client, "invalidateQueries");
     const send = vi
       .spyOn(studioPlans, "draft")
       .mockResolvedValue({} as ExecutionPlan);
@@ -110,6 +111,11 @@ describe("live room composer", () => {
       enter();
       await vi.advanceTimersByTimeAsync(5);
     });
+    expect(invalidate.mock.calls.map(([filter]) => filter?.queryKey)).toEqual([
+      ["studio", "plans", roomID],
+      ["studio", "messages", roomID],
+      ["studio", "rooms", room.project_id],
+    ]);
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][0]).toMatchObject({
       room_id: roomID,
@@ -194,10 +200,18 @@ describe("live room composer", () => {
   });
   it("resolves a host prompt in place for just this submission", async () => {
     vi.spyOn(studioApi, "catalog").mockResolvedValue({
+      adapter_dirs: [],
+      diagnostics: [],
       agents: [
         {
           agent_type: "antigravity",
           display_name: "Antigravity",
+          source: "builtin",
+          plugin_path: "",
+          plugin_version: "builtin",
+          protocol: "builtin",
+          native_tui: false,
+          hub_available: false,
           available: true,
           capabilities: {
             studio_chat: true,
@@ -311,7 +325,6 @@ describe("live room composer", () => {
               content_markdown: body,
             },
             agents: [roomAgent(), agent],
-            onDiff: () => {},
           }),
         ),
       ),

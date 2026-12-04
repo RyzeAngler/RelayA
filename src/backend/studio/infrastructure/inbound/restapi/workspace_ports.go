@@ -17,7 +17,7 @@ type Workspace interface {
 	PostMessage(context.Context, string, application.PostMessageRequest) (chatroom.RoomMessage, error)
 	CancelRoom(context.Context, string) error
 	CancelAgent(context.Context, string) error
-	NewSession(context.Context, string) (application.NewSessionResult, error)
+	NewSession(context.Context, string) (application.SessionRolloverResult, error)
 }
 type UsageMonitor interface {
 	Overview(context.Context) (usage.Overview, error)

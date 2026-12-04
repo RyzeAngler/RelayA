@@ -110,6 +110,12 @@ func (adapter *ExternalAdapter) probe(ctx context.Context, hint string) {
 		adapter.catalog.Diagnostic = err.Error()
 		return
 	}
+	// A manifest or an unavailable probe with a guessed path is not a local installation.
+	if !reply.Available && reply.Executable != "" {
+		if _, err := executable(reply.Executable); err != nil {
+			reply.Executable = ""
+		}
+	}
 	adapter.catalog.Executable, adapter.catalog.Version, adapter.catalog.Diagnostic = reply.Executable, reply.Version, reply.Diagnostic
 	caps := adapter.manifest.Capabilities
 	if reported := reply.Capabilities; reported != nil {
@@ -153,7 +159,7 @@ func (adapter *ExternalAdapter) PrepareProject(ctx context.Context, root string)
 func (adapter *ExternalAdapter) Models(ctx context.Context) (agentruntime.ModelCatalog, error) {
 	var result agentruntime.ModelCatalog
 	if !adapter.catalog.Capabilities.ListModels {
-		return agentruntime.ModelCatalog{Models: []agentruntime.ModelOption{}, ReasoningEfforts: []string{}, CustomAllowed: true, Diagnostic: "adapter does not list models"}, nil
+		return agentruntime.ModelCatalog{Models: []agentruntime.ModelOption{}, ReasoningEfforts: []string{}, CustomAllowed: true}, nil
 	}
 	err := adapter.single(ctx, 8*time.Second, "list_models", "model_catalog", "", map[string]any{"executable": adapter.catalog.Executable}, &result)
 	return result, err

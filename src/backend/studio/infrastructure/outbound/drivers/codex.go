@@ -25,6 +25,10 @@ func NewCodex(config CommandConfig) (*CodexDriver, error) {
 	return &CodexDriver{config: normalized}, nil
 }
 
+func (*CodexDriver) ModelSettingsCatalog(ctx context.Context) (agentruntime.ModelCatalog, error) {
+	return agentruntime.ModelCatalog{CustomAllowed: true, SupportsFastMode: true, ReasoningEfforts: []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}}, ctx.Err()
+}
+
 func (*CodexDriver) AgentType() agentruntime.AgentType { return agentruntime.Codex }
 
 func (d *CodexDriver) RunTurn(ctx context.Context, request agentruntime.TurnRequest, emit func(agentruntime.NormalizedStreamEvent) error) error {
@@ -107,6 +111,7 @@ type codexEvent struct {
 	Item  struct {
 		ID      string `json:"id"`
 		Type    string `json:"type"`
+		Phase   string `json:"phase"`
 		Text    string `json:"text"`
 		Command string `json:"command"`
 		Server  string `json:"server"`
@@ -138,13 +143,17 @@ func parseCodex(raw json.RawMessage, stream *turnStream) error {
 		if len(event.Usage) > 0 && string(event.Usage) != "null" {
 			return stream.publish(agentruntime.NormalizedStreamEvent{Type: agentruntime.RawUsage, UsageKind: "turn_aggregate", RawJSON: raw})
 		}
-	case "turn.failed", "error":
+	case "error":
+		return stream.publish(agentruntime.NormalizedStreamEvent{Type: agentruntime.ToolStep, Name: "error", CapabilityKind: "runtime", Text: event.Message, RawJSON: raw})
+	case "turn.failed":
+		stream.terminal = true
 		stream.terminalRaw = raw
 		message := event.Error.Message
 		if message == "" {
 			message = event.Message
 		}
-		return fmt.Errorf("Codex turn failed: %s", message)
+		stream.terminalErr = fmt.Errorf("Codex turn failed: %s", message)
+		return nil
 	case "item.started", "item.updated", "item.completed":
 		return publishCodexItem(event, raw, stream)
 	default:
@@ -156,6 +165,9 @@ func parseCodex(raw json.RawMessage, stream *turnStream) error {
 func publishCodexItem(event codexEvent, raw json.RawMessage, stream *turnStream) error {
 	item := event.Item
 	if item.Type == "agent_message" {
+		if event.Type == "item.completed" && item.Phase == "final_answer" {
+			stream.finalText = item.Text
+		}
 		return stream.publishText(item.ID, item.Text, true, raw)
 	}
 	capability, name := "tool", item.Name
@@ -173,7 +185,9 @@ func publishCodexItem(event codexEvent, raw json.RawMessage, stream *turnStream)
 	}
 	files := make([]string, 0, len(item.Changes))
 	for _, change := range item.Changes {
-		files = append(files, change.Path)
+		if event.Type == "item.completed" {
+			files = append(files, change.Path)
+		}
 	}
 	return stream.publish(agentruntime.NormalizedStreamEvent{
 		Type: agentruntime.ToolStep, CapabilityKind: capability, Name: name, TouchedFiles: files, RawJSON: raw,

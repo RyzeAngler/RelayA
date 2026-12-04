@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/suxuan/suxuan/src/backend/studio/application"
 	"github.com/suxuan/suxuan/src/backend/studio/domain/agentruntime"
 	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/drivers"
 )
@@ -90,7 +91,7 @@ func TestDeepSeekShutdownTimeoutPreservesProcessErrorChain(t *testing.T) {
 	var terminal agentruntime.EventType
 	err := driver.RunTurn(ctx, agentruntime.TurnRequest{WorkingDir: t.TempDir(), Prompt: "answer"}, func(event agentruntime.NormalizedStreamEvent) error { terminal = event.Type; return nil })
 	var exit *exec.ExitError
-	if err == nil || !strings.Contains(err.Error(), "shutdown timed out") || !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &exit) || terminal != agentruntime.Failed {
+	if err == nil || !strings.Contains(err.Error(), "shutdown timed out") || !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &exit) || terminal != agentruntime.Unconfirmed {
 		t.Fatalf("shutdown timeout lost process error: %v", err)
 	}
 }
@@ -168,5 +169,60 @@ func TestDeepSeekSDKCannotInheritManagementTokens(t *testing.T) {
 	driver, _, _ := deepseekFixtureDriver(t, "")
 	if err := driver.RunTurn(t.Context(), agentruntime.TurnRequest{WorkingDir: t.TempDir(), Prompt: "answer"}, func(agentruntime.NormalizedStreamEvent) error { return nil }); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDeepSeekOnlyCompletesAttributedNativeWork(t *testing.T) {
+	for _, tc := range []struct {
+		mode  string
+		event agentruntime.EventType
+		cause error
+	}{
+		{"", agentruntime.Completed, nil},
+		{"foreign-claim", agentruntime.Unconfirmed, agentruntime.ErrUnconfirmed},
+		{"aborted", agentruntime.Cancelled, context.Canceled},
+		{"blocked", agentruntime.WaitingForInput, agentruntime.ErrAwaitingInput},
+		{"max-tokens", agentruntime.LimitReached, agentruntime.ErrLimitReached},
+		{"interrupted", agentruntime.Interrupted, agentruntime.ErrInterrupted},
+		{"forked", agentruntime.Interrupted, agentruntime.ErrInterrupted},
+		{"unknown-ending", agentruntime.Unconfirmed, agentruntime.ErrUnconfirmed},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			t.Parallel()
+			driver, _, _ := deepseekFixtureDriver(t, tc.mode)
+			var last agentruntime.NormalizedStreamEvent
+			err := driver.RunTurn(t.Context(), agentruntime.TurnRequest{WorkingDir: t.TempDir(), Prompt: "answer"}, func(e agentruntime.NormalizedStreamEvent) error { last = e; return nil })
+			if !errors.Is(err, tc.cause) || last.Type != tc.event {
+				t.Fatalf("terminal=%s, err=%v", last.Type, err)
+			}
+			if (last.FinalText == "answer") != (tc.event == agentruntime.Completed) {
+				t.Fatalf("unowned or missing final: %q", last.FinalText)
+			}
+			if tc.event == agentruntime.Cancelled && !cancellationLeavesOnly(err) {
+				t.Fatal("cancel returned an unrelated process failure", err)
+			}
+		})
+	}
+}
+
+func TestDeepSeekAnswersAReverseRequestWhileSessionWaitIsInFlight(t *testing.T) {
+	driver, _, _ := deepseekFixtureDriver(t, "approval")
+	var pending application.NativeInteractions
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	answers := 0
+	err := driver.RunTurn(ctx, agentruntime.TurnRequest{WorkingDir: t.TempDir(), Prompt: "write a file", Interact: pending.Request("room", "agent")}, func(event agentruntime.NormalizedStreamEvent) error {
+		if event.Type == agentruntime.WaitingForInput && event.Name == "interaction_requested" {
+			open := pending.Pending("room")
+			if len(open) != 1 {
+				return errors.New("native request not available to the user")
+			}
+			answers++
+			return pending.Answer("room", open[0].ID, agentruntime.InteractionAnswer{Outcome: "rejected"})
+		}
+		return nil
+	})
+	if !errors.Is(err, agentruntime.ErrAwaitingInput) || answers != 1 || len(pending.Pending("room")) != 0 {
+		t.Fatalf("denial did not return to SDK: answers=%d err=%v", answers, err)
 	}
 }

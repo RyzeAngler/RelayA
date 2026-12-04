@@ -3,8 +3,10 @@ package application
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -14,19 +16,24 @@ import (
 )
 
 type DraftPlanRequest struct {
-	NoFileEditRequested  bool           `json:"no_file_edit_requested,omitempty"`
-	RoomID               string         `json:"room_id"`
-	SessionID            string         `json:"session_id"`
-	EncodedText          string         `json:"encoded_text"`
-	Mentions             []MentionToken `json:"mentions"`
-	AlwaysUseHost        bool           `json:"always_use_host"`
-	TemporaryHostAgentID string         `json:"temporary_host_agent_id,omitempty"`
-	ClientSubmissionID   string         `json:"client_submission_id"`
+	DeliveryMode         string                  `json:"delivery_mode,omitempty"`
+	Outputs              []chatroom.DeliverySpec `json:"outputs,omitempty"`
+	RoomID               string                  `json:"room_id"`
+	SessionID            string                  `json:"session_id"`
+	EncodedText          string                  `json:"encoded_text"`
+	Mentions             []MentionToken          `json:"mentions"`
+	AlwaysUseHost        bool                    `json:"always_use_host"`
+	TemporaryHostAgentID string                  `json:"temporary_host_agent_id,omitempty"`
+	ClientSubmissionID   string                  `json:"client_submission_id"`
 }
 
-// Older submissions and requests using the room's configured host both use the
-// empty digest. An explicit host choice participates in retry identity.
+// An explicit host choice participates in retry identity. Requests using
+// the room's configured host have no override to fingerprint.
 func (r DraftPlanRequest) hostChoiceDigest() string {
+	if r.DeliveryMode != "" || len(r.Outputs) > 0 {
+		data, _ := json.Marshal([]any{r.TemporaryHostAgentID, r.DeliveryMode, r.Outputs})
+		return fmt.Sprintf("%x", sha256.Sum256(data))
+	}
 	if r.TemporaryHostAgentID == "" {
 		return ""
 	}
@@ -83,7 +90,7 @@ func (s *PlanService) Draft(ctx context.Context, roomID string, request DraftPla
 		if err != nil {
 			return plan, err
 		}
-		if message.RequestDigest != request.hostChoiceDigest() || message.ContentMarkdown != request.EncodedText || message.NoFileEditRequested != request.NoFileEditRequested {
+		if message.RequestDigest != request.hostChoiceDigest() || message.ContentMarkdown != request.EncodedText {
 			return plan, fmt.Errorf("%w: 提交标识已用于其他任务", chatroom.ErrConflict)
 		}
 		return s.startDirect(ctx, previous)
@@ -119,27 +126,23 @@ func (s *PlanService) Draft(ctx context.Context, roomID string, request DraftPla
 		if err != nil {
 			return plan, err
 		}
-		task := request.EncodedText
-		if request.NoFileEditRequested {
-			task += "\n用户要求本轮全部节点只读。"
-		}
-		draft, err := s.hostDraft(ctx, room, project, members, plan, task, request.TemporaryHostAgentID)
+		draft, err := s.hostDraft(ctx, room, project, members, plan, request.EncodedText, request.TemporaryHostAgentID)
 		if err != nil {
 			return plan, err
 		}
 		plan.Summary, plan.Nodes = draft.Summary, draft.Nodes
 	}
+	if chatroom.IsFileSession(plan.SessionID) {
+		if err := s.assignMemberDeliveries(ctx, &plan, members, request); err != nil {
+			return plan, err
+		}
+	}
 	if err := chatroom.ValidatePlanNodes(room.ActiveSessionID, plan.Nodes, members, room.MaxHandoffHops); err != nil {
 		return plan, err
 	}
-	if request.NoFileEditRequested {
-		for i := range plan.Nodes {
-			plan.Nodes[i].Mode = chatroom.ModeReadOnly
-		}
-	}
 	message := chatroom.RoomMessage{
 		ID: plan.SourceMsgID, RoomID: room.ID, SenderKind: "user", Status: "completed",
-		ContentMarkdown: request.EncodedText, RequestDigest: request.hostChoiceDigest(), NoFileEditRequested: request.NoFileEditRequested,
+		ContentMarkdown: request.EncodedText, RequestDigest: request.hostChoiceDigest(),
 	}
 	plan, err = s.plans.CreatePlan(ctx, plan, message, request.TemporaryHostAgentID)
 	if err != nil {
@@ -189,32 +192,67 @@ func (s *PlanService) Edit(ctx context.Context, roomID, planID string, revision 
 	if len(nodes) != len(plan.Nodes) {
 		return plan, fmt.Errorf("%w: 请保留草案中的节点", chatroom.ErrInvalidArgument)
 	}
-	// Transport input may change assignments, instructions, permissions and edges. Keep execution-owned fields.
-	for index, patch := range nodes {
-		node := &plan.Nodes[index]
-		if node.ID != patch.ID {
-			return plan, fmt.Errorf("%w: 无效的节点标识", chatroom.ErrInvalidArgument)
-		}
-		if !slices.Equal(node.DependsOn, patch.DependsOn) {
-			for _, previousID := range node.DependsOn {
-				if !slices.Contains(patch.DependsOn, previousID) {
-					if previous := planNode(&plan, previousID); previous != nil {
-						node.InputFiles = slices.DeleteFunc(node.InputFiles, func(file string) bool { return file == previous.OutputFile })
-					}
-				}
-			}
-		}
-		node.AgentID, node.Mode, node.Task, node.DependsOn = patch.AgentID, patch.Mode, patch.Task, patch.DependsOn
-		node.Role, node.OnNeedsFix = patch.Role, patch.OnNeedsFix
-	}
 	members, err := s.rooms.ListRoomAgents(ctx, roomID)
 	if err != nil {
 		return plan, err
 	}
+	memberByID := map[string]chatroom.RoomAgent{}
+	for _, member := range members {
+		memberByID[member.ID] = member
+	}
+	// Remove the old edge contributions as a set before changing their owners.
+	// Explicit project inputs and references to earlier dispatches survive the edit.
+	priorPaths := make(map[string]bool)
+	for _, n := range plan.Nodes {
+		for _, file := range nodeOutputPaths(n) {
+			priorPaths[file] = true
+		}
+	}
+	for i, patch := range nodes {
+		n := &plan.Nodes[i]
+		if n.ID != patch.ID {
+			return plan, fmt.Errorf("%w: 无效的节点标识", chatroom.ErrInvalidArgument)
+		}
+		n.InputFiles = slices.DeleteFunc(n.InputFiles, func(f string) bool { return priorPaths[f] })
+		if chatroom.IsFileSession(plan.SessionID) && n.AgentID != patch.AgentID {
+			dir := memberDirectory(plan.SessionID, memberByID[patch.AgentID])
+			for j := range n.Outputs {
+				n.Outputs[j].Path = path.Join(dir, path.Base(n.Outputs[j].Path))
+			}
+			if n.OutputFile != "" {
+				n.OutputFile = path.Join(dir, path.Base(n.OutputFile))
+			}
+		}
+		n.AgentID, n.Task, n.DependsOn = patch.AgentID, patch.Task, patch.DependsOn
+		n.Role = patch.Role
+		if !chatroom.IsFileSession(plan.SessionID) {
+			n.OnNeedsFix = patch.OnNeedsFix
+		}
+	}
+	if chatroom.IsFileSession(plan.SessionID) {
+		reserved, err := s.reservedPaths(ctx, plan)
+		if err != nil {
+			return plan, err
+		}
+		for _, n := range plan.Nodes {
+			for _, dep := range n.DependsOn {
+				up := planNode(&plan, dep)
+				if up == nil || up.OutputFile != "" {
+					continue
+				}
+				if up.DeliveryMode == "chat" {
+					return plan, fmt.Errorf("%w: 纯问答任务无法提供交接文件", chatroom.ErrInvalidArgument)
+				}
+				up.OutputFile = taskFile(memberDirectory(plan.SessionID, memberByID[up.AgentID]), up.Task, reserved)
+				up.DeliveryMode, up.OutputFormat = "files", "stage-markdown"
+				up.Outputs = []chatroom.DeliverySpec{{Path: up.OutputFile, Format: up.OutputFormat}}
+			}
+		}
+	}
+	attachDependencyOutputs(plan.Nodes)
 	if err := chatroom.ValidatePlanNodes(room.ActiveSessionID, plan.Nodes, members, room.MaxHandoffHops); err != nil {
 		return plan, err
 	}
-	attachDependencyOutputs(plan.Nodes)
 	plan, err = s.plans.SavePlan(ctx, plan)
 	if err == nil {
 		err = s.publishPlan(ctx, room, "plan.updated", plan)
@@ -282,17 +320,27 @@ func (s *PlanService) publishPlan(ctx context.Context, room chatroom.Room, kind 
 // Every dependency contributes its output to the receiving task card, in
 // addition to any explicit project files or previous-session-plan artifacts.
 func attachDependencyOutputs(nodes []chatroom.PlanNode) {
-	outputs := make(map[string]string, len(nodes))
+	outputs := make(map[string][]string, len(nodes))
 	for _, node := range nodes {
-		outputs[node.ID] = node.OutputFile
+		outputs[node.ID] = nodeOutputPaths(node)
 	}
-	for index := range nodes {
-		node := &nodes[index]
-		for _, dependency := range node.DependsOn {
-			file := outputs[dependency]
-			if !slices.Contains(node.InputFiles, file) {
-				node.InputFiles = append(node.InputFiles, file)
-			}
+	for i := range nodes {
+		for _, dep := range nodes[i].DependsOn {
+			nodes[i].InputFiles = mergeStrings(nodes[i].InputFiles, outputs[dep])
 		}
 	}
+}
+
+func nodeOutputPaths(node chatroom.PlanNode) []string {
+	var paths []string
+	for _, spec := range node.Outputs {
+		paths = append(paths, spec.Path)
+	}
+	for _, ref := range node.Deliveries {
+		paths = mergeStrings(paths, []string{ref.Path})
+	}
+	if node.OutputFile != "" && !slices.Contains(paths, node.OutputFile) {
+		paths = append(paths, node.OutputFile)
+	}
+	return paths
 }

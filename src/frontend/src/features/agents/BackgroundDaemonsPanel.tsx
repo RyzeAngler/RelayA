@@ -64,6 +64,7 @@ function DaemonRow({ service }: { service: BackgroundService }) {
     null,
   );
   const mutate = useStudioMutation(
+    [["studio", "services"]],
     (next: "start" | "stop" | "restart" | "delete") =>
       next === "delete"
         ? studioApi.deleteService(service.id)

@@ -11,6 +11,9 @@ import (
 func (job *roomJob) requestCancel() error {
 	job.terminalMu.Lock()
 	defer job.terminalMu.Unlock()
+	if job.terminalSaved {
+		return nil
+	}
 	if job.terminalCommit {
 		return fmt.Errorf("%w: room turn is committing its final state", chatroom.ErrConflict)
 	}

@@ -42,21 +42,23 @@ Open the relationship view from a task or member to see who sent and received re
 
 *Task-centered relationship view with sample data.*
 
-The Organization view shows discovered members and devices. **跨机协作 → 跨机智能体** detects local Codex and Claude Code installations for cross-computer tasks. Settings cover your profile, appearance, task preferences, and LAN connection.
+The Organization view shows discovered members and devices. Use the S icon to switch workspaces. Task details show the local project and agents eligible to run each incoming task. Settings include storage, profile, appearance, pairing and local service status.
 
 ## Local multi-agent Studio & CLI adapter plugins
 
 Open a room in the sidebar and choose from the Studio-capable agents discovered on your computer—including the 4 built-in adapters (`codex`, `antigravity`, `deepseek-harness`, `claude`) and any verified local external plugin implementing `suxuan.adapter.v1`. The right pane follows each member's current turn (and supports splitting vertically for two agents). You can keep sending messages from chat while it is open. On supported Codex installations the pane attaches to the running native TUI.
 
-**智能体** shows detected CLI paths, versions, source badges (`内置` / `外置插件`), capabilities, and trusted scan directories, plus a one-click **打开插件目录** button and **重新扫描** action. The same page manages **本机后台常驻进程** and lists **外部后台进程**. **用量** separates observed consumption and capability calls by agent and displays unavailable measurements as unknown. Electron hosts the UI independently and manages separate `suxuan-hub` and `suxuan-studio` backends, so a Hub failure does not close the local workspace.
+The plan canvas shows each member’s task, dependencies, and delivered files. Review the draft, then use the plan bar to confirm or cancel it, even with the canvas collapsed. A verifier’s final reply determines whether the next step can start.
+
+**智能体** displays the name, version, executable path and status of locally detected CLIs. Each card includes a release check. **用量** shows Token usage, TTFT, TPS and tool, MCP, skill and rule calls for the selected agent. Electron hosts the UI independently and manages separate `suxuan-hub` and `suxuan-studio` backends, so a Hub failure does not close the local workspace.
 
 See the [Studio user guide](docs/public/user-guide.md#10-本机工作台智能体与用量监控), [CLI adapter plugin specification](docs/public/adapter-plugins.md), and [Studio REST API](docs/public/desktop-rest-api.md#16-studio-api).
 
-[Discovered adapters and background services](docs/assets/public/studio-agents.png) · [Read-only usage monitoring](docs/assets/public/studio-monitor.png)
+[Local agent catalog](docs/assets/public/studio-agents.png) · [Read-only usage monitoring](docs/assets/public/studio-monitor.png)
 
 ## Try the desktop demo
 
-Use Node.js 22.12 or later and npm. From the repository root, install the frontend and Electron dependencies, then open the demo.
+Use Node.js 22.12+ on the 22.x line, or Node.js 24.x, with npm. From the repository root, install the frontend and Electron dependencies, then open the demo.
 
 ```bash
 npm --prefix src/frontend ci
@@ -70,12 +72,12 @@ Use the **演示** menu to reset the sample data, add an incoming task, or simul
 
 ## Run from source
 
-Suxuan is in active development, with the application version currently set to `0.2.0`.
+These instructions cover the `feat/multi-agent-studio` branch. Its desktop package version is `0.2.0`. Studio opens databases with the current schema. If an earlier development build created your `studio.db`, keep a backup and start with a fresh Studio database. See [database recovery](docs/public/troubleshooting.md).
 
 ### Prerequisites
 
-- **Go 1.26 or later** for both Go backends and their MCP binaries.
-- **Node.js 22.12 or later**, npm, and Make for frontend development and desktop packaging.
+- **Go 1.26 or later** for the Hub, Studio, and the MCP bridge.
+- **Node.js 22.12+ (22.x) or 24.x**, npm, and Make for frontend development and desktop packaging.
 - **Codex CLI, Antigravity CLI, DeepSeek Harness, Claude Code, or a `suxuan.adapter.v1` plugin**, installed and authenticated on your computer.
 - **Two computers on the same LAN** for a cross-computer handoff.
 
@@ -96,7 +98,7 @@ Run each command block in a separate terminal from the repository root.
 SUXUAN_API_TOKEN=suxuan-development-token make backend
 ```
 
-**2. Start the Go Studio (in a separate terminal).**
+**2. For browser development, start Studio.** Skip this command when using Electron. The desktop shell starts its own Studio process.
 
 ```bash
 SUXUAN_STUDIO_API_TOKEN=suxuan-studio-development-token make studio
@@ -110,24 +112,26 @@ VITE_SUXUAN_STUDIO_API_TOKEN=suxuan-studio-development-token \
 npm --prefix src/frontend run dev
 ```
 
-**4. Open the Electron desktop.**
+**4. For native directory pickers, open Electron.** Prepare its desktop resources once per checkout and rebuild them after backend changes. On Apple Silicon, run the first command below. For other platforms, use the matching target in the [release guide](docs/public/release.md).
 
 ```bash
+npm --prefix desktop run package -- --platform mac --arch arm64 --format dir
+
 SUXUAN_DEV_URL=http://localhost:5173 \
 SUXUAN_DEV_API_TOKEN=suxuan-development-token \
 npm --prefix desktop run dev
 ```
 
-These shell examples use macOS/Linux syntax. The development Hub listens on `127.0.0.1:9090` and Studio listens on `127.0.0.1:9091`, storing data under `var/`. Electron connects to the running Hub and provides native directory pickers and the controlled adapter-directory opener.
+These shell examples use macOS/Linux syntax. The manually started Hub and Studio listen on ports 9090 and 9091 and store data under `var/`. Electron uses the running Hub through the development server. Its own Studio uses a dynamic loopback port and stores its database in the desktop user data directory.
 
 For browser-only development, open [localhost:5173](http://localhost:5173). Use Electron for the complete directory-selection and execution flow. The [development quick-start guide](docs/public/quick-start.md) includes PowerShell equivalents and configurable paths.
 
 ### Connect two computers
 
 1. Start Suxuan on both computers.
-2. Open **Settings → LAN connection** (`设置 → 局域网连接`). Generate a network key on one computer, copy it to the other, and save the connection on both. A key is 64 hexadecimal characters.
+2. Open **Settings → Pairing** (`设置 → 跨机连接与密钥`). Generate a network key on one computer, copy it to the other, and save the connection on both. A key is 64 hexadecimal characters.
 3. Check that the peer is connected and appears in **Organization** (`组织`).
-4. Install and authenticate Codex CLI or Claude Code on the receiving computer, then refresh detection in **跨机协作 → 跨机智能体**.
+4. Install and authenticate Codex CLI or Claude Code on the receiving computer, then open **智能体** to check the detected installation and select an eligible agent in the receiving task.
 5. Register the sender's MCP bridge, send a task, and complete the review and execution steps on the receiving desktop.
 
 Suxuan stores task state and files locally and exchanges them directly between Hubs over an authenticated, encrypted LAN connection. Delivery queues persist locally and retry interrupted transfers. The agent CLI connects to its configured model provider during execution.

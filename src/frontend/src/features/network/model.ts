@@ -6,6 +6,10 @@ export type NetworkNodeData = {
   kind: "person" | "task";
   title: string;
   central: boolean;
+  emphasized?: boolean;
+  subtitle?: string;
+  deviceLabel?: string;
+  local?: boolean;
   person?: PersonRef;
   task?: TaskSummary;
 };
@@ -88,8 +92,7 @@ export function buildNetwork(
   if (!data.has(centerId))
     data.set(centerId, {
       kind: center.kind,
-      title:
-        identity?.display_name || (center.kind === "person" ? "成员" : "任务"),
+      title: identity?.display_name || center.id,
       central: true,
       person: identity,
     });
@@ -116,60 +119,68 @@ export function buildNetwork(
     levels.set(level, [...(levels.get(level) ?? []), id]);
   });
   const nodes: NetworkNode[] = [];
-  let previousRadius = 0;
-  [...levels.entries()]
-    .sort(([a], [b]) => a - b)
-    .forEach(([level, ids]) => {
-      const radius =
-        level === 0
-          ? 0
-          : Math.max(previousRadius + 260, (ids.length * 280) / (2 * Math.PI));
-      previousRadius = radius;
-      ids.forEach((id, index) => {
-        const angle = (2 * Math.PI * index) / ids.length;
-        nodes.push({
-          id,
-          type: "relationship",
-          data: data.get(id)!,
-          position: {
-            x: Math.cos(angle) * radius,
-            y: Math.sin(angle) * radius * 0.42,
-          },
-          ariaLabel: data.get(id)!.title,
-          selectable: true,
-        });
+  const widestLevel = Math.max(
+    1,
+    ...Array.from(levels.values(), (ids) => ids.length),
+  );
+  const middleY = Math.max(120, 50 + (widestLevel - 1) * 70);
+  const roleTasks = center.kind === "task" && rootTask ? [rootTask] : chosen;
+  levels.forEach((ids, level) => {
+    const column =
+      center.kind === "task"
+        ? level === 0
+          ? 1
+          : level === 1
+            ? 0
+            : level
+        : level;
+    ids.forEach((id, index) => {
+      const node = data.get(id)!;
+      if (node.person) {
+        const endpoint = node.person.person_id;
+        const received = roleTasks.some(
+          (task) => task.recipient.person_id === endpoint,
+        );
+        const sent = roleTasks.some(
+          (task) => task.sender.person_id === endpoint,
+        );
+        node.subtitle = [sent && "发起方", received && "接收方"]
+          .filter(Boolean)
+          .join(" · ");
+      }
+      nodes.push({
+        id,
+        type: "relationship",
+        data: node,
+        position: {
+          x: column === 0 ? 70 : 320 + (column - 1) * 255,
+          y:
+            middleY +
+            (index - (ids.length - 1) / 2) * 140 +
+            (ids.length > 1 ? 15 : 0),
+        },
+        ariaLabel: node.title,
+        selectable: true,
       });
     });
+  });
   const positioned = new Map(nodes.map((node) => [node.id, node.position]));
   const routedEdges = edges.map((edge) => {
-    const source = positioned.get(edge.source)!;
-    const target = positioned.get(edge.target)!;
-    const dx = target.x - source.x;
-    const dy = target.y - source.y;
-    const bypassCenter = Math.abs(dx) > 400 && Math.abs(dy) < 90;
-    const horizontal = Math.abs(dx) > Math.abs(dy);
-    const from = bypassCenter
-      ? "top"
-      : horizontal
-        ? dx > 0
-          ? "right"
-          : "left"
-        : dy > 0
-          ? "bottom"
-          : "top";
-    const to = bypassCenter
-      ? "top"
-      : horizontal
-        ? dx > 0
-          ? "left"
-          : "right"
-        : dy > 0
-          ? "top"
-          : "bottom";
+    const rightward =
+      positioned.get(edge.target)!.x >= positioned.get(edge.source)!.x;
+    const secondary =
+      center.kind === "task" &&
+      edge.source !== centerId &&
+      edge.target !== centerId;
     return {
       ...edge,
-      sourceHandle: `source-${from}`,
-      targetHandle: `target-${to}`,
+      sourceHandle: rightward ? "source-right" : "source-left",
+      targetHandle: rightward ? "target-left" : "target-right",
+      style: {
+        stroke: secondary ? "rgba(168,85,247,.45)" : "rgba(59,130,246,.45)",
+        strokeWidth: 1.8,
+        strokeDasharray: secondary ? "4 3" : undefined,
+      },
     };
   });
   return {

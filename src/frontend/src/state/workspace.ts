@@ -7,10 +7,9 @@ export type Page =
   | "team"
   | "network"
   | "agents"
-  | "hub-agents"
   | "settings";
 export type Scope = "all" | "inbox" | "sent";
-export type TaskFilter = "all" | "pending" | "ready" | "active" | "closed";
+export type TaskFilter = "all" | "pending" | "active" | "completed";
 export type TaskSort = "created" | "updated";
 export type NetworkCenter = { kind: "task" | "person"; id: string };
 export type ExecutionDraft = { directory: string; agentId: string };
@@ -47,7 +46,7 @@ interface Workspace {
 }
 
 export const useWorkspace = create<Workspace>((set) => ({
-  page: "studio",
+  page: "tasks",
   expandedTask: null,
   revealTask: null,
   scope: "all",

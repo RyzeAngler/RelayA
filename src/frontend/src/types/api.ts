@@ -2,7 +2,7 @@
 
 export type PresenceStatus = "online" | "offline";
 export type NetworkStatus = "connected" | "disconnected" | "degraded";
-export type AgentType = "codex" | "claude";
+export type AgentType = string;
 export type AgentStatus = "online" | "offline" | "degraded";
 export type AgentAvailability = "idle" | "busy" | "unavailable";
 export type TaskStatusGroup =
@@ -109,7 +109,7 @@ export interface EligibleAgent {
   unavailable_reason: string | null;
 }
 
-export interface TaskDetail extends TaskSummary {
+export interface TaskDetail extends Omit<TaskSummary, "title"> {
   payload: TaskPayload;
   assigned_agent_id: string | null;
   outcome?: TaskOutcome;

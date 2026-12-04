@@ -124,7 +124,6 @@ function PathPickerField({
           </button>
         )}
       </div>
-      {!pick && <small className="muted">请在桌面端{buttonText}。</small>}
       {error && <small role="alert">{error}</small>}
     </div>
   );

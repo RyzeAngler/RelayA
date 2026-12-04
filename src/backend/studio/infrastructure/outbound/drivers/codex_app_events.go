@@ -1,7 +1,6 @@
 package drivers
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +14,8 @@ type codexEventState struct {
 	emit         func(agentruntime.NormalizedStreamEvent) error
 	text         map[string]string
 	usageTotal   json.RawMessage
+	finalText    string
+	phases       map[string]string
 }
 
 func (s *codexEventState) consume(f rpcFrame) (bool, error) {
@@ -26,13 +27,14 @@ func (s *codexEventState) consume(f rpcFrame) (bool, error) {
 	var p struct {
 		ThreadID, TurnID, ItemID, Delta, Message string
 		Error                                    struct{ Message string }
+		WillRetry                                bool
 		Turn                                     struct {
 			ID, Status string
 			Error      *struct{ Message string }
 		}
 		Item struct {
-			Type, ID, Text, Command, Server, Tool string
-			Changes                               []struct{ Path string }
+			Type, ID, Text, Command, Server, Tool, Phase string
+			Changes                                      []struct{ Path string }
 		}
 		TokenUsage struct{ Last, Total json.RawMessage }
 	}
@@ -50,37 +52,56 @@ func (s *codexEventState) consume(f rpcFrame) (bool, error) {
 	case "error":
 		// A terminal failure is confirmed by turn/completed.
 		e.Type, e.Text = agentruntime.ToolStep, p.Error.Message
+		if p.WillRetry {
+			e.Name = "retrying"
+		}
 	case "turn/completed":
 		switch p.Turn.Status {
 		case "completed":
-			e.Type = agentruntime.Completed
+			e.Type, e.FinalText = agentruntime.Completed, s.finalText
 		case "interrupted":
-			if err := s.emit(agentruntime.NormalizedStreamEvent{Type: agentruntime.Cancelled, ProviderSessionID: s.thread}); err != nil {
+			if err := s.emit(agentruntime.NormalizedStreamEvent{Type: agentruntime.Interrupted, ProviderSessionID: s.thread}); err != nil {
 				return true, err
 			}
-			return true, context.Canceled
+			return true, agentruntime.ErrInterrupted
 		case "failed":
 			if p.Turn.Error == nil {
 				return true, errors.New("Codex turn failed")
 			}
 			return true, fmt.Errorf("Codex: %s", p.Turn.Error.Message)
 		default:
-			return false, fmt.Errorf("Codex turn/completed: unknown status %q", p.Turn.Status)
+			return true, fmt.Errorf("%w: Codex turn/completed: unknown status %q", agentruntime.ErrUnconfirmed, p.Turn.Status)
 		}
 		return true, s.emit(e)
 	case "item/agentMessage/delta":
 		s.text[p.ItemID] += p.Delta
-		e.Type, e.Text = agentruntime.TextDelta, p.Delta
+		e.Type, e.Text, e.Phase = agentruntime.TextDelta, p.Delta, codexPhase(s.phases[p.ItemID])
 	case "item/started", "item/completed":
 		switch p.Item.Type {
 		case "agentMessage":
+			if s.phases == nil {
+				s.phases = map[string]string{}
+			}
+			if p.Item.Phase != "" {
+				s.phases[p.Item.ID] = p.Item.Phase
+			}
+			e.Phase = codexPhase(s.phases[p.Item.ID])
 			if f.Method != "item/completed" {
 				return false, nil
 			}
 			if !strings.HasPrefix(p.Item.Text, s.text[p.Item.ID]) {
-				return false, errors.New("Codex final message diverged from streamed text")
+				// A completed item is the authoritative snapshot after a stream correction.
+				s.text[p.Item.ID] = p.Item.Text
+				if e.Phase == "final_answer" {
+					s.finalText = p.Item.Text
+				}
+				return false, nil
 			}
 			rest := strings.TrimPrefix(p.Item.Text, s.text[p.Item.ID])
+			s.text[p.Item.ID] = p.Item.Text
+			if e.Phase == "final_answer" {
+				s.finalText = p.Item.Text
+			}
 			if rest == "" {
 				return false, nil
 			}
@@ -96,7 +117,9 @@ func (s *codexEventState) consume(f rpcFrame) (bool, error) {
 				e.CapabilityKind, e.Name = "mcp", p.Item.Server+"/"+p.Item.Tool
 			}
 			for _, c := range p.Item.Changes {
-				e.TouchedFiles = append(e.TouchedFiles, c.Path)
+				if f.Method == "item/completed" {
+					e.TouchedFiles = append(e.TouchedFiles, c.Path)
+				}
 			}
 			if f.Method == "item/started" {
 				e.CapabilityKind = "runtime"
@@ -116,4 +139,12 @@ func (s *codexEventState) consume(f rpcFrame) (bool, error) {
 		e.Type, e.Text, e.RawJSON = agentruntime.ToolStep, p.Delta, f.Params
 	}
 	return false, s.emit(e)
+}
+
+func codexPhase(phase string) string {
+	switch phase {
+	case "commentary", "partial_answer", "final_answer":
+		return phase
+	}
+	return "unknown"
 }

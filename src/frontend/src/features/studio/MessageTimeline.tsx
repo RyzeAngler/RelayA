@@ -1,24 +1,24 @@
-import { Fragment, useEffect, useMemo, useRef } from "react";
-import { EmptyState } from "../../components/ui";
+import { SessionCanvas } from "./SessionCanvas";
+import { fileSession } from "../../api/studioMemory";
+import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import type { RoomAgent, RoomMessage, StudioRoom } from "../../types/studio";
 import type { ExecutionPlan } from "../../types/studioPlans";
-import { PlanGraphCard } from "./PlanGraphCard";
+import { PlanDock } from "./PlanDock";
 import { MessageCard } from "./MessageCard";
 export function MessageTimeline({
   messages,
   agents,
   plans,
   room,
-  onDiff,
 }: {
   messages: RoomMessage[];
   agents: RoomAgent[];
   plans: ExecutionPlan[];
   room: StudioRoom;
-  onDiff: () => void;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const following = useRef(true);
+  const viewportHeight = useRef(0);
   const byID = useMemo(
     () => new Map(messages.map((message) => [message.id, message])),
     [messages],
@@ -33,86 +33,62 @@ export function MessageTimeline({
         `${message.id}:${message.status}:${message.content_markdown.length}:${message.trace_steps?.length ?? 0}`,
     )
     .join("|");
-  useEffect(() => {
-    if (
-      following.current &&
-      panel.current?.clientHeight &&
-      !panel.current.querySelector(".plan-card:focus-within")
-    )
-      panel.current.scrollTop = panel.current.scrollHeight;
-  }, [streamSignature, plans.length]);
-  useEffect(() => {
+  const syncViewport = useCallback(() => {
+    const node = panel.current;
+    if (!node?.clientHeight) return;
+    viewportHeight.current = node.clientHeight;
+    if (following.current) node.scrollTop = node.scrollHeight;
+  }, []);
+  useLayoutEffect(syncViewport, [streamSignature, syncViewport]);
+  useLayoutEffect(() => {
     const node = panel.current;
     if (!node) return;
-    const observer = new ResizeObserver(() => {
-      if (
-        following.current &&
-        node.clientHeight &&
-        !node.querySelector(".plan-card:focus-within")
-      )
-        node.scrollTop = node.scrollHeight;
-    });
+    const observer = new ResizeObserver(syncViewport);
     observer.observe(node);
     return () => observer.disconnect();
-  }, []);
-  function renderPlan(plan: ExecutionPlan, source?: RoomMessage) {
-    return (
-      <PlanGraphCard
-        key={plan.id}
-        plan={plan}
-        agents={agents}
-        sessionPlans={plans}
-        maxRounds={room.max_handoff_hops}
-        sourceMessage={source?.content_markdown}
-      />
-    );
-  }
+  }, [syncViewport]);
   return (
-    <div
-      className="studio-timeline"
-      ref={panel}
-      aria-label="协作消息"
-      onScroll={() => {
-        const node = panel.current;
-        if (node?.clientHeight)
+    <>
+      {fileSession(room.active_session_id) ? (
+        <SessionCanvas
+          room={room}
+          plans={plans}
+          agents={agents}
+          messages={byID}
+        />
+      ) : (
+        <PlanDock plans={plans} agents={agents} messages={byID} />
+      )}
+      <div
+        className="timeline"
+        ref={panel}
+        aria-label="协作消息"
+        onScroll={({ currentTarget: node }) => {
+          // A resize can dispatch scroll before ResizeObserver delivers the new height.
+          if (node.clientHeight !== viewportHeight.current) return;
           following.current =
             node.scrollHeight - node.scrollTop - node.clientHeight < 100;
-      }}
-    >
-      {messages.length
-        ? messages.map((message) => {
-            const plan = plansByMessage.get(message.id);
-            return (
-              <Fragment key={message.id}>
-                <MessageCard
-                  retryRoom={
-                    !plansByMessage.has(message.reply_to_message_id ?? "")
-                      ? room
-                      : undefined
-                  }
-                  message={message}
-                  original={
-                    message.reply_to_message_id
-                      ? byID.get(message.reply_to_message_id)
-                      : undefined
-                  }
-                  agents={agents}
-                  onDiff={onDiff}
-                />
-                {plan && renderPlan(plan, message)}
-              </Fragment>
-            );
-          })
-        : !plans.length && (
-            <EmptyState
-              title={
-                agents.length ? "开始本次项目协作" : "添加智能体，开始协作"
-              }
-            />
-          )}
-      {plans
-        .filter((plan) => !byID.has(plan.source_msg_id))
-        .map((plan) => renderPlan(plan))}
-    </div>
+        }}
+      >
+        {messages.map((message) => (
+          <MessageCard
+            key={message.id}
+            message={message}
+            agents={agents}
+            memoryRoom={fileSession(room.active_session_id) ? room : undefined}
+            retryRoom={
+              !plansByMessage.has(message.reply_to_message_id ?? "")
+                ? room
+                : undefined
+            }
+            original={
+              message.reply_to_message_id
+                ? byID.get(message.reply_to_message_id)
+                : undefined
+            }
+          />
+        ))}
+      </div>
+    </>
   );
 }

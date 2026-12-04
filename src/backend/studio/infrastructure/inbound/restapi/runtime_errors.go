@@ -21,7 +21,7 @@ func (s *Server) runtimeError(w http.ResponseWriter, err error) {
 		status, code, message = http.StatusConflict, 10007, err.Error()
 	case errors.Is(err, agentruntime.ErrBackgroundServiceConflict), errors.Is(err, agentruntime.ErrProcessIdentityChanged), errors.Is(err, chatroom.ErrConflict), errors.Is(err, chatroom.ErrAgentBusy), errors.Is(err, chatroom.ErrRolloverConflict):
 		status, code, message = http.StatusConflict, 10007, err.Error()
-	case errors.Is(err, agentruntime.ErrInvalidBackgroundService), errors.Is(err, chatroom.ErrInvalidArgument), errors.Is(err, application.ErrInvalidAgentConfiguration):
+	case errors.Is(err, agentruntime.ErrInvalidBackgroundService), errors.Is(err, chatroom.ErrInvalidArgument):
 		status, code, message = http.StatusBadRequest, 10001, err.Error()
 	case errors.Is(err, agentruntime.ErrProcessConfirmationRequired):
 		status, code, message = http.StatusForbidden, 10003, err.Error()

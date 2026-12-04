@@ -80,7 +80,7 @@ function createWindowManager({ BrowserWindow, dialog, iconPath, ipcMain, preload
     mainWindow = new BrowserWindow({
       width: 1440, height: 960, minWidth: 1100, minHeight: 700, show: false,
       ...(iconPath && fsSync.existsSync(iconPath) ? { icon: iconPath } : {}),
-      ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" } : {}),
+      ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 12, y: 12 } } : {}),
       webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: preloadPath },
     });
     mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));

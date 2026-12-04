@@ -23,9 +23,9 @@ export function formatErrorMessage(error: unknown): string {
   if (error instanceof DesktopApiError && error.status === 409) {
     switch (error.message) {
       case "AGENT_BUSY_IN_CHAT":
-        return "智能体正在对话中执行，请等待完成或停止后再打开终端";
+        return "智能体正在对话中执行，请等待完成或停止后再打开运行窗口";
       case "AGENT_ATTACHED_TO_TUI":
-        return "终端正在使用此会话。关闭终端后可继续对话";
+        return "运行窗口正在使用此会话。关闭运行窗口后可继续对话";
       case "AGENT_SESSION_UNBOUND":
         return "尚无可复用的会话。请先在对话中向该智能体发送消息";
     }

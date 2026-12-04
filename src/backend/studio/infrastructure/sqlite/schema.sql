@@ -91,7 +91,6 @@ CREATE TABLE room_messages (
     seq INTEGER NOT NULL,
     sender_kind TEXT NOT NULL CHECK (sender_kind IN ('user', 'agent', 'system')),
     sender_agent_id TEXT,
-    no_file_edit_requested INTEGER NOT NULL DEFAULT 0,
     content_markdown TEXT NOT NULL,
     trace_steps_json TEXT NOT NULL DEFAULT '[]',
     touched_files_json TEXT NOT NULL DEFAULT '[]', -- 本轮实际修改的文件路径列表
@@ -214,7 +213,6 @@ CREATE TABLE studio_plan_nodes (
     title TEXT NOT NULL,
     agent_id TEXT NOT NULL,
     role TEXT NOT NULL,
-    mode TEXT NOT NULL CHECK (mode IN ('read_only','write_shared')),
     task TEXT NOT NULL,
     depends_on_json TEXT NOT NULL,
     input_files_json TEXT NOT NULL,

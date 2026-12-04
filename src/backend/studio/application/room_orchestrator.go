@@ -26,9 +26,9 @@ type roomJob struct {
 	submissionID   string
 	agentID        string
 	prompt         string
-	noFileEdit     bool
 	terminalMu     sync.Mutex
 	terminalCommit bool
+	terminalSaved  bool
 	mu             sync.Mutex
 	message        chatroom.RoomMessage
 	text           strings.Builder
@@ -37,25 +37,29 @@ type roomJob struct {
 	flushTimer     *time.Timer
 	observationSeq int64
 	driverStarted  bool
+	nativeError    bool
+	finalText      string
 }
 type roomWorker struct {
 	queue   []*roomJob
 	current *roomJob
 }
 type RoomOrchestrator struct {
-	workspaces *WorkspaceLock
-	config     RoomOrchestratorConfig
-	mu         sync.Mutex
-	workers    map[string]*roomWorker
-	terminals  map[string]int
-	active     map[string]*roomJob
-	faults     map[string]error
-	closed     bool
-	wait       sync.WaitGroup
+	Interactions NativeInteractions
+	fileDispatch memberDispatcher
+	workspaces   *WorkspaceLock
+	config       RoomOrchestratorConfig
+	mu           sync.Mutex
+	workers      map[string]*roomWorker
+	terminals    map[string]int
+	active       map[string]*roomJob
+	faults       map[string]error
+	closed       bool
+	wait         sync.WaitGroup
 }
 
 func NewRoomOrchestrator(config RoomOrchestratorConfig) (*RoomOrchestrator, error) {
-	if config.Projects == nil || config.Rooms == nil || config.Messages == nil || config.Gate == nil || config.Drivers == nil || config.Git == nil || config.Events == nil || config.Observer == nil || config.Clock == nil || config.Logger == nil {
+	if config.PlanContext == nil || config.Projects == nil || config.Rooms == nil || config.Messages == nil || config.Gate == nil || config.Drivers == nil || config.Git == nil || config.Events == nil || config.Observer == nil || config.Clock == nil || config.Logger == nil {
 		return nil, errors.New("room orchestrator requires all dependencies")
 	}
 	workspaceLock := config.WorkspaceLock
@@ -64,34 +68,59 @@ func NewRoomOrchestrator(config RoomOrchestratorConfig) (*RoomOrchestrator, erro
 	}
 	return &RoomOrchestrator{workspaces: workspaceLock, config: config, workers: make(map[string]*roomWorker), terminals: make(map[string]int), active: make(map[string]*roomJob), faults: make(map[string]error)}, nil
 }
+func directMessageIdentity(roomID string, request PostMessageRequest) (string, string, error) {
+	if request.ClientSubmissionID == "" {
+		return uuid.NewString(), "", nil
+	}
+	var id, digest string
+	if len(request.ClientSubmissionID) > 128 {
+		return "", "", fmt.Errorf("%w: submission id too long", chatroom.ErrInvalidArgument)
+	}
+	id = uuid.NewSHA1(uuid.NameSpaceURL, []byte(roomID+"\x00"+request.ClientSubmissionID)).String()
+	// The same logical set of recipients can be serialized in different orders.
+	targets := slices.Clone(request.AgentIDs)
+	slices.Sort(targets)
+	request.AgentIDs = slices.Compact(targets)
+	if len(request.AgentIDs) == 0 || request.MentionAll {
+		request.AgentIDs = nil
+	}
+	payload, err := json.Marshal(request)
+	if err != nil {
+		return "", "", err
+	}
+	digest = fmt.Sprintf("%x", sha256.Sum256(payload))
+	return id, digest, nil
+}
+
 func (o *RoomOrchestrator) PostMessage(ctx context.Context, roomID string, request PostMessageRequest) (chatroom.RoomMessage, error) {
 	if strings.TrimSpace(request.ContentMarkdown) == "" {
 		return chatroom.RoomMessage{}, fmt.Errorf("%w: message content is required", chatroom.ErrInvalidArgument)
+	}
+	if o.fileDispatch != nil && (request.MentionAll || len(request.AgentIDs) > 0) {
+		room, err := o.config.Rooms.GetRoom(ctx, roomID)
+		if err != nil {
+			return chatroom.RoomMessage{}, err
+		}
+		if chatroom.IsFileSession(room.ActiveSessionID) {
+			agents, err := o.selectAgents(ctx, roomID, request)
+			if err != nil {
+				return chatroom.RoomMessage{}, err
+			}
+			if len(agents) > 0 {
+				return o.fileDispatch.dispatchMessage(ctx, room, agents, request)
+			}
+		}
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.closed {
 		return chatroom.RoomMessage{}, errors.New("room orchestrator is shutting down")
 	}
-	id := uuid.NewString()
-	var digest string
+	id, digest, err := directMessageIdentity(roomID, request)
+	if err != nil {
+		return chatroom.RoomMessage{}, err
+	}
 	if request.ClientSubmissionID != "" {
-		if len(request.ClientSubmissionID) > 128 {
-			return chatroom.RoomMessage{}, fmt.Errorf("%w: submission id too long", chatroom.ErrInvalidArgument)
-		}
-		id = uuid.NewSHA1(uuid.NameSpaceURL, []byte(roomID+"\x00"+request.ClientSubmissionID)).String()
-		// The same logical set of recipients can be serialized in different orders.
-		targets := slices.Clone(request.AgentIDs)
-		slices.Sort(targets)
-		request.AgentIDs = slices.Compact(targets)
-		if len(request.AgentIDs) == 0 || request.MentionAll {
-			request.AgentIDs = nil
-		}
-		payload, err := json.Marshal(request)
-		if err != nil {
-			return chatroom.RoomMessage{}, err
-		}
-		digest = fmt.Sprintf("%x", sha256.Sum256(payload))
 		previous, err := o.config.Messages.MessageByID(ctx, roomID, id)
 		if err == nil {
 			if previous.RequestDigest != digest {
@@ -121,13 +150,11 @@ func (o *RoomOrchestrator) PostMessage(ctx context.Context, roomID string, reque
 	rows := []chatroom.RoomMessage{{
 		ID: id, RoomID: roomID, SenderKind: "user", Status: "completed",
 		ContentMarkdown: request.ContentMarkdown, RequestDigest: digest,
-		NoFileEditRequested: request.NoFileEditRequested,
 	}}
 	for _, agent := range agents {
 		rows = append(rows, chatroom.RoomMessage{
 			ID: uuid.NewString(), RoomID: roomID, ReplyToMessageID: id,
 			SenderKind: "agent", SenderAgentID: agent.ID, Status: "queued",
-			NoFileEditRequested: request.NoFileEditRequested,
 		})
 	}
 	rows, err = o.config.Messages.AppendMessages(ctx, rows)
@@ -145,7 +172,7 @@ func (o *RoomOrchestrator) PostMessage(ctx context.Context, roomID string, reque
 		jobs = append(jobs, &roomJob{
 			context: jobCtx, cancel: cancel, room: room, project: project,
 			submissionID: submissionID, agentID: reply.SenderAgentID,
-			prompt: message.ContentMarkdown, noFileEdit: request.NoFileEditRequested, message: reply,
+			prompt: message.ContentMarkdown, message: reply,
 		})
 	}
 	if err := o.publish(ctx, "message.created", project.ID, roomID, "", &message, nil, nil, nil); err != nil {
@@ -214,7 +241,11 @@ func (o *RoomOrchestrator) work(id string, worker *roomWorker) {
 		worker.current = job
 		o.mu.Unlock()
 		if err := o.run(job); err != nil {
-			o.config.Logger.Error("room turn failed", "room_id", job.room.ID, "room_agent_id", id, "error", err)
+			detail := err.Error()
+			if job.driverStarted && chatroom.IsFileSession(job.room.ActiveSessionID) {
+				detail = nativeFailureLabel(err)
+			}
+			o.config.Logger.Error("room turn failed", "room_id", job.room.ID, "room_agent_id", id, "error", detail)
 		}
 		job.cancel()
 		o.mu.Lock()

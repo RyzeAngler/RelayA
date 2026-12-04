@@ -17,6 +17,7 @@ export function ServiceRegistrationDialog({
   const [directory, setDirectory] = useState("");
   const [port, setPort] = useState("");
   const create = useStudioMutation(
+    [["studio", "services"]],
     () =>
       studioApi.registerService({
         name: name.trim(),

@@ -209,3 +209,126 @@
   padding: 4px 8px;
   color: #e5e7eb;
 }
+
+.studio-plan-dock {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: none;
+  margin: 8px 12px 4px;
+  padding: 5px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-raised);
+  color: var(--text);
+  background: var(--card-gradient);
+  font-size: 12px;
+}
+.studio-plan-dock > select,
+.studio-plan-steps button {
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+}
+.studio-plan-dock > select {
+  max-width: 34%;
+  padding: 4px;
+}
+.studio-plan-steps {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+  overflow: auto;
+  min-width: 0;
+}
+.studio-plan-steps button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 2px 6px;
+  background: var(--surface);
+  box-shadow: var(--shadow-control);
+  white-space: nowrap;
+}
+.studio-plan-steps button:hover {
+  border-color: var(--line-strong);
+  background: var(--hover);
+}
+.studio-plan-steps .plan-agent-icon,
+.v3-terminal-pane-head .plan-agent-icon {
+  width: 19px;
+  height: 19px;
+  flex-basis: 19px;
+}
+.dialog.v3-config-drawer {
+  inset: 36px 0 0 auto;
+  height: calc(100dvh - 36px);
+  overflow: auto;
+}
+.member-settings-card {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.member-settings-card h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+}
+.member-settings-card .v3-session-id {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  min-width: 0;
+}
+.member-settings-card select,
+.member-settings-card input {
+  max-width: 100%;
+  min-width: 0;
+}
+@media (max-width: 600px) {
+  .studio-plan-dock {
+    padding: 6px;
+    gap: 4px;
+  }
+  .studio-plan-dock > svg {
+    display: none;
+  }
+}
+.studio-host-select {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+
+  height: 26px;
+  max-width: min(190px, 28vw);
+  padding-inline: 5px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.studio-host-select select {
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--text);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  border: 0;
+}
+.studio-host-select .plan-agent-icon {
+  width: 18px;
+  height: 18px;
+  flex-basis: 18px;
+}

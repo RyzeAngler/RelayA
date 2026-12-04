@@ -51,7 +51,7 @@ func (app *codexApp) requestDecision(ctx context.Context, source *websocket.Conn
 			_ = c.CloseNow()
 		}
 	}
-	return state.emit(agentruntime.NormalizedStreamEvent{Type: agentruntime.ToolStep, ProviderSessionID: state.thread, Name: frame.Method, Text: "等待在原生终端确认", RawJSON: frame.Params})
+	return state.emit(agentruntime.NormalizedStreamEvent{Type: agentruntime.WaitingForInput, ProviderSessionID: state.thread, Name: frame.Method, Text: "等待在原生终端确认", RawJSON: frame.Params})
 }
 func (app *codexApp) ready(ctx context.Context, c *websocket.Conn) {
 	app.mu.Lock()

@@ -156,7 +156,11 @@ func TestStreamDriversRejectBrokenTurnsWithoutCompleted(t *testing.T) {
 						t.Fatalf("false completion published: %+v", event)
 					}
 				}
-				if events[len(events)-1].Type != agentruntime.Failed {
+				want := agentruntime.Failed
+				if mode == "missing_terminal" || mode == "missing_session" || mode == "nonzero" {
+					want = agentruntime.Unconfirmed
+				}
+				if events[len(events)-1].Type != want {
 					t.Fatalf("final event = %+v", events[len(events)-1])
 				}
 			})

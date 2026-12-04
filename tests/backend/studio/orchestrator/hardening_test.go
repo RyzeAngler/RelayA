@@ -55,7 +55,7 @@ func orchestratorWithGit(t *testing.T, f *fixture, messages application.MessageS
 	for _, driver := range drivers {
 		registry.drivers[driver.kind] = driver
 	}
-	o, err := application.NewRoomOrchestrator(application.RoomOrchestratorConfig{
+	o, err := application.NewRoomOrchestrator(application.RoomOrchestratorConfig{PlanContext: f.planContext,
 		Projects: f.projects, Rooms: rooms, Messages: messages, Gate: f.gate,
 		Drivers: registry, Git: git, Events: f.events, Observer: observer{}, Clock: clock{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})

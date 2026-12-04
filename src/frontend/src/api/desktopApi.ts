@@ -168,11 +168,11 @@ export const desktopApi = {
   listAgents: (signal?: AbortSignal) =>
     requestJson<LocalAgentsData>("/local-agents", { signal }),
 
-  detectAgents: (agentTypes: AgentType[] = ["codex", "claude"]) =>
+  detectAgents: (agentTypes: AgentType[] = []) =>
     requestJson<AgentDetectionData>("/agent-detections", {
       method: "POST",
       body: { agent_types: agentTypes },
-      idempotencyKey: `desktop-agent-detection-${Date.now()}`,
+      idempotencyKey: `desktop-agent-detection-${crypto.randomUUID()}`,
     }),
 
   getSettings: (signal?: AbortSignal) =>

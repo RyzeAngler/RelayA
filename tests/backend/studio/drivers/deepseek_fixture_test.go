@@ -35,6 +35,8 @@ func init() {
 
 type deepseekFixture struct {
 	encoder         *json.Encoder
+	waitID          int
+	activeSession   string
 	mode            string
 	home            string
 	trace           *os.File
@@ -71,12 +73,30 @@ func runDeepseekFixture() (result error) {
 		var frame struct {
 			ID     int
 			Method string
+			Result struct{ Outcome string }
 			Params struct {
-				SessionID string `json:"sessionId"`
+				SessionID        string `json:"sessionId"`
+				ApprovalRequests bool
+				Capabilities     struct{ UserQuestions bool }
 			}
 		}
 		if err := json.Unmarshal(line, &frame); err != nil {
 			return err
+		}
+		if f.mode == "approval" && frame.Method == "initialize" && (!frame.Params.ApprovalRequests || !frame.Params.Capabilities.UserQuestions) {
+			return errors.New("SDK capabilities not negotiated")
+		}
+		if f.mode == "approval" && frame.Method == "" {
+			if f.waitID == 0 || frame.ID != 701 || frame.Result.Outcome != "rejected" {
+				return errors.New("expected a human denial while session/wait was in flight")
+			}
+			if err := f.event(f.activeSession, "turn/end", map[string]any{"turn": 1, "reason": map[string]string{"kind": "blocked"}}); err != nil {
+				return err
+			}
+			if err := f.encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": f.waitID, "result": map[string]any{}}); err != nil {
+				return err
+			}
+			continue
 		}
 		done, err := f.respond(frame.ID, frame.Method, frame.Params.SessionID)
 		if err != nil || done {
@@ -127,7 +147,14 @@ func (f *deepseekFixture) respond(id int, method, sessionID string) (bool, error
 			return false, err
 		}
 		result = map[string]string{"messageId": "user-message"}
+		if f.mode == "foreign-claim" {
+			result = map[string]string{"messageId": "different-input"}
+		}
 	case "session/wait":
+		if f.mode == "approval" {
+			f.waitID, f.activeSession = id, sessionID
+			return false, f.encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": 701, "method": "approval/request", "params": map[string]string{"sessionId": sessionID, "toolName": "write", "reason": "edit a file"}})
+		}
 		if f.mode == "cancel" {
 			return false, nil
 		}
@@ -167,7 +194,13 @@ func (f *deepseekFixture) event(sessionID, kind string, data any) error {
 }
 
 func (f *deepseekFixture) events(sessionID string) error {
+	if err := f.event(sessionID, "agent/inbox/spliced", map[string]any{"target": "next-turn", "start": 0, "inserted": []map[string]string{{"id": "user-message"}}}); err != nil {
+		return err
+	}
 	if err := f.event(sessionID, "turn/start", map[string]int{"turn": 1}); err != nil {
+		return err
+	}
+	if err := f.event(sessionID, "agent/inbox/spliced", map[string]any{"target": "next-turn", "start": 0, "removedCount": 1, "inserted": []any{}}); err != nil {
 		return err
 	}
 	if f.mode == "cancel" {
@@ -203,14 +236,20 @@ func (f *deepseekFixture) events(sessionID string) error {
 	if err := f.event(sessionID, "assistant/message", message); err != nil {
 		return err
 	}
-	if f.mode == "missing_terminal" {
+	if f.mode == "missing_terminal" || f.mode == "approval" {
 		return nil
 	}
 	reason := map[string]any{"kind": "completed"}
+	switch f.mode {
+	case "aborted":
+		reason = map[string]any{"kind": "aborted", "reason": map[string]string{"kind": "user"}}
+	case "blocked", "max-tokens", "interrupted", "forked", "unknown-ending":
+		reason = map[string]any{"kind": f.mode}
+	}
 	if f.mode == "turn_error" {
 		reason = map[string]any{"kind": "error", "error": map[string]string{"code": "MISSING_CREDENTIAL", "message": "no configured credential"}}
 	}
-	return f.event(sessionID, "turn/end", map[string]any{"reason": reason})
+	return f.event(sessionID, "turn/end", map[string]any{"turn": 1, "reason": reason})
 }
 
 func (f *deepseekFixture) startChild() error {

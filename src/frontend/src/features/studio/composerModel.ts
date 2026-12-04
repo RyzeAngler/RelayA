@@ -73,18 +73,3 @@ export function displayMentions(content: string): string {
   }
   return result;
 }
-
-export function remapMemberIDs(content: string, members: RoomAgent[]): string {
-  let result = content;
-  for (const mention of scanMentions(content).reverse()) {
-    const member = members.find(
-      (candidate) => candidate.agent_type === mention.agent_id,
-    );
-    if (!member) throw new Error("首条消息中提及的成员不可用");
-    result =
-      result.slice(0, mention.start) +
-      encodeMention(member) +
-      result.slice(mention.end);
-  }
-  return result;
-}

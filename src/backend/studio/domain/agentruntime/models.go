@@ -14,4 +14,5 @@ type ModelCatalog struct {
 	SupportsFastMode bool          `json:"supports_fast_mode"`
 	CustomAllowed    bool          `json:"custom_allowed"`
 	Diagnostic       string        `json:"diagnostic"`
+	ProbeFailed      bool          `json:"probe_failed,omitempty"`
 }

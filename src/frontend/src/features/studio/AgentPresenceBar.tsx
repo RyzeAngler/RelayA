@@ -1,3 +1,4 @@
+import { AgentIcon } from "./AgentIcon";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, Square } from "lucide-react";
@@ -19,7 +20,13 @@ export function AgentPresenceBar({
   onSelect: (id: string) => void;
 }) {
   const [adding, setAdding] = useState(false);
-  const stop = useStudioMutation(() => studioApi.cancelRoom(roomID));
+  const stop = useStudioMutation(
+    [
+      ["studio", "room", roomID],
+      ["studio", "messages", roomID],
+    ],
+    () => studioApi.cancelRoom(roomID),
+  );
   const active = agents.some((agent) =>
     ["running", "stopping"].includes(agent.turn_status),
   );
@@ -36,6 +43,7 @@ export function AgentPresenceBar({
               aria-pressed={selectedID === agent.id}
             >
               <span className="agent-cap-top">
+                <AgentIcon type={agent.agent_type} size={16} />
                 <strong>{agent.display_name}</strong>
                 <span
                   className={`status-dot ${agent.turn_status === "running" ? "violet" : agent.turn_status === "error" ? "red" : "green"}`}
@@ -106,14 +114,21 @@ function AddRoomAgent({
   const [type, setType] = useState<StudioAgentType | "">("");
   const [model, setModel] = useState("");
   const entry = catalog.data?.agents.find((agent) => agent.agent_type === type);
-  const create = useStudioMutation(() => {
-    if (!type || !entry) throw new Error("请选择本机 Agent");
-    return studioApi.addAgent(roomID, {
-      agent_type: type,
-      display_name: entry.display_name,
-      model_name: model.trim(),
-    });
-  }, onClose);
+  const create = useStudioMutation(
+    [
+      ["studio", "room", roomID],
+      ["studio", "rooms"],
+    ],
+    () => {
+      if (!type || !entry) throw new Error("请选择本机 Agent");
+      return studioApi.addAgent(roomID, {
+        agent_type: type,
+        display_name: entry.display_name,
+        model_name: model.trim(),
+      });
+    },
+    onClose,
+  );
   return (
     <Modal
       open

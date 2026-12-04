@@ -25,7 +25,15 @@ type cachedModelCatalog struct {
 	expires time.Time
 }
 
-func (registry *ConfiguredDriverRegistry) nativeModels(ctx context.Context, snapshot *inventory, kind agentruntime.AgentType, refresh bool) (agentruntime.ModelCatalog, error) {
+func (registry *DiscoveredDriverRegistry) cachedModels(key modelCacheKey) (cachedModelCatalog, bool) {
+	item, ok := registry.modelCache.Load(key)
+	if !ok {
+		return cachedModelCatalog{}, false
+	}
+	return item.(cachedModelCatalog), true
+}
+
+func (registry *DiscoveredDriverRegistry) nativeModels(ctx context.Context, snapshot *inventory, kind agentruntime.AgentType, refresh bool) (agentruntime.ModelCatalog, error) {
 	_, ok := agentruntime.AgentInfo(kind)
 	if !ok {
 		return agentruntime.ModelCatalog{}, fmt.Errorf("%w: unknown agent type", chatroom.ErrInvalidArgument)
@@ -36,11 +44,8 @@ func (registry *ConfiguredDriverRegistry) nativeModels(ctx context.Context, snap
 	}
 	key := modelCacheKey{inventory: snapshot, kind: kind, executable: command.Executable}
 	if !refresh {
-		if value, ok := registry.modelCache.Load(key); ok {
-			cached := value.(cachedModelCatalog)
-			if time.Now().Before(cached.expires) {
-				return cached.value, nil
-			}
+		if catalog, ok := registry.cachedModels(key); ok && time.Now().Before(catalog.expires) {
+			return catalog.value, nil
 		}
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -51,9 +56,13 @@ func (registry *ConfiguredDriverRegistry) nativeModels(ctx context.Context, snap
 			return agentruntime.ModelCatalog{}, ctx.Err()
 		}
 		value.Diagnostic = err.Error()
-	}
-	if kind == agentruntime.Antigravity && value.Diagnostic == "" && value.DefaultModel == "" {
-		value.Diagnostic = "agy models 未公开默认模型；未显式选择时由 CLI 决定"
+		value.ProbeFailed = true
+		// The CLI's own offline catalog still describes individual models.
+		// An empty expiry keeps the next live probe eligible for retry.
+		if len(value.Models) > 0 {
+			registry.modelCache.Store(key, cachedModelCatalog{value: value})
+		}
+		return value, nil
 	}
 	registry.modelCache.Store(key, cachedModelCatalog{value, time.Now().Add(5 * time.Minute)})
 	return value, nil
@@ -66,7 +75,6 @@ func populateModels(ctx context.Context, command CommandConfig, kind agentruntim
 	case agentruntime.Antigravity:
 		return discoverAntigravityModels(ctx, command, value)
 	case agentruntime.Claude:
-		value.Diagnostic = "Claude Code 未公开模型清单；未指定时使用本机 CLI 默认值。"
 		return nil
 	case agentruntime.DeepSeekHarness:
 		return discoverDeepSeekModel(ctx, command, value)
@@ -102,7 +110,7 @@ func parseAntigravityModels(reader io.Reader) ([]agentruntime.ModelOption, error
 			continue
 		}
 		option := agentruntime.ModelOption{ID: modelID, DisplayName: displayName, ReasoningEfforts: []string{}}
-		for _, effort := range []string{"low", "medium", "high", "xhigh", "max"} {
+		for _, effort := range antigravityEfforts() {
 			if strings.HasSuffix(modelID, "-"+effort) {
 				option.ReasoningEfforts = append(option.ReasoningEfforts, effort)
 			}
@@ -126,9 +134,7 @@ func discoverDeepSeekModel(ctx context.Context, command CommandConfig, value *ag
 		return err
 	}
 	value.DefaultModel = model
-	value.ReasoningEfforts = []string{"off", "low", "high", "max"}
-	value.Diagnostic = "DeepSeek Harness SDK 未公开模型清单。可在此会话中指定模型。"
-
+	value.ReasoningEfforts = deepSeekEfforts()
 	return nil
 }
 

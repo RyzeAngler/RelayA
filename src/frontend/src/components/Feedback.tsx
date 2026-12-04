@@ -26,16 +26,18 @@ export function QueryError({
   retry,
 }: {
   error: unknown;
-  retry: () => void;
+  retry?: () => void;
 }) {
   return (
     <div className="error-state" role="alert">
       <CircleAlert size={19} />
       <span>{formatErrorMessage(error)}</span>
-      <Button onClick={retry} variant="ghost">
-        <RefreshCw size={15} />
-        重试
-      </Button>
+      {retry && (
+        <Button onClick={retry} variant="ghost">
+          <RefreshCw size={15} />
+          重试
+        </Button>
+      )}
     </div>
   );
 }

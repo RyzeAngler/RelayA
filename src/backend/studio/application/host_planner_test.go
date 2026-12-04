@@ -96,7 +96,7 @@ func (b *bindingRecorder) BindHostSession(_ context.Context, _, _, _, provider s
 func TestHostRetriesInvalidGraphInIsolatedSession(t *testing.T) {
 	room := chatroom.Room{ID: "room", ActiveSessionID: "sess_1", HostAgentID: "author", MaxHandoffHops: 1}
 	members := []chatroom.RoomAgent{{ID: "author", AgentType: agentruntime.Codex, ProviderSessionID: "worker-thread"}}
-	node := chatroom.PlanNode{ID: "n1", Title: "分析", AgentID: "author", Role: "analyst", Mode: chatroom.ModeReadOnly, Task: "读 README", DependsOn: []string{}, InputFiles: []string{}, OutputFile: "docs/.suxuan/sess_1/p1-analysis.md"}
+	node := chatroom.PlanNode{ID: "n1", Title: "分析", AgentID: "author", Role: "analyst", Task: "读 README", DependsOn: []string{}, InputFiles: []string{}, OutputFile: "docs/.suxuan/sess_1/p1-analysis.md"}
 	payload, err := json.Marshal(hostDraft{Summary: "分析", Nodes: []chatroom.PlanNode{node}})
 	if err != nil {
 		t.Fatal(err)

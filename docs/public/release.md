@@ -2,7 +2,7 @@
 doc_type: public
 title: "发布与安装包"
 audience: developer
-last_verified_at: 2026-12-02
+last_verified_at: 2026-12-04
 ---
 
 # 发布与安装包
@@ -14,7 +14,7 @@ last_verified_at: 2026-12-02
 构建机需要：
 
 - Go 1.26 或更高；
-- Node.js 22 或更高；
+- Node.js 22.x（至少 22.12）或 24.x；
 - npm；
 - 对应平台的 Electron Builder 运行环境。
 
@@ -112,6 +112,8 @@ npm run build
 7. 关闭并重新启动应用，确认数据仍在；
 8. 升级到新版本，确认用户数据没有被安装目录覆盖。
 
+构建脚本在临时目录准备完整的插件后才发布。可在修复 bridge 路径后重试。重新打包时会保留当前 marketplace 中的其他条目，遇到不属于 Suxuan 的索引或插件目录会报告错误。开发安装时，`--codex` 可显式指定本机 Codex 可执行文件。
+
 Codex 插件发布前还需使用独立临时 `CODEX_HOME` 检查安装、启用、重复安装、升级和卸载。用目标 Codex 加载 Skill 和 MCP inventory，再实际调用 `team_profile`。安装路径包含空格时也需检查。macOS 与 Windows 包都必须保留 `codex-plugin/.agents/plugins/marketplace.json`、`.suxuan-marketplace.json` 和匹配平台的原生 bridge。安装格式、原生执行、原宿主自动回传分别记录验收结果。操作命令见 [插件说明](../../plugins/suxuan-codex/README.md)。
 
 本机安装器和打包回归使用以下命令，CI quality 阶段也会执行。
@@ -121,7 +123,7 @@ npm --prefix desktop test
 node --test tests/scripts/package-codex-plugin.test.mjs
 ```
 
-首版 schema 发生变化时，升级测试前必须使用全新的用户数据目录，或先备份并移走旧的 `data/` 目录。当前版本会明确拒绝旧 schema，不会自动迁移或删除旧任务数据。
+首版 schema 发生变化时，升级测试前必须使用全新的用户数据目录，或先备份并移走旧的 `data/` 目录。Hub 会拒绝缺少必需表或列的数据库。Studio 仅打开当前结构，不兼容时会保留原库并报告错误。升级验收应检查旧文件及其 WAL 内容完整。
 
 可选地生成校验文件：
 

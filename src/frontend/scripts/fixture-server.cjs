@@ -6,6 +6,38 @@ const { createStudioFixture } = require("./studio-fixtures.cjs");
 const { studioFixtureRoutes } = require("./studio-fixture-routes.cjs");
 const { createFixtureTerminals } = require("./fixture-terminals.cjs");
 
+function taskSummary(task) {
+  const {
+    task_id,
+    title,
+    sender,
+    recipient,
+    created_at,
+    received_at,
+    updated_at,
+    status,
+    status_group,
+    revision,
+  } = task;
+  return {
+    task_id,
+    title,
+    sender,
+    recipient,
+    created_at,
+    received_at,
+    updated_at,
+    status,
+    status_group,
+    revision,
+  };
+}
+
+function taskDetail(task) {
+  const { title, ...detail } = task;
+  return { ...detail, payload: { ...detail.payload, title } };
+}
+
 function createFixtureServer({
   fixture,
   dist = path.resolve(__dirname, "../dist"),
@@ -263,7 +295,9 @@ function createFixtureServer({
       const page = Number(url.searchParams.get("page") || 1),
         pageSize = Number(url.searchParams.get("page_size") || 20);
       return send(res, {
-        items: items.slice((page - 1) * pageSize, page * pageSize),
+        items: items
+          .slice((page - 1) * pageSize, page * pageSize)
+          .map(taskSummary),
         pagination: {
           page,
           page_size: pageSize,
@@ -370,7 +404,7 @@ function createFixtureServer({
                     };
               transition(task, status);
             }, stepMs * 3);
-            return send(res, task);
+            return send(res, taskDetail(task));
           }
           if (
             task.status !== "pending_acceptance" ||
@@ -399,7 +433,7 @@ function createFixtureServer({
             Math.min(stepMs, 2000),
           );
       }
-      return send(res, task);
+      return send(res, taskDetail(task));
     }
     if (route === "/api/v1/team/members") {
       const query = (url.searchParams.get("query") || "")

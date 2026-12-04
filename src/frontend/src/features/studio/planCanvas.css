@@ -1,3 +1,14 @@
+.dag-canvas:has(> .plan-chain-nodes) {
+  overflow-anchor: none;
+}
+
+.plan-chain-nodes {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  margin: auto;
+}
+
 .plan-graph.relationship-canvas {
   min-width: 0;
   width: 100%;

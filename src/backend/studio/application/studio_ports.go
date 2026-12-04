@@ -16,7 +16,7 @@ type ProjectStore interface {
 
 type RoomStore interface {
 	ResetRoomSession(context.Context, string, string) (chatroom.Room, error)
-	ListRooms(context.Context, string) ([]chatroom.Room, error)
+	ListRooms(context.Context, string) ([]chatroom.RoomSummary, error)
 	GetRoom(context.Context, string) (chatroom.Room, error)
 	CreateRoom(context.Context, chatroom.Room) (chatroom.Room, error)
 	CreateRoomWithAgents(context.Context, chatroom.Room, []chatroom.RoomAgent) (chatroom.Room, error)
@@ -35,11 +35,14 @@ type MessageStore interface {
 	AppendMessage(context.Context, chatroom.RoomMessage) (chatroom.RoomMessage, error)
 	UpdateMessage(context.Context, chatroom.RoomMessage) (chatroom.RoomMessage, error)
 	MessagesAfter(context.Context, string, int64) ([]chatroom.RoomMessage, error)
-	MaxMessageSeq(context.Context, string) (int64, error)
+}
+
+type ConsensusReader interface {
+	ListConsensus(context.Context, string) ([]chatroom.ConsensusItem, error)
 }
 
 type ConsensusStore interface {
-	ListConsensus(context.Context, string) ([]chatroom.ConsensusItem, error)
+	ConsensusReader
 	GetConsensus(context.Context, string) (chatroom.ConsensusItem, error)
 	SaveConsensus(context.Context, chatroom.ConsensusItem) (chatroom.ConsensusItem, error)
 	DeleteConsensus(context.Context, string) error
@@ -70,11 +73,4 @@ type SummaryRequest struct {
 
 type SummaryGenerator interface {
 	GenerateSummary(context.Context, SummaryRequest) (string, error)
-}
-
-type ComposedContext struct {
-	Prompt            string
-	CutoffSeq         int64
-	ConsensusDigest   string
-	ConsensusIncluded bool
 }

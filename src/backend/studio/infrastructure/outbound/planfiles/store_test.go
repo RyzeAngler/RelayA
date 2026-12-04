@@ -24,18 +24,18 @@ func TestCaptureRequiresVerifierVerdictAndMatchingProvenance(t *testing.T) {
 		}
 	}
 	file := filepath.Join(root, node.OutputFile)
-	if err := os.WriteFile(file, []byte("---\nverdict: blocked\n---\nmissing raw data"), 0644); err != nil {
+	if err := os.WriteFile(file, []byte("---\nverdict: pass\n---\nintermediate draft"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.RequireNewOutput(root, plan.SessionID, node.OutputFile); err == nil {
 		t.Fatal("existing output accepted at admission")
 	}
-	verdict, err := store.Capture(root, plan, node, "ignored because worker wrote file")
+	verdict, err := store.Capture(root, plan, node, "---\nverdict: blocked\n---\nmissing raw data")
 	if err != nil || verdict != chatroom.VerdictBlocked {
 		t.Fatalf("capture %s, %v", verdict, err)
 	}
 	normalized, err := os.ReadFile(file)
-	if err != nil || !strings.Contains(string(normalized), "plan_seq: 1") {
+	if err != nil || !strings.Contains(string(normalized), "plan_seq: 1") || !strings.Contains(string(normalized), "missing raw data") || strings.Contains(string(normalized), "intermediate draft") {
 		t.Fatalf("missing normalized provenance: %s %v", normalized, err)
 	}
 }

@@ -26,6 +26,8 @@ function createServiceManager({
 }) {
   const spec = specifications[name];
   if (!spec) throw new Error(`unknown service: ${name}`);
+  const dataRoot = path.join(app.getPath("userData"), "data");
+  const databasePath = path.join(dataRoot, spec.database);
   let child;
   let ipcPath;
   let controller;
@@ -35,7 +37,7 @@ function createServiceManager({
   let previousPort;
   let activeToken = "";
   const listeners = new Set();
-  let state = { status: "stopped", baseUrl: "", apiToken: "", diagnostics: "", pid: 0 };
+  let state = { databasePath, status: "stopped", baseUrl: "", apiToken: "", diagnostics: "", pid: 0 };
 
   function publish(update) {
     state = { ...state, ...update };
@@ -58,10 +60,9 @@ function createServiceManager({
     diagnostics = redact(diagnostics + value, token).slice(-12000);
   }
   function launchConfiguration(uiOrigin, port) {
-    const dataRoot = path.join(app.getPath("userData"), "data");
     fs.mkdirSync(dataRoot, { recursive: true });
     ipcPath = serviceIpcPath(dataRoot, name, platform);
-    const args = ["-db", path.join(dataRoot, spec.database), "-ipc", ipcPath,
+    const args = ["-db", databasePath, "-ipc", ipcPath,
       "-http", `127.0.0.1:${port}`, "-api-token-stdin", "-allowed-origin", uiOrigin];
     if (name === "hub") {
       const runtime = path.join(dataRoot, "runtime");

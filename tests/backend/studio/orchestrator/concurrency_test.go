@@ -139,7 +139,7 @@ func TestSameAgentQueuesThreeTurnsWithFixedSessionAndVerbatimInputs(t *testing.T
 	f := prepare(t, driver)
 	inputs := []string{"request-one", "request-two", "request-three"}
 	for i, text := range inputs {
-		_, err := f.o.PostMessage(context.Background(), f.room.ID, application.PostMessageRequest{ContentMarkdown: text, AgentIDs: []string{f.agents[0].ID}, NoFileEditRequested: true})
+		_, err := f.o.PostMessage(context.Background(), f.room.ID, application.PostMessageRequest{ContentMarkdown: text, AgentIDs: []string{f.agents[0].ID}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -159,8 +159,8 @@ func TestSameAgentQueuesThreeTurnsWithFixedSessionAndVerbatimInputs(t *testing.T
 		t.Fatalf("session fragmented: %+v", requests)
 	}
 	for index, request := range requests {
-		if !request.NoFileEditHint {
-			t.Fatal("no-file-edit hint lost")
+		if request.NoFileEditHint {
+			t.Fatal("worker turn unexpectedly restricted")
 		}
 		if request.Prompt != inputs[index] {
 			t.Fatalf("queued turn %d: got %q, want %q", index, request.Prompt, inputs[index])

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/suxuan/suxuan/src/backend/studio/domain/agentruntime"
 )
@@ -34,15 +35,24 @@ func ExtractCapability(event agentruntime.NormalizedStreamEvent) (CapabilityUsag
 	if state, _ := step["state"].(string); state == "ACTIVE" {
 		return CapabilityUsageItem{}, false, nil
 	}
-	id, _ := object(raw["item"])["id"].(string)
-	if index, ok := step["step_index"]; ok {
+	item := object(raw["item"])
+	id, _ := item["id"].(string)
+	if index, ok := step["step_index"].(float64); ok {
 		id = fmt.Sprint(index)
 	}
-	if id == "" {
+	if !capabilityIdentifier(id) {
 		sum := sha256.Sum256(append([]byte(event.CapabilityKind+"\x00"+event.Name+"\x00"), event.RawJSON...))
 		id = hex.EncodeToString(sum[:])
 	}
 	namespace, name := "", event.Name
+	// Codex uses the complete shell command as the live display label. The
+	// accounting dimension is the item type, even for a single-word command.
+	itemType, _ := item["type"].(string)
+	if itemType == "commandExecution" || itemType == "command_execution" {
+		name = "commandExecution"
+	} else if !capabilityIdentifier(name) {
+		name = event.CapabilityKind
+	}
 	if event.CapabilityKind == "mcp" {
 		if parts := strings.SplitN(name, "__", 3); len(parts) == 3 && parts[0] == "mcp" && parts[1] != "" && parts[2] != "" {
 			namespace, name = parts[1], parts[2]
@@ -55,4 +65,18 @@ func ExtractCapability(event agentruntime.NormalizedStreamEvent) (CapabilityUsag
 		duration = int64(seconds * 1000)
 	}
 	return CapabilityUsageItem{ID: id, CapabilityKind: event.CapabilityKind, ServerOrNamespace: namespace, Name: name, CallCount: 1, DurationMS: duration}, true, nil
+}
+
+// Tool, skill, rule and MCP identifiers may include a namespace separator.
+// Free-form display strings can include tool arguments or a whole document.
+func capabilityIdentifier(value string) bool {
+	if value == "" || len(value) > 256 {
+		return false
+	}
+	for _, r := range value {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("-_.:/", r) {
+			return false
+		}
+	}
+	return true
 }

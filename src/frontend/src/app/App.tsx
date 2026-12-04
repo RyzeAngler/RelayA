@@ -3,7 +3,7 @@ import { Tooltip } from "@base-ui/react/tooltip";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Toaster } from "sonner";
 import { useShallow } from "zustand/react/shallow";
-import { queries, useEventSync } from "../api/queries";
+import { useEventSync } from "../api/queries";
 import { studioQueries } from "../api/studioQueries";
 import { useStudioEventSync } from "../api/studioEventStream";
 import { useDesktopServices } from "../api/useDesktopServices";
@@ -15,17 +15,23 @@ import {
 } from "../state/workspace";
 import { AppHeader } from "./AppHeader";
 import { ServiceBanner } from "./ServiceBanner";
-import { WorkspaceSidebar, workspaceEntries } from "./WorkspaceSidebar";
+import {
+  WorkspaceRail,
+  WorkspaceSidebar,
+  workspaceEntries,
+} from "./WorkspaceSidebar";
 import { CommandPalette, type WorkspaceCommand } from "./CommandPalette";
 import { useWorkspaceShortcuts } from "./useWorkspaceShortcuts";
 import { WorkspaceContent } from "./WorkspaceContent";
 import { useStudioWorkspace } from "../state/studioWorkspace";
 import { ProjectSidebar } from "../features/studio/ProjectSidebar";
 import { LoadProjectDialog } from "../features/studio/ProjectDialogs";
-import {
-  StudioHeaderActions,
-  StudioHeaderTitle,
-} from "../features/studio/StudioHeader";
+import { StudioHeaderActions } from "../features/studio/StudioHeader";
+type HubPage = "tasks" | "team" | "network";
+function isHubPage(page: Page): page is HubPage {
+  return page === "tasks" || page === "team" || page === "network";
+}
+
 type Destination = { page: Page; taskId?: string; select?: () => void };
 
 export function App() {
@@ -40,20 +46,25 @@ export function App() {
       })),
     );
   const services = useDesktopServices();
-  const hubReady = services.state.hub.status === "ready";
+  const [space, setSpace] = useState<"studio" | "hub">("hub");
+  const [hubPage, setHubPage] = useState<HubPage>("tasks");
+  const workspaceHome = space === "hub" ? hubPage : "studio";
+  const switchDestination =
+    page === "studio" ? hubPage : isHubPage(page) ? "studio" : workspaceHome;
   const studioReady = services.state.studio.status === "ready";
   const projects = useQuery({
     ...studioQueries.projects(),
     enabled: studioReady,
   });
   const projectList = projects.data?.projects ?? [];
+  const [palette, setPalette] = useState(false);
   const projectRooms = useQueries({
-    queries: projectList.map((project) => studioQueries.rooms(project.id)),
+    queries:
+      palette && studioReady
+        ? projectList.map((project) => studioQueries.rooms(project.id))
+        : [],
   });
-  const terminalOpen = useStudioWorkspace((state) => state.mode === "terminal");
-  const collapseQuery = terminalOpen
-    ? "(max-width: 900px)"
-    : "(max-width: 620px)";
+  const collapseQuery = "(max-width: 900px)";
   const [narrow, setNarrow] = useState(
     () => window.matchMedia(collapseQuery).matches,
   );
@@ -69,14 +80,12 @@ export function App() {
     query.addEventListener("change", resize);
     return () => query.removeEventListener("change", resize);
   }, [collapseQuery]);
-  const compactSession = narrow && page === "studio";
+  const showProjectNavigation = page === "studio";
+  const compactSession = narrow;
   const collapsed = compactSession ? compactCollapsed : wideCollapsed;
   const setCollapsed = compactSession ? setCompactCollapsed : setWideCollapsed;
-  const [treeSearch, setTreeSearch] = useState("");
-  const [palette, setPalette] = useState(false);
+  const [openConnection, setOpenConnection] = useState(false);
   const [openingProject, setOpeningProject] = useState(false);
-  const node = useQuery({ ...queries.node(), enabled: hubReady });
-  const health = useQuery({ ...studioQueries.health(), enabled: studioReady });
   useEventSync();
   useStudioEventSync();
   const [network, setNetwork] = useState<NetworkCenter | null>(null);
@@ -86,8 +95,14 @@ export function App() {
     requestNavigation({ page: "network", select: () => setNetwork(center) });
   };
   const go = (destination: Destination) => {
+    if (isHubPage(destination.page)) {
+      setSpace("hub");
+      setHubPage(destination.page);
+    }
+    if (["studio", "monitor"].includes(destination.page)) setSpace("studio");
     if (destination.taskId) openTask(destination.taskId);
     else navigate(destination.page);
+    setOpenConnection(false);
     destination.select?.();
     document.getElementById("main-content")?.scrollTo?.({ top: 0 });
   };
@@ -97,12 +112,16 @@ export function App() {
     if (settingsDirty) setPendingNavigation(destination);
     else go(destination);
   };
-  useWorkspaceShortcuts(setPalette, setCollapsed);
+  useWorkspaceShortcuts(
+    setPalette,
+    showProjectNavigation ? setCollapsed : undefined,
+  );
   const selectSession = (projectID: string, roomID = "") => {
     requestNavigation({
       page: "studio",
       select: () => {
         const state = useStudioWorkspace.getState();
+        setCompactCollapsed(true);
         if (state.projectID !== projectID) state.selectProject(projectID);
         if (roomID) {
           state.selectRoom(roomID);
@@ -118,16 +137,35 @@ export function App() {
       projectList[0]?.id;
     requestNavigation({
       page: "studio",
-      select: () => useStudioWorkspace.getState().startRoom(chosen ?? ""),
+      select: () => {
+        setCompactCollapsed(true);
+        useStudioWorkspace.getState().startRoom(chosen);
+      },
+    });
+  };
+  const navigateFromRail = (target: Page) => {
+    requestNavigation({
+      page: target,
+      select: target === "network" ? () => setNetwork(null) : undefined,
     });
   };
   const commands: WorkspaceCommand[] = [
     { id: "new", label: "新建会话", run: () => beginCreate() },
     { id: "open", label: "添加项目", run: () => setOpeningProject(true) },
+    {
+      id: "studio",
+      label: "本机工作台",
+      run: () => requestNavigation({ page: "studio" }),
+    },
+    ...projectList.map((project) => ({
+      id: project.id,
+      label: project.name,
+      run: () => selectSession(project.id),
+    })),
     ...workspaceEntries.map(({ page: target, label }) => ({
       id: target,
       label,
-      run: () => requestNavigation({ page: target }),
+      run: () => navigateFromRail(target),
     })),
     ...projectList.flatMap((project, index) =>
       (projectRooms[index]?.data?.rooms ?? []).map((room) => ({
@@ -144,108 +182,122 @@ export function App() {
     : services.state.hub;
   return (
     <Tooltip.Provider delay={500}>
-      <div className="app-shell v3-shell">
+      <div className="desktop-frame">
         <a className="skip-link" href="#main-content">
           跳转到内容
         </a>
-        <div className="v3-workspace">
-          {!collapsed && (
-            <WorkspaceSidebar
-              page={page}
-              hub={
-                services.state.hub.status === "failed" || node.isError
-                  ? "failed"
-                  : hubReady && node.data
-                    ? "ready"
-                    : "connecting"
-              }
-              studio={
-                services.state.studio.status === "failed" || health.isError
-                  ? "failed"
-                  : studioReady && health.data
-                    ? "ready"
-                    : "connecting"
-              }
-              onNavigate={(target) => requestNavigation({ page: target })}
-              onNew={() => beginCreate()}
-              onOpen={() => setOpeningProject(true)}
-              onPalette={() => setPalette(true)}
-              search={treeSearch}
-              onSearch={setTreeSearch}
-            >
-              <ProjectSidebar
-                projects={projectList}
-                onSelect={selectSession}
-                search={treeSearch.trim().toLocaleLowerCase()}
-              />
-              {projects.isError && (
-                <button
-                  type="button"
-                  className="v3-nav-item"
-                  onClick={() => void projects.refetch()}
-                >
-                  项目列表加载失败，重试
-                </button>
-              )}
-            </WorkspaceSidebar>
-          )}
-          <div className="v3-content">
-            <AppHeader
-              collapsed={collapsed}
-              toggleSidebar={() => setCollapsed(!collapsed)}
-              center={
-                page === "studio" && studioReady ? (
-                  <StudioHeaderTitle />
-                ) : (
-                  (workspaceEntries.find(({ page: target }) => target === page)
-                    ?.label ?? (localPage ? "工作台" : "跨机协作"))
-                )
-              }
-              actions={
-                page === "studio" && studioReady ? (
-                  <StudioHeaderActions />
-                ) : undefined
-              }
-            />
-            {services.state.hub.status === "failed" && localPage && (
-              <ServiceBanner
-                service={services.state.hub}
-                name="Hub"
-                restart={() => services.restart("hub")}
-              />
-            )}
-            {services.state.studio.status === "failed" && !localPage && (
-              <ServiceBanner
-                service={services.state.studio}
-                name="Studio"
-                restart={() => services.restart("studio")}
-              />
-            )}
-            <main
-              id="main-content"
-              className={`main-content ${localPage ? "studio-main-content" : ""}`}
-            >
-              <WorkspaceContent
-                page={page}
-                service={requiredService}
-                desktopServices={services}
-                localPage={localPage}
-                restart={() => services.restart(localPage ? "studio" : "hub")}
-                onNetwork={showNetwork}
-                networkCenter={network}
-                onOpenTask={(taskId) =>
-                  requestNavigation({ page: "tasks", taskId })
-                }
-                onOpenProject={() => setOpeningProject(true)}
-                onNavigate={(page) =>
+        <AppHeader
+          collapsed={collapsed}
+          toggleSidebar={
+            showProjectNavigation ? () => setCollapsed(!collapsed) : undefined
+          }
+          center={
+            page === "studio" ? (
+              <button
+                type="button"
+                className="top-search-pill"
+                aria-label="命令面板"
+                onClick={() => setPalette(true)}
+              >
+                <span>搜索项目与会话...</span>
+                <span className="mono">⌘K</span>
+              </button>
+            ) : (
+              <span className="top-caption">
+                {workspaceEntries.find((entry) => entry.page === page)?.title}
+              </span>
+            )
+          }
+          actions={
+            page === "studio" && studioReady ? (
+              <StudioHeaderActions />
+            ) : isHubPage(page) ? (
+              <button
+                type="button"
+                className="chip-btn"
+                onClick={() =>
                   requestNavigation({
-                    page,
-                    select:
-                      page === "network" ? () => setNetwork(null) : undefined,
+                    page: "settings",
+                    select: () => setOpenConnection(true),
                   })
                 }
+              >
+                连接与密钥 ⚙
+              </button>
+            ) : undefined
+          }
+        />
+        <div className="frame-body">
+          <WorkspaceRail
+            page={page}
+            hub={space === "hub"}
+            onSwitch={() => requestNavigation({ page: switchDestination })}
+            onNavigate={navigateFromRail}
+          />
+          <div className="workspace-card">
+            {showProjectNavigation && narrow && !collapsed && (
+              <button
+                type="button"
+                className="project-scrim"
+                aria-label="关闭项目栏"
+                onClick={() => setCollapsed(true)}
               />
-            </main>
+            )}
+            {showProjectNavigation && !collapsed && (
+              <WorkspaceSidebar
+                onNew={() => beginCreate()}
+                onOpen={() => setOpeningProject(true)}
+              >
+                <ProjectSidebar
+                  projects={projectList}
+                  onSelect={selectSession}
+                />
+                {projects.isError && (
+                  <button
+                    type="button"
+                    className="v3-nav-item"
+                    onClick={() => void projects.refetch()}
+                  >
+                    项目列表加载失败，重试
+                  </button>
+                )}
+              </WorkspaceSidebar>
+            )}
+            <div className="workspace-content">
+              {services.state.hub.status === "failed" && localPage && (
+                <ServiceBanner
+                  service={services.state.hub}
+                  name="Hub"
+                  restart={() => services.restart("hub")}
+                />
+              )}
+              {services.state.studio.status === "failed" && !localPage && (
+                <ServiceBanner
+                  service={services.state.studio}
+                  name="Studio"
+                  restart={() => services.restart("studio")}
+                />
+              )}
+              <main
+                id="main-content"
+                className={`main-content ${localPage ? "studio-main-content" : ""}`}
+              >
+                <WorkspaceContent
+                  openConnection={openConnection}
+                  page={page}
+                  service={requiredService}
+                  desktopServices={services}
+                  localPage={localPage}
+                  restart={() => services.restart(localPage ? "studio" : "hub")}
+                  onNetwork={showNetwork}
+                  networkCenter={network}
+                  onOpenTask={(taskId) =>
+                    requestNavigation({ page: "tasks", taskId })
+                  }
+                  onOpenProject={() => setOpeningProject(true)}
+                />
+              </main>
+            </div>
           </div>
         </div>
         {palette && (
@@ -255,7 +307,7 @@ export function App() {
           <LoadProjectDialog
             onClose={() => setOpeningProject(false)}
             onCreated={(project) => {
-              if (useStudioWorkspace.getState().newProject !== null)
+              if (useStudioWorkspace.getState().roomCreation !== null)
                 beginCreate(project.id);
               else selectSession(project.id);
             }}
@@ -264,7 +316,6 @@ export function App() {
         <Confirm
           open={pendingNavigation !== null}
           title="离开设置？"
-          description="还有未保存的更改，离开后将丢弃这些更改。"
           confirmLabel="放弃更改并离开"
           onClose={() => setPendingNavigation(null)}
           onConfirm={() => {

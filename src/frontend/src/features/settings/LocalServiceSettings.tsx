@@ -1,93 +1,73 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { queries } from "../../api/queries";
+import { studioQueries } from "../../api/studioQueries";
 import type { DesktopServices } from "../../api/useDesktopServices";
-import { Button, QueryError } from "../../components/ui";
-import type { ServiceName, ServiceState } from "../../lib/desktopBridge";
-import type { SettingsData } from "../../types/api";
+import { QueryError } from "../../components/ui";
+import type { ServiceState } from "../../lib/desktopBridge";
 
+const stateLabel: Record<ServiceState["status"], string> = {
+  ready: "运行中",
+  failed: "启动失败",
+  stopped: "已停止",
+  starting: "启动中",
+  stopping: "停止中",
+};
 export function LocalServiceSettings({
-  settings,
   services,
 }: {
-  settings: SettingsData;
   services: DesktopServices;
 }) {
+  const studio = useQuery({
+    ...studioQueries.health(),
+    enabled: !services.managed,
+  });
+  const hub = useQuery({ ...queries.node(), enabled: !services.managed });
+  const restart = useMutation({ mutationFn: services.restart });
   return (
-    <>
-      <section
-        className="surface local-services-settings"
-        aria-label="本机服务"
-      >
-        <h2>本机服务</h2>
-        {(["studio", "hub"] as const).map((name) => (
-          <ServiceRow
-            key={name}
-            name={name}
-            state={services.state[name]}
-            managed={services.managed}
-            restart={services.restart}
-          />
-        ))}
-      </section>
-      <details className="technical-details node-info">
-        <summary>本机节点</summary>
-        <dl className="metadata">
-          <div>
-            <dt>名称</dt>
-            <dd>{settings.suxuan.name}</dd>
+    <div className="card-25d">
+      {(["studio", "hub"] as const).map((name) => {
+        const service = services.state[name];
+        const probe = name === "studio" ? studio : hub;
+        const status = services.managed
+          ? service.status
+          : probe.isPending
+            ? "starting"
+            : probe.isError
+              ? "failed"
+              : "ready";
+        return (
+          <div key={name} className="settings-row">
+            <div>
+              <strong className="mono">suxuan-{name}</strong>
+              {service.baseUrl && (
+                <div className="service-address mono">
+                  {service.baseUrl.replace(/^https?:\/\//, "")}
+                </div>
+              )}
+            </div>
+            <div className="theme-choices">
+              <span className={`badge ${status === "ready" ? "ok" : "warn"}`}>
+                ● {stateLabel[status]}
+              </span>
+              {["failed", "stopped"].includes(status) && (
+                <button
+                  type="button"
+                  className="chip-btn"
+                  disabled={restart.isPending}
+                  onClick={() =>
+                    services.managed
+                      ? restart.mutate(name)
+                      : void probe.refetch()
+                  }
+                >
+                  重试
+                </button>
+              )}
+            </div>
           </div>
-          <div>
-            <dt>版本</dt>
-            <dd>{settings.suxuan.app_version || "—"}</dd>
-          </div>
-          <div>
-            <dt>监听地址</dt>
-            <dd>{settings.suxuan.listen_address || "—"}</dd>
-          </div>
-          <div>
-            <dt>时区</dt>
-            <dd>{settings.timezone}</dd>
-          </div>
-        </dl>
-      </details>
-    </>
-  );
-}
-const stateLabel: Record<ServiceState["status"], string> = {
-  ready: "在线",
-  failed: "异常",
-  stopped: "已停止",
-  starting: "正在启动",
-  stopping: "正在停止",
-};
-function ServiceRow({
-  name,
-  state,
-  managed,
-  restart,
-}: {
-  name: ServiceName;
-  state: ServiceState;
-  managed: boolean;
-  restart: (name: ServiceName) => Promise<unknown>;
-}) {
-  const action = useMutation({ mutationFn: () => restart(name) });
-  return (
-    <div className="local-service-row">
-      <strong>{name === "studio" ? "Studio" : "Hub"}</strong>
-      <span>{stateLabel[state.status]}</span>
-      {managed && (
-        <Button
-          type="button"
-          busy={action.isPending}
-          disabled={state.status === "starting" || state.status === "stopping"}
-          onClick={() => action.mutate()}
-        >
-          重启服务
-        </Button>
-      )}
-      {action.isError && (
-        <QueryError error={action.error} retry={() => action.mutate()} />
-      )}
+        );
+      })}
+      {restart.isError && <QueryError error={restart.error} />}
     </div>
   );
 }

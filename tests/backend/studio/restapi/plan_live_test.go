@@ -41,7 +41,7 @@ func TestLiveCodexAntigravityReview(t *testing.T) {
 	}
 	author, reviewer := add("codex"), add("antigravity")
 	requestRuntime(t, handler, "PATCH", base+"/orchestration", jsonBody(t, map[string]any{"host_agent_id": author.ID, "max_handoff_hops": 1}), 200)
-	input := "@{" + author.ID + ":codex} 读取 README.md，为演练只写一个词的报告。交给 @{" + reviewer.ID + ":antigravity} 核验。只规划两个只读节点，核验设置一次返工并返回第一个节点。首次核验要求补充第二个词并给出 YAML verdict: needs_fix，复核修订稿后给出 YAML verdict: pass。"
+	input := "@{" + author.ID + ":codex} 读取 README.md，为演练只写一个词的报告。交给 @{" + reviewer.ID + ":antigravity} 核验。只规划两个节点，核验设置一次返工并返回第一个节点。首次核验要求补充第二个词并给出 YAML verdict: needs_fix，复核修订稿后给出 YAML verdict: pass。"
 	plan := dataOf[chatroom.ExecutionPlan](t, requestRuntime(t, handler, "POST", base+"/plans/draft", jsonBody(t, map[string]any{"room_id": room.ID, "session_id": room.ActiveSessionID, "client_submission_id": "live-review", "encoded_text": input}), 200))
 	if len(plan.Nodes) != 2 || plan.Status != chatroom.PlanStatusDraft {
 		t.Fatalf("unexpected host draft: %+v", plan)

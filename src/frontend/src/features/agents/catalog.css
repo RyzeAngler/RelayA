@@ -1,0 +1,96 @@
+.catalog-heading,
+.agent-3d-identity,
+.mon-table-heading {
+  display: flex;
+  align-items: center;
+}
+.catalog-heading,
+.mon-table-heading {
+  justify-content: space-between;
+}
+.catalog-heading h1 {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: inherit;
+  letter-spacing: inherit;
+}
+.catalog-heading > div > span,
+.catalog-heading > div > .mono,
+.agent-3d-version {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.agent-3d-identity {
+  gap: 14px;
+  min-width: 0;
+}
+.agent-3d-name {
+  font-size: 15px;
+  font-weight: 600;
+}
+.agent-3d-version {
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+.agent-3d-foot .btn-secondary {
+  height: 26px;
+  font-size: 11.5px;
+}
+.agent-3d-foot > span {
+  overflow-wrap: anywhere;
+}
+.monitor-page .mon-agent-card > div {
+  margin-bottom: 0;
+}
+.monitor-page .mon-agent-card > .mon-agent-name {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.monitor-page .mon-total {
+  display: block;
+  min-height: 29px;
+  font-size: 21px;
+  font-weight: 600;
+}
+.mon-metric-label {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+.mon-metric-value {
+  font-size: 19px;
+  font-weight: 600;
+}
+.mon-metric-detail {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.mon-table-heading {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mon-table-heading > span {
+  font-weight: 600;
+  font-size: 13px;
+}
+.mon-table-scroll {
+  overflow-x: auto;
+}
+.mon-secondary,
+.mon-empty {
+  color: var(--text-muted);
+}
+.monitor-page .table th {
+  font-weight: bold;
+}
+.monitor-page .table .mon-empty {
+  padding: 18px;
+  text-align: center;
+}
+
+:is(.studio-agents-page, .monitor-page) .badge {
+  line-height: inherit;
+}

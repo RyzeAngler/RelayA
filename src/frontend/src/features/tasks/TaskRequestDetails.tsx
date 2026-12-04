@@ -1,107 +1,80 @@
-import { ChevronDown, Paperclip } from "lucide-react";
-import { Avatar, TaskBadge } from "../../components/ui";
-import {
-  formatFileAvailability,
-  formatFileSize,
-  formatRelativeTime,
-  isTaskTerminal,
-} from "../../lib/format";
+import { useState } from "react";
+import { ChevronDown, ChevronRight, Paperclip } from "lucide-react";
+import { formatFileAvailability, formatFileSize } from "../../lib/format";
 import type { TaskDetail } from "../../types/api";
+import { agentPalette } from "../studio/AgentIcon";
+
 export function TaskRequestDetails({
   detail,
-  localPersonID,
+  agentType,
 }: {
   detail: TaskDetail;
-  localPersonID?: string;
+  agentType?: string;
 }) {
+  const { payload } = detail;
+  const [expanded, setExpanded] = useState(false);
+  const hasDetails = Boolean(
+    payload.expected_result ||
+      payload.context_items.length ||
+      payload.input_files.length,
+  );
   return (
-    <>
-      <div className="task-participants">
+    <section className="card-25d hub-request">
+      {agentType && (
         <div
-          className={`participant ${detail.sender.person_id === localPersonID ? "mine" : ""}`}
+          className="aura"
+          style={{ background: agentPalette(agentType).color }}
+        />
+      )}
+      {hasDetails ? (
+        <button
+          type="button"
+          className="hub-request-toggle"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
         >
-          <Avatar
-            name={detail.sender.display_name}
-            src={detail.sender.avatar_url}
-            size="small"
-          />
-          <strong>{detail.sender.display_name}</strong>
-          <span className="muted">发起人</span>
-          <span className="participant-end muted">
-            {formatRelativeTime(detail.created_at)}
-          </span>
-        </div>
-        <div
-          className={`participant ${detail.recipient.person_id === localPersonID ? "mine" : ""}`}
-        >
-          <Avatar
-            name={detail.recipient.display_name}
-            src={detail.recipient.avatar_url}
-            size="small"
-          />
-          <strong>
-            {detail.recipient.person_id === localPersonID
-              ? "我"
-              : detail.recipient.display_name}
-          </strong>
-          <span className="muted">执行人</span>
-          <span className="participant-end">
-            <TaskBadge
-              status={detail.status}
-              cancelling={
-                Boolean(detail.cancel_requested_at) &&
-                !isTaskTerminal(detail.status)
-              }
-            />
-          </span>
-        </div>
+          任务请求详情
+          {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        </button>
+      ) : (
+        <strong>任务请求详情</strong>
+      )}
+      {payload.description && (
+        <div className="hub-description">{payload.description}</div>
+      )}
+      <div className="mono hub-parties">
+        <span>发起方：{detail.sender.display_name}</span>
+        <span>·</span>
+        <span>接收方：{detail.recipient.display_name}</span>
       </div>
-      {!!detail.payload.input_files.length && (
-        <div className="file-chips">
-          {detail.payload.input_files.map((file) => (
-            <span className="file-chip" key={file.file_id}>
-              <Paperclip size={16} />
+      {expanded && (
+        <div className="hub-context">
+          {payload.expected_result && (
+            <section>
+              <h3>期望结果</h3>
+              <p>{payload.expected_result}</p>
+            </section>
+          )}
+          {payload.context_items.map((item, index) => (
+            <section key={`${item.kind}-${index}`}>
+              <h3>{item.title || item.kind}</h3>
+              {item.text && <p>{item.text}</p>}
+              {item.uri && <code>{item.uri}</code>}
+            </section>
+          ))}
+          {payload.input_files.map((file) => (
+            <div className="hub-file" key={file.file_id}>
+              <Paperclip size={15} />
               <span>{file.name}</span>
               <small>
                 {file.availability === "ready"
                   ? formatFileSize(file.size_bytes)
                   : formatFileAvailability(file.availability)}
               </small>
-            </span>
+            </div>
           ))}
         </div>
       )}
-      {(detail.payload.description ||
-        detail.payload.expected_result ||
-        detail.payload.context_items.length > 0) && (
-        <details className="task-context">
-          <summary>
-            任务详情
-            <ChevronDown size={15} />
-          </summary>
-          <div>
-            {detail.payload.description && (
-              <section>
-                <h3>任务说明</h3>
-                <p className="text-content">{detail.payload.description}</p>
-              </section>
-            )}
-            {detail.payload.expected_result && (
-              <section>
-                <h3>期望结果</h3>
-                <p className="text-content">{detail.payload.expected_result}</p>
-              </section>
-            )}
-            {detail.payload.context_items.map((item, index) => (
-              <section key={`${item.kind}-${index}`}>
-                <h3>{item.title || item.kind}</h3>
-                {item.text && <p className="text-content">{item.text}</p>}
-                {item.uri && <code className="wrap-text">{item.uri}</code>}
-              </section>
-            ))}
-          </div>
-        </details>
-      )}
-    </>
+    </section>
   );
 }

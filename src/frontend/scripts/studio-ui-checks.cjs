@@ -14,13 +14,13 @@ async function runStudioChecks(context) {
     passed,
     pause,
     assert,
-    getOpenedAdapterDirCount,
     setHubFailed,
   } = context;
   win.setContentSize(1440, 960);
+  await clickLabel("切换至本机工作台");
   assert.ok(
     await evaluate(
-      `document.querySelector('.v3-sidebar-brand')?.textContent.includes('Suxuan') && document.querySelector('.v3-brand-mark')?.naturalWidth > 0`,
+      `document.querySelector('.workspace-switch svg text')?.textContent === 'S' && !!document.querySelector('[aria-label="本机工作台导航"]')`,
     ),
     "Suxuan brand lockup and emblem render",
   );
@@ -31,75 +31,103 @@ async function runStudioChecks(context) {
   };
   shortcut("K");
   await until(
-    `!!document.querySelector('.v3-command-palette')`,
+    "!!document.querySelector('.command-palette')",
     "command palette shortcut",
   );
-  await clickLabel("关闭");
-  await input('input[aria-label="搜索项目与会话"]', "不存在的会话");
-  assert.ok(
+  await input('[aria-label="搜索命令或会话"]', "不存在的会话");
+  assert.equal(
     await evaluate(
-      `!document.querySelector('.v3-sidebar-tree').textContent.includes('协作开发室')`,
+      "document.querySelectorAll('.command-results button').length",
     ),
+    0,
   );
-  await input('input[aria-label="搜索项目与会话"]', "协作开发室");
-  const openRoom = () => clickText("协作开发室");
+  await input('[aria-label="搜索命令或会话"]', "协作开发室");
+  await click(".command-results button");
+  const openRoom = async () => {
+    if (await evaluate("!!document.querySelector('.proj-list [data-room]')")) {
+      await clickText("协作开发室");
+    } else {
+      shortcut("K");
+      await until(
+        "!!document.querySelector('.command-palette')",
+        "available room search",
+      );
+      await input('[aria-label="搜索命令或会话"]', "协作开发室");
+      await click(".command-results button");
+    }
+  };
+  const assertProjectListClosed = async () =>
+    assert.equal(
+      await evaluate(
+        'document.querySelector("#workspace-sidebar, .project-scrim, [aria-controls=workspace-sidebar]") === null',
+      ),
+      true,
+    );
   await openRoom();
-  await input('input[aria-label="搜索项目与会话"]', "");
+
   await until(
     `document.querySelectorAll('.studio-message').length === 2`,
     "Studio fixture messages",
   );
   assert.ok(
     await evaluate(
-      `!document.querySelector('.no-edit-choice') && document.querySelectorAll('.v3-content > .v3-titlebar').length === 1 && document.querySelectorAll('.v3-titlebar-center button').length === 0 && document.querySelectorAll('.v3-titlebar-actions button').length === 3 && !!document.querySelector('button[aria-label="设置主持人"]') && !document.querySelector('.v3-sidebar-tree').textContent.includes('feat/multi-agent-studio')`,
+      `!document.querySelector('.no-edit-choice') && document.querySelectorAll('.desktop-frame > .top-frame').length === 1 && !!document.querySelector('.top-right [aria-label="运行窗口"]') && !!document.querySelector('.top-right [aria-label="会话配置"]') && !!document.querySelector('select[aria-label="设置主持人"]') && !document.querySelector('.v3-sidebar-tree').textContent.includes('feat/multi-agent-studio')`,
     ),
   );
-  assert.ok(
-    await evaluate(
-      `document.querySelectorAll('.trace-box:not([open])').length === 1 && document.querySelectorAll('.trace-step').length === 4`,
-    ),
+  assert.equal(
+    await evaluate("document.querySelectorAll('.msg .trace-box').length"),
+    0,
   );
-  await click(".trace-box > summary");
-  assert.ok(await evaluate(`document.querySelector('.trace-box').open`));
-  await click(".trace-box > summary");
-  await clickText("会话配置");
+  await clickLabel("会话配置");
   await until(
-    `document.querySelector('.v3-config-drawer')?.textContent.includes('fixture-native-codex')`,
-    "native Session ID visible in drawer",
+    "document.querySelectorAll('#configBody .member-settings-card').length >= 2",
+    "members rendered from room",
   );
+  assert.equal(
+    await evaluate(
+      `document.querySelector('select[aria-label="设置主持人"] option[value=""]').textContent`,
+    ),
+    "没有主持",
+  );
+  await screenshot("config-drawer");
   assert.ok(
     await evaluate(
-      `!['开启新会话', '会话名称', '打开终端'].some((label) => document.querySelector('.v3-config-drawer').textContent.includes(label))`,
+      `!['开始新聊天', '会话名称', '打开终端', '分工设置', '未公开默认模型'].some((label) => document.querySelector('.studio-config-drawer').textContent.includes(label))`,
     ),
   );
   await clickLabel("关闭");
-  shortcut("J");
-  await until(
-    `document.querySelectorAll('.v3-terminal-pane').length === 1 && document.querySelector('.v3-terminal-host')?.dataset.phase === 'connected' && !!document.querySelector('.studio-message')`,
-    "single terminal layout",
-  );
-  assert.deepEqual(
+  if (
     await evaluate(
-      `[...document.querySelectorAll('.v3-titlebar, .v3-terminal-pane-head')].map(el => el.getBoundingClientRect().height)`,
+      "document.querySelector('#studio-terminal-toggle').getAttribute('aria-expanded') === 'false'",
+    )
+  )
+    shortcut("J");
+  await until(
+    "document.querySelector('.v3-terminal-host')?.dataset.phase==='connected' && !!document.querySelector('.msg')",
+    "native running member attached",
+  );
+  assert.equal(
+    await evaluate(
+      "document.querySelector('.run-head').getBoundingClientRect().height",
     ),
-    [44, 34],
+    34,
+  );
+  assert.equal(
+    await evaluate(
+      "document.querySelector('.top-frame').getBoundingClientRect().height",
+    ),
+    36,
+  );
+  assert.ok(
+    await evaluate(
+      "!document.querySelector('.run-head').textContent.includes('实时画面')",
+    ),
   );
   await captureThemes("tri-pane");
-  await resizeDivider(context, "调整对话与终端宽度", "x");
-  await clickLabel("上下二分终端");
+  await input("#runSel", "room-agent-deepseek-harness");
   await until(
-    `document.querySelectorAll('.v3-terminal-host[data-phase="connected"],.execution-log').length === 2`,
-    "two terminal panes maximum",
-  );
-  await captureThemes("split-terminal");
-  await resizeDivider(context, "调整上下终端高度", "y");
-  await input(
-    'select[aria-label="窗格 2 智能体"]',
-    "room-agent-deepseek-harness",
-  );
-  await until(
-    `document.querySelector('select[aria-label="窗格 2 智能体"]').value === 'room-agent-deepseek-harness' && document.querySelectorAll('.v3-terminal-host[data-phase="connected"],.execution-log').length === 2`,
-    "independent terminal switch",
+    "!!document.querySelector('.run-body.execution-log')",
+    "streaming run window",
   );
   const roomID = api.studio.rooms[0].id;
   const watched = api.studio.agents.find(
@@ -135,27 +163,27 @@ async function runStudioChecks(context) {
   }
   assert.ok(
     await evaluate(
-      `!document.querySelector('.room-composer [aria-pressed], .room-composer [role="option"]')`,
+      `!document.querySelector('.composer-box [aria-pressed], .composer-box [role="option"]')`,
     ),
   );
   await click(chatField);
   await typeEditor(chatField, "@Co");
-  await click('.room-composer [role="option"]');
+  await click('.composer-box [role="option"]');
   await until(
-    `document.querySelector('.room-composer [contenteditable=false]')?.textContent === '@Codex'`,
+    `document.querySelector('.composer-box [contenteditable=false]')?.textContent === '@Codex'`,
     "completion inserted in draft",
   );
   win.webContents.undo();
   await until(
-    `document.querySelector('.room-composer .mention-editor').textContent === '@Co'`,
+    `document.querySelector('.composer-box .mention-editor').textContent === '@Co'`,
     "native undo restores typed prefix",
   );
   await typeEditor(chatField, "@Co");
-  await click('.room-composer [role="option"]');
+  await click('.composer-box [role="option"]');
   await typeEditor(chatField, "回归检查消息", false);
   await click('button[aria-label^="发送协作消息"]');
   await until(
-    `document.querySelectorAll('.studio-message').length===4 && document.querySelectorAll('.v3-terminal-pane').length===2`,
+    `document.querySelectorAll('.studio-message').length===4 && document.querySelectorAll('.run-col').length===1`,
     "send with panes open and peer running",
   );
   await screenshot("live-execution");
@@ -164,19 +192,15 @@ async function runStudioChecks(context) {
   inflight.seq = 5;
   api.publishStudio("message.updated", { room_id: roomID, message: inflight });
   api.publishStudio("agent.updated", { room_id: roomID });
-  await click('article[aria-label="终端窗格 1"] [aria-label="重连终端"]');
+  await input("#runSel", "room-agent-codex");
   await until(
-    `document.querySelector('.v3-terminal-host')?.dataset.phase==='connected'`,
-    "native viewer reconnected",
+    "document.querySelector('.v3-terminal-host')?.dataset.phase==='connected'",
+    "native member reattached",
   );
-  await click('article[aria-label="终端窗格 2"] [aria-label="关闭终端窗格"]');
-  await clickLabel("关闭终端窗格");
-  await until(
-    `!document.querySelector('.v3-terminal-view')`,
-    "terminal rail closed",
-  );
+  await click("#btnCloseRun");
+  await until("!document.querySelector('.run-col')", "run column closed");
   passed(
-    "Studio shortcuts, live search, 44px/34px toolbars, simultaneous chat, terminal split/drag/switch/reconnect/close (fixture WebSocket)",
+    "Studio shortcuts, command search, chat and member run selection (fixture WebSocket)",
   );
   const sent = api.requests.findLast(
     (request) =>
@@ -194,7 +218,10 @@ async function runStudioChecks(context) {
       `![...document.querySelectorAll(".studio-message")].some(el => /回复操作|记入项目共识|@Antigravity 复核/.test(el.textContent))`,
     ),
   );
-  await clickLabel("设置项目 界面回归项目");
+  await evaluate(
+    "document.querySelector('.proj-head').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,button:2,clientX:80,clientY:120}))",
+  );
+  await clickText("项目设置");
   await click(".dialog details > summary");
   await clickText("添加项目共识");
   await until(
@@ -217,24 +244,19 @@ async function runStudioChecks(context) {
   passed(
     "Studio explicit recipient input and confirmed consensus persist through separate Studio API",
   );
-  await clickText("智能体");
+  await clickLabel("智能体");
+  await assertProjectListClosed();
   await until(
     `document.querySelectorAll('.studio-agent-config').length===4`,
     "Studio agent catalog with built-in and external plugin adapters",
   );
   assert.ok(
     await evaluate(
-      `document.querySelector('.studio-agent-grid')?.textContent.includes('Gemini CLI') && document.querySelector('.studio-agent-grid')?.textContent.includes('外置插件 v1.0.0') && document.querySelector('.studio-agent-grid')?.textContent.includes('suxuan.adapter.v1')`,
+      `document.querySelector('.studio-agent-grid')?.textContent.includes('Gemini CLI') && document.querySelector('.studio-agent-grid')?.textContent.includes('检查更新')`,
     ),
-    "external adapter plugin card renders metadata and protocol",
+    "discovered external adapter is represented by its CLI card",
   );
-  await clickText("打开插件目录");
-  assert.equal(
-    getOpenedAdapterDirCount(),
-    1,
-    "openAdapterDirectory desktop IPC invoked",
-  );
-  await clickText("重新扫描");
+  await clickLabel("重新扫描本机");
   assert.ok(
     api.requests.some(
       (req) =>
@@ -246,66 +268,29 @@ async function runStudioChecks(context) {
       (req) => req.route.endsWith("/config") && req.route.includes("/agents/"),
     ),
   );
-  await clickText("添加后台服务");
-  await clickLabel("选择启动命令");
-  await clickLabel("选择工作目录");
   assert.ok(
-    await evaluate(
-      `document.querySelectorAll('.dialog .path-picker-value[title^="/"]').length === 2 && !document.querySelector('.dialog .path-picker-field input')`,
+    api.requests.some(
+      (req) =>
+        req.method === "POST" &&
+        req.route === "/api/v1/agent-detections" &&
+        Array.isArray(req.body.agent_types) &&
+        req.body.agent_types.length === 0,
     ),
-  );
-  await clickText("返回");
-  await clickText("启动服务");
-  await until(
-    `document.querySelector('.daemon-row')?.textContent.includes('运行中')`,
-    "fixture daemon running",
-  );
-  await clickText("关闭进程");
-  await until(
-    `!!document.querySelector('.confirm-dialog')`,
-    "daemon stop confirmation",
-  );
-  await clickExpression(
-    `[...document.querySelectorAll('.confirm-dialog button')].find(el=>el.textContent.trim()==='关闭进程')`,
-  );
-  await until(
-    `document.querySelector('.daemon-row')?.textContent.includes('已停止')&&!document.querySelector('.confirm-dialog')`,
-    "fixture daemon stopped",
-  );
-  await until(
-    `document.querySelectorAll('.external-process-row').length===2`,
-    "discovered external processes",
-  );
-  assert.ok(
-    await evaluate(
-      `document.querySelector('.external-processes').textContent.includes('交互式终端进程受保护') && document.querySelector('.external-processes').textContent.includes('已运行')`,
-    ),
-    "discovered processes localize protection reasons and show runtime",
-  );
-  await clickExpression(
-    `[...document.querySelectorAll('.external-process-row button')].find(el=>!el.disabled && el.textContent.trim()==='关闭进程')`,
-  );
-  await until(
-    `!!document.querySelector('.confirm-dialog')`,
-    "external process terminate confirmation",
-  );
-  await clickText("确认关闭进程");
-  await until(
-    `document.querySelectorAll('.external-process-row').length===1&&!document.querySelector('.confirm-dialog')`,
-    "external orphan process terminated",
+    "scan refreshes the eligible Hub execution agents",
   );
   await captureThemes("agents");
   passed(
-    "Studio read-only discovery and daemon controls preserve explicit stop confirmation (fixture only)",
+    "Studio CLI cards reflect discovery and isolate refresh from release checks (fixture only)",
   );
-  await clickText("用量");
+  await clickLabel("用量");
+  await assertProjectListClosed();
   await until(
-    `document.querySelectorAll('.monitor-kpi').length===4`,
+    `document.querySelectorAll('.monitor-kpi').length===3`,
     "agent-scoped monitoring",
   );
   assert.ok(
     await evaluate(
-      `!document.querySelector('.monitor-page progress')&&document.querySelectorAll('.context-breakdown > div').length===10&&document.querySelector('.monitor-page').textContent.includes('上下文占用未知')`,
+      `!document.querySelector('.monitor-page progress')&&!document.querySelector('.context-breakdown')&&document.querySelector('.monitor-page').textContent.includes('平均生成速度')`,
     ),
   );
   assert.ok(
@@ -330,11 +315,11 @@ async function runStudioChecks(context) {
   );
   await captureThemes("usage");
   passed(
-    "Monitor scoped agent/type selection, unknown context/quota/timings, ten unknown categories and zero process controls",
+    "Monitor agent and capability filters, three observed metrics and no process controls",
   );
   setHubFailed();
   await until(
-    `document.querySelector('.v3-services').textContent.includes('Hub 异常')`,
+    `document.querySelector('.service-banner')?.textContent.includes('跨机服务暂不可用')`,
     "isolated Hub failure",
   );
   await openRoom();
@@ -342,19 +327,36 @@ async function runStudioChecks(context) {
     `document.querySelectorAll('.studio-message').length===4`,
     "Studio remains usable with failed Hub",
   );
-  await clickText("智能体");
+  await clickLabel("智能体");
+  await assertProjectListClosed();
   await until(
     `document.querySelectorAll('.studio-agent-config').length===4`,
     "Agents remain usable with failed Hub",
   );
-  await clickText("用量");
+  const requestsBeforeScan = api.requests.length;
+  await clickLabel("重新扫描本机");
+  const offlineScan = api.requests
+    .slice(requestsBeforeScan)
+    .filter((request) => request.method === "POST");
+  assert.ok(
+    offlineScan.some((request) =>
+      request.route.endsWith("/agents/catalog/refresh"),
+    ),
+  );
+  assert.ok(
+    !offlineScan.some(
+      (request) => request.route === "/api/v1/agent-detections",
+    ),
+  );
+  await clickLabel("用量");
+  await assertProjectListClosed();
   await until(
-    `document.querySelectorAll('.monitor-kpi').length===4`,
+    `document.querySelectorAll('.monitor-kpi').length===3`,
     "Monitor remains usable with failed Hub",
   );
   await clickText("重试启动 Hub");
   await until(
-    `document.querySelector('.v3-services').textContent.includes('Hub 在线')`,
+    `!document.querySelector('.service-banner') && !!document.querySelector('.monitor-page')`,
     "Hub recovered without reloading",
   );
   passed(
@@ -371,15 +373,15 @@ async function runStudioChecks(context) {
       `document.documentElement.scrollWidth <= window.innerWidth + 1`,
     ),
   );
-  await clickText("会话配置");
+  await clickLabel("会话配置");
   await until(
-    `!!document.querySelector('.v3-config-drawer')`,
+    `!!document.querySelector('.studio-config-drawer')`,
     "compact config drawer",
   );
   win.webContents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
   win.webContents.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
   await until(
-    `!document.querySelector('.v3-config-drawer')`,
+    `!document.querySelector('.studio-config-drawer')`,
     "compact drawer Escape",
   );
   await screenshot("studio-compact");
@@ -389,7 +391,8 @@ async function runStudioChecks(context) {
     await evaluate(`document.documentElement.scrollWidth<=window.innerWidth+1`),
   );
   await clickLabel("切换侧边栏");
-  await clickText("智能体");
+  await clickLabel("智能体");
+  await assertProjectListClosed();
   await until(
     `document.querySelectorAll('.studio-agent-config').length===4`,
     "mobile agents",
@@ -397,9 +400,10 @@ async function runStudioChecks(context) {
   assert.ok(
     await evaluate(`document.documentElement.scrollWidth<=window.innerWidth+1`),
   );
-  await clickText("用量");
+  await clickLabel("用量");
+  await assertProjectListClosed();
   await until(
-    `document.querySelectorAll('.monitor-kpi').length===4`,
+    `document.querySelectorAll('.monitor-kpi').length===3`,
     "mobile monitoring",
   );
   assert.ok(
@@ -411,7 +415,7 @@ async function runStudioChecks(context) {
   });
   assert.ok(
     await evaluate(
-      `parseFloat(getComputedStyle(document.querySelector('.monitor-page .button')).transitionDuration)===0`,
+      `parseFloat(getComputedStyle(document.querySelector('.monitor-page .btn-secondary')).transitionDuration)===0`,
     ),
     "reduced motion zeroes animated button transition",
   );
@@ -420,15 +424,20 @@ async function runStudioChecks(context) {
     "Studio configuration closes with Escape, 1080/390 layouts avoid page overflow, reduced motion stays still",
   );
   win.setContentSize(1440, 960);
-  await click(".v3-new");
+
+  await openRoom();
   await until(
-    `!!document.querySelector('.v3-new-session .v3-agent-option input:not(:disabled)')`,
+    '!!document.querySelector("#workspace-sidebar .proj-actions .btn-primary")',
+    "chat restores its project list",
+  );
+  await clickLabel("新建会话");
+  await until(
+    `!!document.querySelector('.v3-new-session .member-row-pick:not(:disabled)')`,
     "new session provider catalog",
   );
-  await clickText("添加会话名称");
-  await input(".session-title-field input", "会话创建验收");
-  await click(".v3-new-session .v3-agent-option input:not(:disabled)");
-  await clickText("创建会话");
+  await input("#nsTitle", "会话创建验收");
+  await click(".v3-new-session .member-row-pick:not(:disabled)");
+  await click("#btnNsCreate");
   await until(
     `!document.querySelector('.v3-new-session') && document.querySelector('.v3-sidebar-tree').textContent.includes('会话创建验收')`,
     "created session selected in the sidebar",
@@ -448,13 +457,19 @@ async function runStudioChecks(context) {
   passed(
     "new session and initial member are submitted together (fixture only)",
   );
-  await click(".v3-new");
+  await require("./file-session-ui-checks.cjs").checkFileSession(
+    context,
+    created,
+    typeEditor,
+    chatField,
+  );
+  await clickLabel("新建会话");
   await until(
-    `document.querySelectorAll('.v3-new-session .v3-agent-option input:not(:disabled)').length>=2`,
+    `document.querySelectorAll('.v3-new-session .member-row-pick:not(:disabled)').length>=2`,
     "first-message participants",
   );
-  await click(".v3-new-session .v3-agent-option:nth-child(1) input");
-  await click(".v3-new-session .v3-agent-option:nth-child(2) input");
+  await click(".v3-new-session .member-row-pick:nth-child(1)");
+  await click(".v3-new-session .member-row-pick:nth-child(2)");
   await captureThemes("new-session");
   win.setContentSize(390, 844);
   await pause(200);
@@ -463,7 +478,8 @@ async function runStudioChecks(context) {
   );
   await screenshot("new-session-narrow");
   win.setContentSize(1440, 960);
-  await clickText("创建会话");
+
+  await click("#btnNsCreate");
   await until(
     `document.activeElement.matches('${chatField}')`,
     "new empty room focuses the editor",
@@ -480,7 +496,7 @@ async function runStudioChecks(context) {
   assert.equal(createRequest.body.host_agent_type, "codex");
   assert.equal(createRequest.body.title, "");
   await typeEditor(chatField, "@Co");
-  await click('.room-composer [role="option"]');
+  await click('.composer-box [role="option"]');
   await typeEditor(
     chatField,
     "仅给当前成员，保留正文里的 @Antigravity。",
@@ -511,42 +527,80 @@ async function runStudioChecks(context) {
     "empty untitled room focuses chat; first-message address uses the assigned member ID and preserves literal body mentions",
   );
   await typeEditor(chatField, "@Co");
-  await click('.room-composer [role="option"]');
+  await click('.composer-box [role="option"]');
   await typeEditor(chatField, " @An", false);
-  await click('.room-composer [role="option"]');
+  await click('.composer-box [role="option"]');
   await typeEditor(chatField, "并行复核", false);
   await click('button[aria-label="发送协作消息"]');
   await until(
-    `!!document.querySelector('.plan-graph')`,
+    "document.querySelector('.dag-dock .badge')?.textContent.includes('待确认')",
+    "multi-member draft available",
+  );
+  await click("[data-open-dag]");
+  await until(
+    `!!document.querySelector('.plan-canvas-content [data-plan-node]')`,
     "multi-member draft graph",
   );
-  await clickExpression(
-    `[...document.querySelectorAll('.plan-graph [data-plan-node="n0"] button')].find(button => button.textContent.trim() === '编辑节点' || button.getAttribute('aria-label')?.includes('编辑节点'))`,
+  const draft = api.studio.plans.findLast(
+    (plan) => plan.room_id === firstRoom.id,
   );
-  await input(".plan-node-editor .plan-task textarea", "核对项目依赖");
-  await clickText("完成编辑");
+  const expectedRevision = draft.revision;
+  const planRoute = "/rooms/" + firstRoom.id + "/plans/" + draft.id;
+  assert.equal(
+    await evaluate(
+      `[...document.querySelectorAll('.plan-canvas-content button, .plan-canvas-content input, .plan-canvas-content textarea, .plan-canvas-content [contenteditable=true]')].some(el => el.matches('input, textarea, [contenteditable=true]') || /编辑|确认执行|取消计划/.test(el.textContent + (el.getAttribute('aria-label') || '')))`,
+    ),
+    false,
+  );
+  await click('[data-open-dag][aria-expanded="true"]');
+  await until(
+    `document.querySelector('[data-open-dag]')?.getAttribute('aria-expanded') === 'false'`,
+    "read-only canvas collapses",
+  );
   await clickText("确认执行");
   await until(
-    `document.querySelector('.plan-card:has(.plan-graph) header')?.textContent.includes('执行中')`,
+    `document.querySelector('.dag-dock .badge')?.textContent.includes('执行中')`,
     "confirmed plan shows running state",
   );
-  const edited = api.requests.findLast(
+  assert.equal(
+    api.requests.some(
+      (request) =>
+        request.method === "PATCH" && request.route.endsWith(planRoute),
+    ),
+    false,
+  );
+  const confirmation = api.requests.findLast(
     (request) =>
-      request.method === "PATCH" && request.route.includes("/plans/"),
+      request.method === "POST" &&
+      request.route.endsWith(planRoute + "/confirm"),
   );
-  assert.equal(edited.body.nodes[0].task, "核对项目依赖");
-  const confirmation = api.requests.findLast((request) =>
-    request.route.endsWith("/confirm"),
+  assert.equal(confirmation.body.revision, expectedRevision);
+  await clickExpression(
+    `[...document.querySelector('[data-execution="${draft.id}"]').querySelectorAll("button")].find(el=>el.textContent==="取消执行")`,
   );
-  assert.equal(confirmation.body.revision, edited.body.revision + 1);
+  await until(
+    `document.querySelector('.dag-dock .badge')?.textContent.includes('已取消')`,
+    "canceled plan shows final state",
+  );
+  assert.ok(
+    api.requests.some(
+      (request) =>
+        request.method === "POST" &&
+        request.route.endsWith(planRoute + "/cancel"),
+    ),
+  );
+  assert.ok(
+    draft.nodes.length > 0 &&
+      draft.nodes.every((node) => node.status === "skipped"),
+  );
   passed(
-    "two selected chips create a draft graph, edit is saved before confirmation (fixture)",
+    "read-only draft canvas, confirmed displayed revision and canceled from the collapsed plan bar (fixture)",
   );
   const { checkPlanGraph } = require("./plan-graph-ui-checks.cjs");
   await checkPlanGraph(context);
   await clickText("添加项目");
   await clickLabel("选择项目目录");
-  await clickText("加载项目");
+  await click(".add-project-dialog button[type=submit]");
   await until(
     `document.querySelector('.v3-sidebar-tree').textContent.includes('PlainProject')`,
     "plain directory project in sidebar",
@@ -563,41 +617,4 @@ async function runStudioChecks(context) {
   );
 }
 
-async function resizeDivider({ win, evaluate, until, pause }, label, axis) {
-  const selector = JSON.stringify(`[role="separator"][aria-label="${label}"]`);
-  const { x, y, value } = await evaluate(
-    `(() => { const element = document.querySelector(${selector}); const rect = element.getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, value: element.getAttribute('aria-valuenow') }; })()`,
-  );
-  await until(
-    `document.elementFromPoint(${x}, ${y})?.matches(${selector})`,
-    `${label}: divider is hit-testable`,
-  );
-  const next = {
-    x: x + (axis === "x" ? 60 : 0),
-    y: y + (axis === "y" ? 60 : 0),
-  };
-  const debuggerSession = win.webContents.debugger;
-  debuggerSession.attach("1.3");
-  const send = (type, point, button, buttons, clickCount = 0) =>
-    debuggerSession.sendCommand("Input.dispatchMouseEvent", {
-      type,
-      ...point,
-      button,
-      buttons,
-      clickCount,
-    });
-  try {
-    await send("mouseMoved", { x, y }, "none", 0);
-    await send("mousePressed", { x, y }, "left", 1, 1);
-    await pause(80);
-    await send("mouseMoved", next, "none", 1);
-    await send("mouseReleased", next, "left", 0, 1);
-  } finally {
-    debuggerSession.detach();
-  }
-  await until(
-    `document.querySelector(${selector}).getAttribute('aria-valuenow') !== '${value}'`,
-    label,
-  );
-}
 module.exports = { runStudioChecks };

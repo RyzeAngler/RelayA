@@ -16,6 +16,7 @@ import type {
   StudioAgentType,
   StudioProject,
   StudioRoom,
+  StudioRoomSummary,
   TerminalOpened,
 } from "../types/studio";
 import { DesktopApiError, type JsonRequestOptions } from "./httpClient";
@@ -91,6 +92,18 @@ export const studioApi = {
     }),
   models: (agentType: StudioAgentType, signal?: AbortSignal) =>
     requestStudio<ModelCatalog>(`/agents/${id(agentType)}/models`, { signal }),
+  checkRelease: (agentType: StudioAgentType) =>
+    requestStudio<{
+      status:
+        | "available"
+        | "current"
+        | "ahead"
+        | "version_unknown"
+        | "source_unknown";
+      installed: string;
+      latest?: string;
+      source?: string;
+    }>(`/agents/${id(agentType)}/release`),
   refreshCatalog: () =>
     requestStudio<AgentCatalogSnapshot>("/agents/catalog/refresh", {
       method: "POST",
@@ -102,9 +115,12 @@ export const studioApi = {
   deleteProject: (projectID: string) =>
     requestStudio<unknown>(`/projects/${id(projectID)}`, { method: "DELETE" }),
   rooms: (projectID: string, signal?: AbortSignal) =>
-    requestStudio<{ rooms: StudioRoom[] }>(`/projects/${id(projectID)}/rooms`, {
-      signal,
-    }),
+    requestStudio<{ rooms: StudioRoomSummary[] }>(
+      `/projects/${id(projectID)}/rooms`,
+      {
+        signal,
+      },
+    ),
   updateProject: (
     projectID: string,
     input: { name: string; budget_limit_usd: number },
@@ -113,10 +129,10 @@ export const studioApi = {
       method: "PATCH",
       body: input,
     }),
-  createRoom: (projectID: string, input: RoomInput | string) =>
+  createRoom: (projectID: string, input: RoomInput) =>
     requestStudio<StudioRoom>(`/projects/${id(projectID)}/rooms`, {
       method: "POST",
-      body: typeof input === "string" ? { title: input } : input,
+      body: input,
     }),
   room: (roomID: string, signal?: AbortSignal) =>
     requestStudio<RoomDetail>(`/rooms/${id(roomID)}`, { signal }),
@@ -186,15 +202,6 @@ export const studioApi = {
       method: "PATCH",
       body: input,
     }),
-  gitDiff: (roomID: string, signal?: AbortSignal) =>
-    requestStudio<{
-      is_git_repo: boolean;
-      branch: string;
-      status?: string[];
-      stat?: string;
-      diff: string;
-      truncated?: boolean;
-    }>(`/rooms/${id(roomID)}/git-diff`, { signal }),
   services: (signal?: AbortSignal) =>
     requestStudio<{ services: BackgroundService[] }>("/background-services", {
       signal,

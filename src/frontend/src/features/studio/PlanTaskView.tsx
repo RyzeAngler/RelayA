@@ -1,3 +1,4 @@
+import { WorkspaceDialog } from "./WorkspaceDialog";
 import {
   createContext,
   useContext,
@@ -6,12 +7,14 @@ import {
   type ReactNode,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Loading, Modal, QueryError } from "../../components/ui";
+import { Loading, QueryError } from "../../components/ui";
 import type { RoomAgent } from "../../types/studio";
 import type { ExecutionPlan } from "../../types/studioPlans";
 import { MessageContent } from "./MessageContent";
 import {
   indexPlanArtifacts,
+  artifactPath,
+  isRawArtifact,
   splitArtifactDocument,
   planArtifactQuery,
   hasArtifactReceipt,
@@ -42,6 +45,12 @@ function ArtifactContent({ artifact }: { artifact: PlanArtifact }) {
       <QueryError error={result.error} retry={() => void result.refetch()} />
     );
   if (result.isPending) return <Loading label="正在读取产物" />;
+  if (isRawArtifact(artifact))
+    return (
+      <pre className="artifact-raw">
+        <code>{result.data.content}</code>
+      </pre>
+    );
   const { body, metadata } = splitArtifactDocument(result.data.content);
   return (
     <>
@@ -49,6 +58,7 @@ function ArtifactContent({ artifact }: { artifact: PlanArtifact }) {
       {metadata && (
         <details className="plan-artifact-metadata">
           <summary>产物信息</summary>
+          <code>{artifactPath(artifact)}</code>
           <pre>{metadata}</pre>
         </details>
       )}
@@ -77,13 +87,13 @@ export function PlanTaskView({
   );
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [preview, setPreview] = useState<PlanArtifact | null>(null);
-  const latest =
-    preview && artifacts.get(preview.node.output_file.toLowerCase());
+  const latest = preview && artifacts.get(artifactPath(preview).toLowerCase());
   const sameReceipt =
     latest &&
     preview &&
     latest.plan.id === preview.plan.id &&
     latest.node.id === preview.node.id &&
+    latest.sha256 === preview.sha256 &&
     latest.node.message_id === preview.node.message_id &&
     hasArtifactReceipt(latest.node);
   function toggle(key: string) {
@@ -107,19 +117,19 @@ export function PlanTaskView({
     >
       {children}
       {preview && (
-        <Modal
-          open
-          title={preview.node.output_file}
-          description={`计划 ${preview.plan.plan_seq} · ${preview.node.title} · ${members.get(preview.node.agent_id)?.display_name ?? preview.node.agent_id}`}
+        <WorkspaceDialog
+          title={preview.path?.split("/").pop() ?? preview.node.title}
           className="plan-artifact-preview"
           onClose={() => setPreview(null)}
         >
-          {sameReceipt ? (
-            <ArtifactContent artifact={latest} />
-          ) : (
-            <p role="status">这份产物的回执已更新，请重新打开节点输出。</p>
-          )}
-        </Modal>
+          <div className="studio-artifact-body">
+            {sameReceipt ? (
+              <ArtifactContent artifact={latest} />
+            ) : (
+              <p role="status">这份产物的回执已更新，请重新打开节点输出。</p>
+            )}
+          </div>
+        </WorkspaceDialog>
       )}
     </TaskViewContext.Provider>
   );

@@ -1,22 +1,4 @@
-.plan-agent-icon {
-  display: grid;
-  place-items: center;
-  flex: 0 0 26px;
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
-  background: var(--surface-2);
-  color: var(--muted);
-}
-.plan-agent-icon.codex {
-  color: light-dark(#70538c, #cfb5e5);
-  background: light-dark(#f2edf7, #392f43);
-}
-.plan-agent-icon.antigravity {
-  background: transparent;
-}
-.plan-agent-icon img {
-  width: 29px;
-  height: 29px;
-  max-width: none;
+svg.plan-agent-icon {
+  flex-shrink: 0;
+  vertical-align: middle;
 }

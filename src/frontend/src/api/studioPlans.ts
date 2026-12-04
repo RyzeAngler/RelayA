@@ -26,28 +26,34 @@ export const studioPlans = {
       method: "POST",
       body: input,
     }),
-  settings: (roomID: string, settings: OrchestrationSettings) =>
+  settings: (roomID: string, settings: Partial<OrchestrationSettings>) =>
     requestStudio<StudioRoom>(`${roomPath(roomID)}/orchestration`, {
       method: "PATCH",
       body: settings,
     }),
-  edit: (plan: ExecutionPlan, nodes: PlanNode[]) =>
-    requestStudio<ExecutionPlan>(planPath(plan), {
-      method: "PATCH",
-      body: { nodes, revision: plan.revision },
-    }),
-  action: (
-    plan: ExecutionPlan,
-    action: "confirm" | "cancel" | "resume",
-    decision?: { node_id: string; action: "retry" | "skip"; note: string },
-  ) =>
+  action: (plan: ExecutionPlan, action: "confirm" | "cancel") =>
     requestStudio<ExecutionPlan>(`${planPath(plan)}/${action}`, {
       method: "POST",
-      body: action === "confirm" ? { revision: plan.revision } : decision,
+      body: action === "confirm" ? { revision: plan.revision } : undefined,
     }),
-  artifact: (plan: ExecutionPlan, node: PlanNode, signal?: AbortSignal) =>
+  resolve: (
+    plan: ExecutionPlan,
+    node: PlanNode,
+    action: "retry" | "recheck",
+    paths?: string[],
+  ) =>
+    requestStudio<ExecutionPlan>(planPath(plan) + "/resume", {
+      method: "POST",
+      body: { node_id: node.id, action, paths },
+    }),
+  artifact: (
+    plan: ExecutionPlan,
+    node: PlanNode,
+    signal?: AbortSignal,
+    path?: string,
+  ) =>
     requestStudio<{ content: string }>(
-      `${planPath(plan)}/nodes/${encodeURIComponent(node.id)}/artifact`,
+      `${planPath(plan)}/nodes/${encodeURIComponent(node.id)}/artifact${path ? `?path=${encodeURIComponent(path)}` : ""}`,
       { signal },
     ),
 };

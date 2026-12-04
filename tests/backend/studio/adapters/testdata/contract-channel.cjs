@@ -38,6 +38,10 @@ async function main() {
   switch (input.op) {
     case 'probe':
       if (mode === 'slow-probe') return hold('probe.ready');
+      if (mode === 'unsupported-executable' || mode === 'non-executable') {
+        const executable = mode === 'unsupported-executable' ? process.execPath : local('settings.json');
+        return emit({type: 'probe_result', available: false, executable, version, capabilities, diagnostic: 'unsupported CLI'});
+      }
       if (mode === 'terminal-only') return emit({type: 'probe_result', available: true, executable: process.execPath, version, capabilities: {...capabilities, studio_chat: false, native_tui: true}, diagnostic: ''});
       return emit({type: 'probe_result', available: true, executable: process.execPath, version, capabilities, diagnostic: ''});
     case 'prepare_project':

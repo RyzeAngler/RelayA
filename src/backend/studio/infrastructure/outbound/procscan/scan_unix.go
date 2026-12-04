@@ -116,23 +116,29 @@ func platformTerminate(ctx context.Context, item observation) error {
 	if err := syscall.Kill(-item.PID, syscall.SIGTERM); err != nil {
 		return fmt.Errorf("terminate confirmed process group: %w", err)
 	}
+	return waitForProcessGroupExit(ctx, func() error { return syscall.Kill(-item.PID, 0) })
+}
+
+func waitForProcessGroupExit(ctx context.Context, probe func() error) error {
 	timer := time.NewTimer(1500 * time.Millisecond)
 	defer timer.Stop()
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		err := syscall.Kill(-item.PID, 0)
+		err := probe()
 		if errors.Is(err, syscall.ESRCH) {
 			return nil
 		}
-		if err != nil {
+		// Darwin can briefly refuse the group probe after SIGTERM succeeds.
+		// Keep observing. Only ESRCH confirms that the entire group is gone.
+		if err != nil && !errors.Is(err, syscall.EPERM) {
 			return fmt.Errorf("verify confirmed process group exit: %w", err)
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return errors.Join(ctx.Err(), err)
 		case <-timer.C:
-			return errors.New("confirmed process group did not exit after graceful termination")
+			return errors.Join(errors.New("confirmed process group exit could not be verified after graceful termination"), err)
 		case <-ticker.C:
 		}
 	}

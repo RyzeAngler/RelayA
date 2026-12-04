@@ -10,11 +10,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
+	studiodb "github.com/suxuan/suxuan/src/backend/studio/infrastructure/sqlite"
 )
 
 const roomAgentColumns = `id,room_id,agent_type,display_name,model_name,reasoning_effort,fast_mode,display_order,provider_session_id,native_storage_hint,
 COALESCE(active_checkpoint_id,''),last_synced_seq,last_cumulative_input_tokens,last_cumulative_output_tokens,
-turn_status,active_pid,context_limit_tokens,last_context_tokens,context_occupancy_status,last_error,updated_at,protocol_session_id`
+turn_status,active_pid,context_limit_tokens,last_context_tokens,context_occupancy_status,last_error,updated_at,protocol_session_id,COALESCE((SELECT directory FROM studio_member_directories WHERE member_id=room_agents.id),'')`
 
 func (r *RoomsRepository) ListRoomAgents(ctx context.Context, roomID string) (_ []chatroom.RoomAgent, err error) {
 	rows, err := r.db.QueryContext(ctx, "SELECT "+roomAgentColumns+" FROM room_agents WHERE room_id=? ORDER BY display_order,id", roomID)
@@ -43,15 +44,27 @@ type roomWriter interface {
 }
 
 func (r *RoomsRepository) CreateRoomAgent(ctx context.Context, agent chatroom.RoomAgent) (chatroom.RoomAgent, error) {
-	return insertRoomAgent(ctx, r.db, agent)
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return agent, err
+	}
+	defer tx.Rollback()
+	agent, err = insertRoomAgent(ctx, tx, agent)
+	if err != nil {
+		return agent, err
+	}
+	return agent, tx.Commit()
 }
 
-func insertRoomAgent(ctx context.Context, writer roomWriter, agent chatroom.RoomAgent) (chatroom.RoomAgent, error) {
+func insertRoomAgent(ctx context.Context, writer *sql.Tx, agent chatroom.RoomAgent) (chatroom.RoomAgent, error) {
 	if agent.RoomID == "" || agent.AgentType == "" || strings.TrimSpace(agent.DisplayName) == "" {
 		return agent, fmt.Errorf("%w: room agent requires room, type and display name", chatroom.ErrInvalidArgument)
 	}
 	if agent.ID == "" {
 		agent.ID = uuid.NewString()
+	}
+	if err := studiodb.ReserveMemberDirectory(ctx, writer, agent.RoomID, agent.ID, string(agent.AgentType)); err != nil {
+		return agent, chatWriteError(err)
 	}
 	inserted, err := scanRoomAgent(writer.QueryRowContext(ctx, `INSERT INTO room_agents
 (id,room_id,agent_type,display_name,model_name,reasoning_effort,fast_mode,display_order,updated_at)
@@ -119,7 +132,7 @@ func scanRoomAgent(row rowScanner) (chatroom.RoomAgent, error) {
 	var updated string
 	err := row.Scan(&v.ID, &v.RoomID, &v.AgentType, &v.DisplayName, &v.ModelName, &v.ReasoningEffort, &v.FastMode, &v.DisplayOrder, &v.ProviderSessionID, &v.NativeStorageHint, &v.ActiveCheckpointID,
 		&v.LastSyncedSeq, &v.LastCumulativeInputTokens, &v.LastCumulativeOutputTokens, &v.TurnStatus, &v.ActivePID, &v.ContextLimitTokens,
-		&v.LastContextTokens, &v.ContextOccupancyStatus, &v.LastError, &updated, &v.ProtocolSessionID)
+		&v.LastContextTokens, &v.ContextOccupancyStatus, &v.LastError, &updated, &v.ProtocolSessionID, &v.ArtifactDir)
 	if err != nil {
 		return v, chatReadError(err)
 	}

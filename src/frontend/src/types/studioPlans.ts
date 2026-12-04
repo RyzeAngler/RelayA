@@ -6,23 +6,38 @@ export interface MentionToken {
   in_leading_prefix: boolean;
 }
 
+export type DeliveryMode = "auto" | "chat" | "files";
+export interface DeliverySpec {
+  path: string;
+  format: "stage-markdown" | "raw" | "json";
+}
+export interface DeliveryRef {
+  path: string;
+  sha256: string;
+  bytes: number;
+}
 export interface PlanDraftInput {
+  delivery_mode?: DeliveryMode;
+  outputs?: DeliverySpec[];
   room_id: string;
   session_id: string;
   always_use_host: boolean;
   encoded_text: string;
   temporary_host_agent_id?: string;
-  no_file_edit_requested?: boolean;
   mentions: MentionToken[];
   client_submission_id: string;
 }
 
 export interface PlanNode {
+  native_completed?: boolean;
+  candidates?: string[];
+  delivery_mode?: DeliveryMode;
+  outputs?: DeliverySpec[];
+  deliveries?: DeliveryRef[];
   id: string;
   title: string;
   agent_id: string;
   role: string;
-  mode: "read_only" | "write_shared";
   task: string;
   depends_on: string[] | null;
   input_files: string[] | null;

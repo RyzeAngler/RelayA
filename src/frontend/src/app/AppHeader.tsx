@@ -1,5 +1,5 @@
-import { PanelLeft } from "lucide-react";
 import type { ReactNode } from "react";
+import { WorkspaceIcon } from "./WorkspaceIcon";
 
 export function AppHeader({
   collapsed,
@@ -8,28 +8,38 @@ export function AppHeader({
   actions,
 }: {
   collapsed: boolean;
-  toggleSidebar: () => void;
+  toggleSidebar?: () => void;
   center?: ReactNode;
   actions?: ReactNode;
 }) {
   return (
     <header
-      className={`v3-titlebar${collapsed && /Mac.*Electron/.test(navigator.userAgent) ? " native-macos" : ""}`}
+      className={`top-frame${/Mac.*Electron/.test(navigator.userAgent) ? " native-macos" : ""}`}
     >
-      <div className="v3-titlebar-left">
-        <button
-          className="v3-icon"
-          aria-label="切换侧边栏"
-          aria-expanded={!collapsed}
-          aria-controls="workspace-sidebar"
-          type="button"
-          onClick={toggleSidebar}
-        >
-          <PanelLeft size={15} />
-        </button>
-        <div className="v3-titlebar-center">{center}</div>
+      <div className="top-left">
+        <div className="traffic-lights" aria-hidden="true">
+          <span className="tl r" />
+          <span className="tl y" />
+          <span className="tl g" />
+        </div>
+        {toggleSidebar && (
+          <button
+            className="top-icon-btn has-tip tip-bottom"
+            data-tip="折叠 / 展开项目栏"
+            type="button"
+            aria-label="切换侧边栏"
+            aria-expanded={!collapsed}
+            aria-controls="workspace-sidebar"
+            onClick={toggleSidebar}
+          >
+            <WorkspaceIcon name="sidebar" />
+          </button>
+        )}
       </div>
-      <div className="v3-titlebar-actions">{actions}</div>
+      <div className="top-center">{center}</div>
+      <div className="top-right" id="studio-header-tools">
+        {actions}
+      </div>
     </header>
   );
 }

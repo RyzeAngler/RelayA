@@ -52,7 +52,13 @@ type Room struct {
 	ProjectSync           map[agentruntime.AgentType]ProjectSync `json:"project_sync,omitempty"`
 }
 
+type RoomSummary struct {
+	Room
+	MemberAgentTypes []agentruntime.AgentType `json:"member_agent_types"`
+}
+
 type RoomAgent struct {
+	ArtifactDir                string                 `json:"artifact_dir,omitempty"`
 	ProtocolSessionID          string                 `json:"-"`
 	ID                         string                 `json:"id"`
 	RoomID                     string                 `json:"room_id"`
@@ -81,21 +87,22 @@ type RoomAgent struct {
 func (m RoomMessage) InProgress() bool { return m.Status == "queued" || m.Status == "streaming" }
 
 type RoomMessage struct {
-	ReplyToMessageID    string                               `json:"reply_to_message_id,omitempty"`
-	RequestDigest       string                               `json:"-"`
-	ID                  string                               `json:"id"`
-	RoomID              string                               `json:"room_id"`
-	Seq                 int64                                `json:"seq"`
-	SenderKind          string                               `json:"sender_kind"`
-	SenderAgentID       string                               `json:"sender_agent_id"`
-	NoFileEditRequested bool                                 `json:"no_file_edit_requested"`
-	ContentMarkdown     string                               `json:"content_markdown"`
-	TraceSteps          []agentruntime.NormalizedStreamEvent `json:"trace_steps"`
-	TouchedFiles        []string                             `json:"touched_files"`
-	ConflictAlert       *FileConflictAlert                   `json:"conflict_alert"`
-	GitDiffStat         string                               `json:"git_diff_stat"`
-	Status              string                               `json:"status"`
-	CreatedAt           time.Time                            `json:"created_at"`
+	BodyUnavailable  bool   `json:"body_unavailable,omitempty"`
+	ReplyToMessageID string `json:"reply_to_message_id,omitempty"`
+	RequestDigest    string `json:"-"`
+	ID               string `json:"id"`
+	RoomID           string `json:"room_id"`
+	Seq              int64  `json:"seq"`
+	SenderKind       string `json:"sender_kind"`
+	SenderAgentID    string `json:"sender_agent_id"`
+
+	ContentMarkdown string                               `json:"content_markdown"`
+	TraceSteps      []agentruntime.NormalizedStreamEvent `json:"trace_steps"`
+	TouchedFiles    []string                             `json:"touched_files"`
+	ConflictAlert   *FileConflictAlert                   `json:"conflict_alert"`
+	GitDiffStat     string                               `json:"git_diff_stat"`
+	Status          string                               `json:"status"`
+	CreatedAt       time.Time                            `json:"created_at"`
 }
 
 type ConsensusItem struct {
@@ -111,6 +118,7 @@ type ConsensusItem struct {
 }
 
 type RolloverCheckpoint struct {
+	SummaryFile       string    `json:"summary_file,omitempty"`
 	ID                string    `json:"id"`
 	RoomAgentID       string    `json:"room_agent_id"`
 	PreviousSessionID string    `json:"previous_session_id"`

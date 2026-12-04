@@ -1,6 +1,7 @@
-import { useEffect, useMemo } from "react";
+import "../hub.css";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Check, ChevronDown, Search, SlidersHorizontal, X } from "lucide-react";
+import { Check, Search, SlidersHorizontal, X } from "lucide-react";
 import { Menu } from "@base-ui/react/menu";
 import { useShallow } from "zustand/react/shallow";
 import { queries } from "../../api/queries";
@@ -18,6 +19,8 @@ import {
 } from "../../state/workspace";
 import { filters, matchesFilter, selectTasks } from "./model";
 import { TaskCard } from "./TaskCard";
+import { AgentIcon } from "../studio/AgentIcon";
+import { formatRelativeTime, taskLabels } from "../../lib/format";
 
 const PAGE_SIZE = 8;
 export function TasksPage({
@@ -26,6 +29,8 @@ export function TasksPage({
   onNetwork: (center: NetworkCenter) => void;
 }) {
   const tasks = useQuery(queries.tasks());
+  const agents = useQuery(queries.agents());
+  const [toolsOpen, setToolsOpen] = useState(false);
   const node = useQuery(queries.node());
   const {
     scope,
@@ -67,6 +72,9 @@ export function TasksPage({
   const visible = scoped.filter((task) => matchesFilter(task, filter));
   const totalPages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
   const page = Math.min(taskPage, totalPages);
+  const pageTasks = visible.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const selectedTask =
+    pageTasks.find((task) => task.task_id === expandedTask) ?? pageTasks[0];
   useEffect(() => {
     if (!revealTask || !tasks.data) return;
     const index = visible.findIndex((task) => task.task_id === revealTask);
@@ -76,29 +84,54 @@ export function TasksPage({
     });
   }, [revealTask, tasks.data, visible, setTaskView]);
   return (
-    <div className="page tasks-page">
-      <header className="page-heading">
-        <div className="heading-group">
-          <h1>我的任务</h1>
-          <div className="select-shell scope-select">
-            <select
-              aria-label="任务范围"
-              value={scope}
-              onChange={(event) =>
+    <section className="hub-tasks-wrap" aria-label="跨机任务">
+      <header className="hub-toolbar">
+        <div className="hub-filter-row">
+          <select
+            className="select"
+            aria-label="任务范围"
+            value={scope}
+            onChange={(event) =>
+              setTaskView({
+                scope: event.target.value as Scope,
+                taskPage: 1,
+                expandedTask: null,
+              })
+            }
+          >
+            <option value="all">与我有关</option>
+            <option value="inbox">我收到的</option>
+            <option value="sent">我发出的</option>
+          </select>
+          {filters.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`chip-btn ${filter === item.id ? "active" : ""}`}
+              aria-pressed={filter === item.id}
+              onClick={() =>
                 setTaskView({
-                  scope: event.target.value as Scope,
+                  filter: item.id,
                   taskPage: 1,
                   expandedTask: null,
                 })
               }
             >
-              <option value="all">与我有关</option>
-              <option value="inbox">我收到的</option>
-              <option value="sent">我发出的</option>
-            </select>
-            <ChevronDown size={15} />
-          </div>
+              {item.label}
+            </button>
+          ))}
         </div>
+        <button
+          type="button"
+          className="hub-task-count mono"
+          aria-label="搜索和排序任务"
+          aria-expanded={toolsOpen}
+          onClick={() => setToolsOpen(!toolsOpen)}
+        >
+          共 {visible.length} 条任务
+        </button>
+      </header>
+      {toolsOpen && (
         <div className="task-search-tools">
           <label className="search-field">
             <Search size={18} />
@@ -158,51 +191,76 @@ export function TasksPage({
             </Menu.Portal>
           </Menu.Root>
         </div>
-      </header>
-      <div className="task-filters" aria-label="任务状态">
-        {filters.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className={`filter-button ${filter === item.id ? "selected" : ""}`}
-            aria-pressed={filter === item.id}
-            onClick={() =>
-              setTaskView({ filter: item.id, taskPage: 1, expandedTask: null })
-            }
-          >
-            {item.label}
-            {item.id !== "all" && (
-              <span>
-                {scoped.filter((task) => matchesFilter(task, item.id)).length}
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
+      )}
       {tasks.isError && (
         <QueryError error={tasks.error} retry={() => void tasks.refetch()} />
       )}
       {tasks.isPending ? (
         <Loading label="正在读取任务" />
       ) : visible.length ? (
-        <div className="task-cards">
-          {visible
-            .slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
-            .map((task, index) => (
-              <TaskCard
-                key={task.task_id}
-                task={task}
-                index={index}
-                expanded={expandedTask === task.task_id}
-                onToggle={() =>
-                  setTaskView({
-                    expandedTask:
-                      expandedTask === task.task_id ? null : task.task_id,
-                  })
-                }
-                onNetwork={() => onNetwork({ kind: "task", id: task.task_id })}
-              />
-            ))}
+        <div className="hub-split">
+          <div className="hub-list" aria-label="任务列表">
+            {pageTasks.map((task) => {
+              const agent = agents.data?.items.find(
+                (item) =>
+                  (item.current_task_id ?? item.current_task?.task_id) ===
+                  task.task_id,
+              );
+              const active = task.task_id === selectedTask.task_id;
+              const phase = matchesFilter(task, "pending")
+                ? "pending"
+                : matchesFilter(task, "active")
+                  ? "running"
+                  : task.status === "completed"
+                    ? "done"
+                    : "";
+              const tone =
+                phase === "pending"
+                  ? "warn"
+                  : phase === "running"
+                    ? "info"
+                    : phase === "done"
+                      ? "ok"
+                      : "";
+              return (
+                <button
+                  type="button"
+                  className={`hub-task-row st-${phase} ${active ? "active" : ""}`}
+                  key={task.task_id}
+                  aria-current={active}
+                  onClick={() => setTaskView({ expandedTask: task.task_id })}
+                >
+                  <span className="hub-between">
+                    <span className="hub-id mono">
+                      {task.task_id}
+                      {agent && <AgentIcon type={agent.agent_type} size={13} />}
+                    </span>
+                    <span className={`badge ${tone}`}>
+                      {task.status === "pending_acceptance"
+                        ? "待处理"
+                        : taskLabels[task.status]}
+                    </span>
+                  </span>
+                  <strong>{task.title}</strong>
+                  <span className="hub-between hub-meta">
+                    <span>
+                      {task.sender.display_name} → {task.recipient.display_name}
+                    </span>
+                    <time dateTime={task.updated_at}>
+                      {formatRelativeTime(task.updated_at)}
+                    </time>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <TaskCard
+            key={selectedTask.task_id}
+            task={selectedTask}
+            onNetwork={() =>
+              onNetwork({ kind: "task", id: selectedTask.task_id })
+            }
+          />
         </div>
       ) : (
         !tasks.isError && (
@@ -225,6 +283,6 @@ export function TasksPage({
           window.scrollTo({ top: 0 });
         }}
       />
-    </div>
+    </section>
   );
 }

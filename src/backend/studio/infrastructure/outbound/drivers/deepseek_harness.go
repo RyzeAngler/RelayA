@@ -27,6 +27,12 @@ func NewDeepSeekHarness(config CommandConfig) (*DeepSeekHarnessDriver, error) {
 	return &DeepSeekHarnessDriver{config: config}, nil
 }
 
+func deepSeekEfforts() []string { return []string{"off", "low", "high", "max"} }
+
+func (*DeepSeekHarnessDriver) ModelSettingsCatalog(ctx context.Context) (agentruntime.ModelCatalog, error) {
+	return agentruntime.ModelCatalog{CustomAllowed: true, ReasoningEfforts: deepSeekEfforts()}, ctx.Err()
+}
+
 func (*DeepSeekHarnessDriver) AgentType() agentruntime.AgentType { return agentruntime.DeepSeekHarness }
 
 func (d *DeepSeekHarnessDriver) Describe(ctx context.Context) (agentruntime.CatalogEntry, error) {
@@ -60,10 +66,12 @@ func (d *DeepSeekHarnessDriver) RunTurn(ctx context.Context, request agentruntim
 	}
 	event := agentruntime.NormalizedStreamEvent{Type: agentruntime.Completed, ProviderSessionID: state.sessionID, RawJSON: state.terminalRaw}
 	if err != nil {
-		event.Type, event.Error = agentruntime.Failed, err.Error()
-		if ctx.Err() != nil {
-			event.Type = agentruntime.Cancelled
+		if state.inTurn && errors.Is(err, errDeepseekDisconnected) && ctx.Err() == nil {
+			err = errors.Join(agentruntime.ErrUnconfirmed, err)
 		}
+		event.Type, event.Error = terminalEventType(err), err.Error()
+	} else {
+		event.FinalText = state.finalText
 	}
 	if !state.announced {
 		event.ProviderSessionID = request.ProviderSessionID
@@ -79,6 +87,7 @@ func (d *DeepSeekHarnessDriver) runSDK(ctx context.Context, request agentruntime
 	defer func() { result = errors.Join(result, deepseekClose(input), deepseekClose(output)) }()
 	turnCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	var nativeErr error
 	var cleanupTimer *time.Timer
 	cleanupFinished := make(chan struct{})
 	var cleanupTimedOut atomic.Bool
@@ -88,6 +97,7 @@ func (d *DeepSeekHarnessDriver) runSDK(ctx context.Context, request agentruntime
 			return fmt.Errorf("close parent deepseek input reader: %w", err)
 		}
 		peer := newDeepseekPeer(reader, output, state)
+		peer.responses = deepseekResponses{ctx: turnCtx, interact: request.Interact, stop: cancel, pending: make(map[string]*deepseekInteraction)}
 		defer func() {
 			cleanupTimer = time.AfterFunc(5*time.Second, func() {
 				defer close(cleanupFinished)
@@ -95,6 +105,9 @@ func (d *DeepSeekHarnessDriver) runSDK(ctx context.Context, request agentruntime
 				cancel()
 			})
 			peer.ignoreEvents = true
+			peer.responses.withdraw("", "")
+			peer.responses.writers.Wait()
+			err = errors.Join(err, peer.responses.err)
 			if turnCtx.Err() == nil && !peer.exited {
 				err = errors.Join(err, peer.call("shutdown", nil, nil))
 			}
@@ -104,8 +117,13 @@ func (d *DeepSeekHarnessDriver) runSDK(ctx context.Context, request agentruntime
 		if errors.Is(ctx.Err(), context.Canceled) && errors.Is(err, errDeepseekDisconnected) {
 			return ctx.Err()
 		}
+		if !peer.exited && state.terminalError != nil && errors.Is(err, state.terminalError) {
+			nativeErr = err
+			return nil
+		}
 		return err
 	})
+	result = errors.Join(result, nativeErr)
 	if cleanupTimer != nil && !cleanupTimer.Stop() {
 		<-cleanupFinished
 	}
@@ -121,7 +139,11 @@ func (d *DeepSeekHarnessDriver) executeSDK(peer *deepseekPeer, request agentrunt
 			Name string `json:"name"`
 		} `json:"serverInfo"`
 	}
-	initialization := map[string]string{"cwd": request.WorkingDir}
+	initialization := map[string]any{"cwd": request.WorkingDir}
+	if request.Interact != nil {
+		initialization["approvalRequests"] = true
+		initialization["capabilities"] = map[string]bool{"userQuestions": true}
+	}
 	model := request.Model
 	if provider != "" {
 		initialization["provider"] = provider
@@ -151,20 +173,37 @@ func (d *DeepSeekHarnessDriver) executeSDK(peer *deepseekPeer, request agentrunt
 	}
 	state.inTurn = true
 	params := map[string]any{"sessionId": state.sessionID, "contentBlocks": []map[string]string{{"type": "text", "text": request.Prompt}}}
-	if err := peer.call("session/prompt", params, nil); err != nil {
+	var receipt struct{ MessageID string }
+	if err := peer.call("session/prompt", params, &receipt); err != nil {
 		return err
 	}
 	if err := state.announce(); err != nil {
 		return err
 	}
+	state.receipt = receipt.MessageID
+	if state.receipt == "" {
+		return fmt.Errorf("%w: DeepSeek prompt missing enqueue receipt", agentruntime.ErrUnconfirmed)
+	}
 	if err := peer.call("session/wait", map[string]string{"sessionId": state.sessionID}, nil); err != nil {
 		return err
+	}
+	return state.waitResult(peer.responses.ctx)
+}
+
+// On SIGTERM the native SDK can acknowledge session/wait after becoming
+// idle without appending turn/end. Process-tree cleanup must still succeed.
+func (state *deepseekTurnState) waitResult(ctx context.Context) error {
+	if errors.Is(ctx.Err(), context.Canceled) && state.terminalRaw == nil && state.terminalError == nil {
+		return context.Canceled
+	}
+	if len(state.claimed) != 1 || state.claimed[0] != state.receipt {
+		return fmt.Errorf("%w: DeepSeek input consumption could not be attributed to this submission", agentruntime.ErrUnconfirmed)
 	}
 	if state.terminalError != nil {
 		return state.terminalError
 	}
 	if !state.completed {
-		return errors.New("deepseek SDK became idle without a completed turn event")
+		return fmt.Errorf("%w: deepseek SDK became idle without a completed turn event", agentruntime.ErrUnconfirmed)
 	}
 	return nil
 }

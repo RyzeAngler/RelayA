@@ -32,6 +32,10 @@ func (s *DriverSummaryGenerator) GenerateSummary(ctx context.Context, request Su
 	if err != nil {
 		return "", err
 	}
+	entry, err := driver.Describe(ctx)
+	if err != nil {
+		return "", err
+	}
 	evidence, err := json.Marshal(struct {
 		Messages  any   `json:"messages"`
 		Consensus any   `json:"consensus"`
@@ -45,10 +49,7 @@ func (s *DriverSummaryGenerator) GenerateSummary(ctx context.Context, request Su
 	completed := false
 	executionID := "summary/" + uuid.NewString()
 	var sequence int64
-	// The DSH SDK has no native read-only switch. The explicit summary instruction
-	// above and the touched-file check below still apply to this operation.
-	nativeReadOnly := request.Agent.AgentType != agentruntime.DeepSeekHarness
-	err = driver.RunTurn(ctx, agentruntime.TurnRequest{RoomAgentID: request.Agent.ID, WorkingDir: request.Project.RootPath, ProviderSessionID: request.Agent.ProviderSessionID, Prompt: prompt, NoFileEditHint: nativeReadOnly, Model: request.Agent.ModelName}, func(event agentruntime.NormalizedStreamEvent) error {
+	err = driver.RunTurn(ctx, agentruntime.TurnRequest{RoomAgentID: request.Agent.ID, WorkingDir: request.Project.RootPath, ProviderSessionID: request.Agent.ProviderSessionID, Prompt: prompt, NoFileEditHint: entry.Capabilities.ReadOnly, Model: request.Agent.ModelName}, func(event agentruntime.NormalizedStreamEvent) error {
 		if event.ProviderSessionID != "" && event.ProviderSessionID != request.Agent.ProviderSessionID {
 			return errors.New("summary driver changed the existing native session")
 		}

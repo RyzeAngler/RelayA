@@ -17,7 +17,7 @@ export async function terminalSocketURL(opened: TerminalOpened): Promise<URL> {
     socket.searchParams.size !== 1 ||
     !socket.searchParams.get("ticket")
   )
-    throw new Error("终端连接地址无效");
+    throw new Error("运行窗口连接地址无效");
   socket.protocol = base.protocol === "https:" ? "wss:" : "ws:";
   return socket;
 }

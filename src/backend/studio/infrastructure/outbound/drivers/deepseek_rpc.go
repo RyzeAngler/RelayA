@@ -8,11 +8,14 @@ import (
 	"io"
 	"os"
 	"strconv"
+	"sync"
 )
 
 var errDeepseekDisconnected = errors.New("deepseek SDK transport disconnected")
 
 type deepseekPeer struct {
+	responses    deepseekResponses
+	writeMu      sync.Mutex
 	scanner      *bufio.Scanner
 	encoder      *json.Encoder
 	nextID       int
@@ -48,7 +51,7 @@ func (p *deepseekPeer) call(method string, params, output any) error {
 		Method  string `json:"method"`
 		Params  any    `json:"params,omitempty"`
 	}{"2.0", id, method, params}
-	if err := p.encoder.Encode(request); err != nil {
+	if err := p.write(request); err != nil {
 		p.exited = true
 		return fmt.Errorf("write deepseek %s: %w", method, errors.Join(errDeepseekDisconnected, err))
 	}
@@ -95,11 +98,15 @@ func (p *deepseekPeer) call(method string, params, output any) error {
 
 func (p *deepseekPeer) handleNotification(frame deepseekFrame, raw json.RawMessage) error {
 	if len(frame.ID) > 0 && string(frame.ID) != "null" {
-		// Approval and structured questions need a future explicit user responder.
-		// Reject unexpected server requests; no implicit tool approval is granted.
-		return p.encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": frame.ID, "error": map[string]any{
-			"code": -32601, "message": "Suxuan has no interactive responder for this SDK request",
-		}})
+		return p.serverRequest(frame)
+	}
+	if frame.Method == "user-question.cancelled" {
+		var args struct{ SessionID, RequestID string }
+		if err := json.Unmarshal(frame.Params, &args); err != nil {
+			return err
+		}
+		p.responses.withdraw(args.SessionID, args.RequestID)
+		return nil
 	}
 	if p.ignoreEvents {
 		return nil

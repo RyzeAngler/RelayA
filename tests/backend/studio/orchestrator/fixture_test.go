@@ -22,13 +22,14 @@ import (
 )
 
 type fakeDriver struct {
-	kind agentruntime.AgentType
-	run  func(context.Context, agentruntime.TurnRequest, func(agentruntime.NormalizedStreamEvent) error) error
+	kind     agentruntime.AgentType
+	readOnly bool
+	run      func(context.Context, agentruntime.TurnRequest, func(agentruntime.NormalizedStreamEvent) error) error
 }
 
 func (d *fakeDriver) AgentType() agentruntime.AgentType { return d.kind }
 func (d *fakeDriver) Describe(context.Context) (agentruntime.CatalogEntry, error) {
-	return agentruntime.CatalogEntry{AgentType: d.kind, Available: true}, nil
+	return agentruntime.CatalogEntry{AgentType: d.kind, Available: true, Capabilities: agentruntime.AdapterCapabilities{ReadOnly: d.readOnly}}, nil
 }
 func (d *fakeDriver) RunTurn(ctx context.Context, r agentruntime.TurnRequest, emit func(agentruntime.NormalizedStreamEvent) error) error {
 	return d.run(ctx, r, emit)
@@ -88,19 +89,21 @@ type clock struct{}
 func (clock) Now() time.Time { return time.Now() }
 
 type fixture struct {
-	plans     *repo.PlansRepository
-	o         *application.RoomOrchestrator
-	rooms     *repo.RoomsRepository
-	messages  *repo.MessagesRepository
-	projects  *repo.ProjectsRepository
-	events    *eventLog
-	room      chatroom.Room
-	project   chatroom.Project
-	agents    []chatroom.RoomAgent
-	root      string
-	gate      *application.InMemoryRoomAgentGate
-	consensus *repo.ConsensusRepository
-	rollover  *repo.RolloverRepository
+	planContext *application.PlanContextComposer
+	plans       *repo.PlansRepository
+	o           *application.RoomOrchestrator
+	rooms       *repo.RoomsRepository
+	messages    *repo.MessagesRepository
+	projects    *repo.ProjectsRepository
+	events      *eventLog
+	room        chatroom.Room
+	project     chatroom.Project
+	agents      []chatroom.RoomAgent
+	root        string
+	dbPath      string
+	gate        *application.InMemoryRoomAgentGate
+	consensus   *repo.ConsensusRepository
+	rollover    *repo.RolloverRepository
 }
 
 func prepare(t *testing.T, drivers ...*fakeDriver) *fixture {
@@ -120,7 +123,8 @@ func prepareDirectory(t *testing.T, obs application.TurnObserver, withGit bool, 
 			t.Fatalf("git init: %v %s", err, output)
 		}
 	}
-	db, err := connection.Open(ctx, filepath.Join(t.TempDir(), "studio.db"))
+	dbPath := filepath.Join(t.TempDir(), "studio.db")
+	db, err := connection.Open(ctx, dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,11 +174,11 @@ func prepareDirectory(t *testing.T, obs application.TurnObserver, withGit bool, 
 
 	events := new(eventLog)
 	gate := application.NewRoomAgentGate()
-	composer, err := application.NewContextComposer(projects, rooms, messages, consensus, rollover)
+	composer, err := application.NewPlanContextComposer(consensus, rollover)
 	if err != nil {
 		t.Fatal(err)
 	}
-	orchestrator, err := application.NewRoomOrchestrator(application.RoomOrchestratorConfig{ContextComposer: composer, Projects: projects, Rooms: rooms, Messages: messages, Gate: gate, Drivers: registry, Git: gitinspect.New(), Events: events, Observer: obs, Clock: clock{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	orchestrator, err := application.NewRoomOrchestrator(application.RoomOrchestratorConfig{PlanContext: composer, WorkspaceLock: application.NewWorkspaceLock(), Projects: projects, Rooms: rooms, Messages: messages, Gate: gate, Drivers: registry, Git: gitinspect.New(), Events: events, Observer: obs, Clock: clock{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +193,7 @@ func prepareDirectory(t *testing.T, obs application.TurnObserver, withGit bool, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &fixture{plans: plans, o: orchestrator, rooms: rooms, messages: messages, projects: projects, events: events, room: room, project: project, agents: agents, root: root, gate: gate, consensus: consensus, rollover: rollover}
+	return &fixture{planContext: composer, plans: plans, o: orchestrator, rooms: rooms, messages: messages, projects: projects, events: events, room: room, project: project, agents: agents, root: root, dbPath: dbPath, gate: gate, consensus: consensus, rollover: rollover}
 }
 func eventually(t *testing.T, condition func() bool) {
 	t.Helper()

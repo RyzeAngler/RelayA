@@ -28,7 +28,7 @@ func appendReworkPair(plan *chatroom.ExecutionPlan, review chatroom.PlanNode) er
 	round := review.Round + 1
 	fix := chatroom.PlanNode{
 		ID: "fix_" + uuid.NewString(), Title: fmt.Sprintf("修订 · %s（%d）", upstream.Title, round),
-		AgentID: upstream.AgentID, Role: upstream.Role, Mode: upstream.Mode,
+		AgentID: upstream.AgentID, Role: upstream.Role,
 		Task:       "根据核验意见修订原任务成果：" + upstream.Task,
 		DependsOn:  []string{review.ID},
 		InputFiles: mergeStrings(upstream.InputFiles, []string{upstream.OutputFile, review.OutputFile}),
@@ -36,7 +36,7 @@ func appendReworkPair(plan *chatroom.ExecutionPlan, review chatroom.PlanNode) er
 	}
 	verify := chatroom.PlanNode{
 		ID: "verify_" + uuid.NewString(), Title: fmt.Sprintf("复核 · %s（%d）", review.Title, round),
-		AgentID: review.AgentID, Role: review.Role, Mode: review.Mode, Task: review.Task,
+		AgentID: review.AgentID, Role: review.Role, Task: review.Task,
 		DependsOn:  []string{fix.ID},
 		InputFiles: mergeStrings(review.InputFiles, []string{fix.OutputFile, review.OutputFile}),
 		OutputFile: freshOutput(*plan, "verify"), Round: round, Status: chatroom.NodeStatusPending,

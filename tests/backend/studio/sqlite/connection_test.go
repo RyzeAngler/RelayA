@@ -27,8 +27,17 @@ func TestOpenInitializesStudioSchemaWALAndForeignKeys(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`).Scan(&tables); err != nil {
 		t.Fatal(err)
 	}
-	if tables != 12 {
-		t.Fatalf("table count = %d, want all 12 approved tables", tables)
+	if tables != 14 {
+		t.Fatalf("table count = %d, want all 14 approved tables", tables)
+	}
+	for _, field := range []struct{ table, column string }{
+		{"room_messages", "no_file_edit_requested"}, {"studio_plan_nodes", "mode"},
+	} {
+		var count int
+		err := db.QueryRowContext(ctx, "SELECT count(*) FROM pragma_table_info(?) WHERE name=?", field.table, field.column).Scan(&count)
+		if err != nil || count != 0 {
+			t.Fatalf("retired field %s.%s: %d, %v", field.table, field.column, count, err)
+		}
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO rooms(id,project_id,title,created_at,updated_at) VALUES('r','missing','Room','now','now')`); err == nil {
 		t.Fatal("foreign key accepted a room without a project")
@@ -86,6 +95,7 @@ func TestOpenRejectsIncompleteOrWeakenedCurrentSchema(t *testing.T) {
 		{"missing new query index", `DROP INDEX idx_rooms_project_updated`},
 		{"missing column", `ALTER TABLE rooms DROP COLUMN next_seq`},
 		{"extra table", `CREATE TABLE legacy_records(id TEXT PRIMARY KEY)`},
+		{"extra object resembling a SQLite table", `CREATE TABLE sqliteXrecords(id TEXT PRIMARY KEY)`},
 		{"missing constraint", `PRAGMA writable_schema=ON; UPDATE sqlite_master SET sql=replace(sql, 'CHECK (status IN (''queued'',''streaming'',''completed'',''failed'',''cancelled''))', 'CHECK(1)') WHERE name='room_messages'; PRAGMA writable_schema=OFF;`},
 	} {
 		t.Run(test.name, func(t *testing.T) {

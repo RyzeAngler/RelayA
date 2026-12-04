@@ -6,7 +6,7 @@ const appearanceKey = "suxuan.appearance";
 
 function storedAppearance(): Appearance {
   const saved = globalThis.localStorage?.getItem(appearanceKey);
-  return saved === "dark" || saved === "light" ? saved : "system";
+  return saved === "system" || saved === "light" ? saved : "dark";
 }
 
 export const useAppearance = create<{

@@ -22,7 +22,8 @@ type Store struct{}
 
 const maxArtifactBytes = 8 << 20
 
-func openSessionDirectory(projectRoot, sessionID string, create bool) (*os.Root, error) {
+// OpenSessionDirectory returns a directory handle confined to the current project and session.
+func OpenSessionDirectory(projectRoot, sessionID string, create bool) (*os.Root, error) {
 	if !filepath.IsLocal(sessionID) || strings.ContainsAny(sessionID, "/\\") || sessionID == "." {
 		return nil, fmt.Errorf("%w: invalid session directory", chatroom.ErrInvalidArgument)
 	}
@@ -31,22 +32,7 @@ func openSessionDirectory(projectRoot, sessionID string, create bool) (*os.Root,
 		return nil, err
 	}
 	for _, segment := range []string{"docs", ".suxuan", sessionID} {
-		if create {
-			if err := root.Mkdir(segment, 0755); err != nil && !errors.Is(err, os.ErrExist) {
-				root.Close()
-				return nil, err
-			}
-		}
-		info, err := root.Lstat(segment)
-		if err != nil {
-			root.Close()
-			return nil, err
-		}
-		if !info.IsDir() {
-			root.Close()
-			return nil, fmt.Errorf("unsafe artifact directory %q", segment)
-		}
-		child, err := root.OpenRoot(segment)
+		child, err := openDirectory(root, segment, create)
 		root.Close()
 		if err != nil {
 			return nil, err
@@ -72,11 +58,18 @@ func readArtifact(directory *os.Root, filename string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("expected regular artifact file %q", filename)
 	}
-	file, err := directory.Open(filename)
+	file, err := openRegular(directory, filename)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return nil, fmt.Errorf("artifact identity changed: %s", filename)
+	}
 	data, err := io.ReadAll(io.LimitReader(file, maxArtifactBytes+1))
 	if len(data) > maxArtifactBytes {
 		return nil, fmt.Errorf("artifact exceeds %d bytes", maxArtifactBytes)
@@ -93,16 +86,25 @@ func writeArtifact(directory *os.Root, name string, content []byte) error {
 	}
 	defer directory.Remove(temp)
 	_, err = file.Write(content)
+	if err == nil {
+		err = file.Sync()
+	}
 	if err = errors.Join(err, file.Close()); err != nil {
 		return err
 	}
-	return directory.Rename(temp, name)
+	if err := directory.Rename(temp, name); err != nil {
+		return err
+	}
+	return syncDirectory(directory)
 }
 
 // EnsureSnapshot records the first confirmed graph. Resume also calls this
 // after crash recovery in case the process stopped immediately after the SQL commit.
-func (Store) EnsureSnapshot(projectRoot string, plan chatroom.ExecutionPlan) error {
-	directory, err := openSessionDirectory(projectRoot, plan.SessionID, true)
+func (s Store) EnsureSnapshot(projectRoot string, plan chatroom.ExecutionPlan) error {
+	if chatroom.IsFileSession(plan.SessionID) {
+		return s.SyncGraph(projectRoot, []chatroom.ExecutionPlan{plan})
+	}
+	directory, err := OpenSessionDirectory(projectRoot, plan.SessionID, true)
 	if err != nil {
 		return err
 	}
@@ -141,10 +143,19 @@ func (Store) EnsureSnapshot(projectRoot string, plan chatroom.ExecutionPlan) err
 }
 
 // ReadPlanArtifact serves only the explicitly assigned output of a node.
-func (Store) ReadPlanArtifact(projectRoot string, plan chatroom.ExecutionPlan, nodeID string) (string, error) {
+func (s Store) ReadPlanArtifact(projectRoot string, plan chatroom.ExecutionPlan, nodeID string) (string, error) {
 	var outputFile string
 	for _, node := range plan.Nodes {
 		if node.ID == nodeID {
+			if chatroom.IsFileSession(plan.SessionID) {
+				if len(node.Deliveries) > 0 {
+					return s.ReadDelivery(projectRoot, plan.SessionID, node.Deliveries[0])
+				}
+				if node.OutputSHA256 == "" {
+					return "", chatroom.ErrNotFound
+				}
+				return s.ReadDelivery(projectRoot, plan.SessionID, chatroom.DeliveryRef{Path: node.OutputFile, SHA256: node.OutputSHA256, Bytes: node.OutputBytes})
+			}
 			outputFile = node.OutputFile
 			break
 		}
@@ -156,7 +167,7 @@ func (Store) ReadPlanArtifact(projectRoot string, plan chatroom.ExecutionPlan, n
 	if err != nil {
 		return "", err
 	}
-	directory, err := openSessionDirectory(projectRoot, plan.SessionID, false)
+	directory, err := OpenSessionDirectory(projectRoot, plan.SessionID, false)
 	if err != nil {
 		return "", err
 	}
@@ -178,8 +189,14 @@ type artifactHeader struct {
 	Inputs    []string             `yaml:"inputs,omitempty"`
 }
 
-func (Store) Capture(projectRoot string, plan chatroom.ExecutionPlan, node chatroom.PlanNode, reply string) (chatroom.NodeVerdict, error) {
-	directory, err := openSessionDirectory(projectRoot, plan.SessionID, false)
+func (s Store) Capture(projectRoot string, plan chatroom.ExecutionPlan, node chatroom.PlanNode, reply string) (chatroom.NodeVerdict, error) {
+	if chatroom.IsFileSession(plan.SessionID) {
+		if _, err := s.InspectDelivery(projectRoot, plan.SessionID, node.OutputFile, node.OutputFormat); err != nil {
+			return "", err
+		}
+		return chatroom.VerdictDone, nil
+	}
+	directory, err := OpenSessionDirectory(projectRoot, plan.SessionID, false)
 	if err != nil {
 		return "", err
 	}
@@ -188,16 +205,17 @@ func (Store) Capture(projectRoot string, plan chatroom.ExecutionPlan, node chatr
 	if err != nil {
 		return "", err
 	}
-	data, err := readArtifact(directory, name)
-	if errors.Is(err, fs.ErrNotExist) {
-		data = []byte(reply)
-	} else if err != nil {
+	info, err := directory.Lstat(name)
+	if err == nil && !info.Mode().IsRegular() {
+		return "", fmt.Errorf("expected regular artifact file %q", name)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
-	if len(data) > maxArtifactBytes || strings.TrimSpace(string(data)) == "" {
+	if len(reply) > maxArtifactBytes || strings.TrimSpace(reply) == "" {
 		return "", errors.New("empty or oversized node artifact")
 	}
-	data = bytes.TrimSpace(bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n")))
+	data := bytes.TrimSpace(bytes.ReplaceAll([]byte(reply), []byte("\r\n"), []byte("\n")))
 	header := artifactHeader{SessionID: plan.SessionID, PlanSeq: plan.PlanSeq, NodeID: node.ID, Agent: node.AgentID, Role: node.Role, Verdict: chatroom.VerdictDone, Inputs: node.InputFiles}
 	if node.Role == "verifier" {
 		header.Verdict = ""
@@ -242,12 +260,15 @@ func (Store) Capture(projectRoot string, plan chatroom.ExecutionPlan, node chatr
 	return header.Verdict, writeArtifact(directory, name, append(content, '\n'))
 }
 
-func (Store) RequireNewOutput(projectRoot, sessionID, outputFile string) error {
+func (s Store) RequireNewOutput(projectRoot, sessionID, outputFile string) error {
+	if chatroom.IsFileSession(sessionID) {
+		return s.requireFreshFile(projectRoot, sessionID, outputFile)
+	}
 	name, err := artifactName(sessionID, outputFile)
 	if err != nil {
 		return err
 	}
-	directory, err := openSessionDirectory(projectRoot, sessionID, false)
+	directory, err := OpenSessionDirectory(projectRoot, sessionID, false)
 	if err != nil {
 		return err
 	}

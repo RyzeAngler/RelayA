@@ -25,6 +25,7 @@ func (s *runtimeServices) buildWorkspace(ctx context.Context, db *sql.DB, logger
 	if err != nil {
 		return err
 	}
+	s.memory = application.NewSessionMemoryService(rooms, projects, messages, servicesqlite.NewMemoryRepository(db))
 	consensus, err := servicesqlite.NewConsensusRepository(db)
 	if err != nil {
 		return err
@@ -34,13 +35,13 @@ func (s *runtimeServices) buildWorkspace(ctx context.Context, db *sql.DB, logger
 		return err
 	}
 
-	composer, err := application.NewContextComposer(projects, rooms, messages, consensus, rollovers)
+	composer, err := application.NewPlanContextComposer(consensus, rollovers)
 	if err != nil {
 		return err
 	}
 	gate := application.NewRoomAgentGate()
 	git := gitinspect.New()
-	s.turns, err = application.NewRoomOrchestrator(application.RoomOrchestratorConfig{ContextComposer: composer, WorkspaceLock: application.NewWorkspaceLock(), Projects: projects, Rooms: rooms, Messages: messages, Gate: gate, Drivers: s.registry, Git: git, Registrar: s.registry, Events: s.events, Observer: s.usage, Clock: wallClock{}, Logger: logger})
+	s.turns, err = application.NewRoomOrchestrator(application.RoomOrchestratorConfig{PlanContext: composer, WorkspaceLock: application.NewWorkspaceLock(), Projects: projects, Rooms: rooms, Messages: messages, Gate: gate, Drivers: s.registry, Git: git, Registrar: s.registry, Events: s.events, Observer: s.usage, Clock: wallClock{}, Logger: logger})
 	if err != nil {
 		return err
 	}
@@ -48,7 +49,7 @@ func (s *runtimeServices) buildWorkspace(ctx context.Context, db *sql.DB, logger
 	if err != nil {
 		return err
 	}
-	sessions, err := application.NewNewSessionService(rollovers, projects, consensus, summary, gate)
+	sessions, err := application.NewSessionRolloverService(rollovers, projects, consensus, summary, gate)
 	if err != nil {
 		return err
 	}

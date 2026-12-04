@@ -90,8 +90,40 @@ func TestExternalModelOptionsUseAdapterCatalog(t *testing.T) {
 	lab := newLab(t)
 	install(t, lab.root, channelID, "model-options", "1.0.0")
 	server := lab.start(t)
-	ch := addMember(t, server, newRoom(t, server), channelID)
+	ch := newRoom(t, server)
+	invalidMember := obj{"agent_type": channelID, "display_name": "External", "model_name": "unknown-model"}
+	rejectModel := func(method, path string, input obj) {
+		t.Helper()
+		resp, err := server.raw(t.Context(), method, path, encode(t, input), true)
+		check(t, err)
+		defer resp.Body.Close()
+		var reply struct{ Message string }
+		check(t, json.NewDecoder(resp.Body).Decode(&reply))
+		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(reply.Message, "unsupported model") {
+			t.Fatalf("%s %s: HTTP %d: %s", method, path, resp.StatusCode, reply.Message)
+		}
+	}
+	roomPath := "/projects/" + ch.project + "/rooms"
+	rejectModel("POST", roomPath, obj{"agents": []obj{invalidMember}})
+	rooms := api[struct{ Rooms []chatroom.Room }](t, server, "GET", roomPath, nil, 200).Rooms
+	if len(rooms) != 1 || rooms[0].ID != ch.id {
+		t.Fatalf("rejected model created a room: %+v", rooms)
+	}
+	membersPath := "/rooms/" + ch.id + "/agents"
+	rejectModel("POST", membersPath, invalidMember)
+	members := func() []chatroom.RoomAgent {
+		return api[struct{ Agents []chatroom.RoomAgent }](t, server, "GET", membersPath, nil, 200).Agents
+	}
+	if got := members(); len(got) != 0 {
+		t.Fatalf("rejected model added members: %+v", got)
+	}
+	ch = addMember(t, server, ch, channelID)
 	path := "/room-agents/" + ch.member
+	api[chatroom.RoomAgent](t, server, "PATCH", path, obj{"model_name": "offline"}, 200)
+	rejectModel("PATCH", path, obj{"model_name": "unknown-model"})
+	if got := members(); len(got) != 1 || got[0].ID != ch.member || got[0].ModelName != "offline" || got[0].FastMode || got[0].ReasoningEffort != "" {
+		t.Fatalf("rejected model changed member settings: %+v", got)
+	}
 	selected := api[map[string]any](t, server, "PATCH", path, obj{"fast_mode": true, "reasoning_effort": "careful"}, 200)
 	if selected["fast_mode"] != true || selected["reasoning_effort"] != "careful" {
 		t.Fatalf("advertised model options not persisted: %v", selected)
@@ -103,6 +135,20 @@ func TestExternalModelOptionsUseAdapterCatalog(t *testing.T) {
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("invalid options %v: HTTP %d", invalid, resp.StatusCode)
 		}
+	}
+}
+
+func TestRolloverUsesExternalAdaptersAdvertisedCapabilities(t *testing.T) {
+	lab := newLab(t)
+	install(t, lab.root, channelID, "normal", "1.0.0")
+	server := lab.start(t)
+	ch := addMember(t, server, newRoom(t, server), channelID)
+	first := submit(t, server, ch)
+	result(t, server, ch, first.Seq, "completed")
+	previous := memberState(t, server, ch, "idle").Session
+	rollover := api[application.SessionRolloverResult](t, server, "POST", "/room-agents/"+ch.member+"/new-session", nil, 200)
+	if previous == "" || rollover.Checkpoint.PreviousSessionID != previous || !strings.Contains(rollover.Checkpoint.SummaryMarkdown, "resume="+previous) || rollover.Agent.ProviderSessionID != "" {
+		t.Fatalf("external summary did not rotate the bound session: %+v", rollover)
 	}
 }
 
@@ -264,6 +310,17 @@ func TestExternalStreamLimits(t *testing.T) {
 					t.Fatal("missing limit diagnostic")
 				}
 				if test.mode == "stderr" {
+					if strings.Contains(diagnostic, "RETAIN-TAIL") {
+						t.Fatal("native stderr leaked into persistent member state")
+					}
+					// The complete bounded diagnostic is visible for the live turn. Member
+					// metadata keeps only its error category for restart.
+					diagnostic = ""
+					for _, frame := range msg.Trace {
+						if frame.Error != "" {
+							diagnostic = frame.Error
+						}
+					}
 					if !strings.Contains(diagnostic, "RETAIN-TAIL") || strings.Contains(diagnostic, "DISCARD-PREFIX") || len(diagnostic) > (16<<10)+1024 {
 						t.Fatalf("bounded stderr: diagnostic %d bytes, prefix present=%t, tail marker count=%d; want one 16 KiB tail plus error context", len(diagnostic), strings.Contains(diagnostic, "DISCARD-PREFIX"), strings.Count(diagnostic, "RETAIN-TAIL"))
 					}

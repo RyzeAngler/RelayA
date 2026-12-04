@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNodesState, type ReactFlowInstance } from "@xyflow/react";
 import { queries } from "../../api/queries";
-import { isTaskTerminal } from "../../lib/format";
+import { isTaskTerminal, taskLabels } from "../../lib/format";
 import type { NetworkCenter } from "../../state/workspace";
 import { buildNetwork, centerKey, type NetworkNode } from "./model";
 
@@ -10,16 +10,18 @@ export function useNetworkGraph(center: NetworkCenter) {
   const [current, setCurrent] = useState<NetworkCenter | null>(center);
   const [history, setHistory] = useState<NetworkCenter[]>([]);
   const [limit, setLimit] = useState(12);
-  const [depth, setDepth] = useState(center?.kind === "task" ? 1 : 2);
+  const [depth, setDepth] = useState(2);
   const [hovered, setHovered] = useState<string | null>(null);
   const [selection, setSelection] = useState<string | null>(null);
   const [isListView, setIsListView] = useState(false);
   const [search, setSearch] = useState("");
   const [scope, setScope] = useState("all");
   const instance = useRef<ReactFlowInstance<NetworkNode> | null>(null);
-  const lastCenter = useRef("");
+  const lastLayout = useRef("");
   const tasks = useQuery({ ...queries.tasks(), enabled: Boolean(center) });
   const local = useQuery(queries.node());
+  const team = useQuery(queries.team("", 1));
+  const agents = useQuery(queries.agents());
   const member = useQuery({
     ...queries.member(current?.id ?? ""),
     enabled: Boolean(
@@ -31,7 +33,7 @@ export function useNetworkGraph(center: NetworkCenter) {
 
   function resetView(next: NetworkCenter) {
     setCurrent(next);
-    setDepth(next.kind === "task" ? 1 : 2);
+    setDepth(2);
     setIsListView(false);
     setScope("all");
     setLimit(12);
@@ -100,20 +102,64 @@ export function useNetworkGraph(center: NetworkCenter) {
   const [nodes, setNodes, onNodesChange] = useNodesState<NetworkNode>([]);
   useEffect(() => {
     if (!current) return;
-    const key = centerKey(current);
-    const hasChanged = lastCenter.current !== key;
+    const key = [
+      centerKey(current),
+      ...graph.nodes.map((node) => node.id),
+    ].join("|");
+    const hasChanged = lastLayout.current !== key;
     setNodes((old) =>
-      graph.nodes.map((node) => ({
-        ...node,
-        selected: node.id === selection,
-        position: hasChanged
-          ? node.position
-          : (old.find((item) => item.id === node.id)?.position ??
-            node.position),
-      })),
+      graph.nodes.map((node) => {
+        const personId = node.data.person?.person_id;
+        const isLocal = Boolean(
+          personId && personId === local.data?.person.person_id,
+        );
+        const profile = personId
+          ? team.data?.items.find((item) => item.person_id === personId)
+          : undefined;
+        const task = node.data.task;
+        const agent =
+          task &&
+          agents.data?.items.find(
+            (item) =>
+              (item.current_task_id ?? item.current_task?.task_id) ===
+              task.task_id,
+          );
+        const latency =
+          profile?.latency_ms ??
+          (isLocal ? local.data?.suxuan.latency_ms : null);
+        return {
+          ...node,
+          selected: node.id === selection,
+          data: {
+            ...node.data,
+            emphasized: selection ? node.id === selection : node.data.central,
+            local: isLocal,
+            deviceLabel: isLocal ? "本机" : profile?.current_device?.name,
+            subtitle: task
+              ? [taskLabels[task.status], agent?.display_name]
+                  .filter(Boolean)
+                  .join(" · ")
+              : [latency != null ? `${latency} ms` : "", node.data.subtitle]
+                  .filter(Boolean)
+                  .join(" · "),
+          },
+          position: hasChanged
+            ? node.position
+            : (old.find((item) => item.id === node.id)?.position ??
+              node.position),
+        };
+      }),
     );
-    lastCenter.current = key;
-  }, [graph.nodes, current, selection, setNodes]);
+    lastLayout.current = key;
+  }, [
+    graph.nodes,
+    current,
+    selection,
+    setNodes,
+    team.data,
+    agents.data,
+    local.data,
+  ]);
 
   const currentKey = current ? centerKey(current) : "";
   const visibleNodeIds = graph.nodes
@@ -122,10 +168,19 @@ export function useNetworkGraph(center: NetworkCenter) {
     .join(",");
   useEffect(() => {
     if (!currentKey) return;
-    const timer = setTimeout(
-      () => void instance.current?.fitView({ padding: 0.18 }),
-      60,
-    );
+    const timer = setTimeout(() => {
+      const flow = instance.current;
+      if (!flow) return;
+      const bounds = flow.getNodesBounds(flow.getNodes());
+      const stage = document.querySelector(".graph-stage");
+      if (
+        stage &&
+        bounds.x + bounds.width + 30 <= stage.clientWidth &&
+        bounds.y + bounds.height + 30 <= stage.clientHeight
+      ) {
+        void flow.setViewport({ x: 0, y: 0, zoom: 1 });
+      } else void flow.fitView({ padding: 0.12, maxZoom: 1 });
+    }, 60);
     return () => clearTimeout(timer);
   }, [currentKey, visibleNodeIds]);
 

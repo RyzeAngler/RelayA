@@ -2,7 +2,7 @@
 doc_type: public
 title: "开发与工程流程"
 audience: developer
-last_verified_at: 2026-12-02
+last_verified_at: 2026-12-04
 ---
 
 # 开发与工程流程
@@ -13,7 +13,7 @@ last_verified_at: 2026-12-02
 
 ### 业务状态只有一个拥有者
 
-`suxuan-hub` 拥有跨机任务、成员、Agent、文件、事件和连接状态，使用 `hub.db`；`suxuan-studio` 拥有本机项目、聊天室、共识、后台服务和用量，使用独立 `studio.db`。React UI 和 MCP 经各自应用接口访问业务状态，不能直接访问 SQLite。跨机智能体入口为「跨机协作 → 跨机智能体」，Studio 的「智能体」页负责本机协作工具。
+`suxuan-hub` 拥有跨机任务、成员、Agent、文件、事件和连接状态，使用 `hub.db`；`suxuan-studio` 拥有本机项目、聊天室、共识、后台服务和用量，使用独立 `studio.db`。React UI 和 MCP 经各自应用接口访问业务状态，不能直接访问 SQLite。两个工作区共用「智能体」页。跨机任务详情从 Hub 读取该任务可选的执行智能体。
 
 ### 依赖方向保持单向
 
@@ -100,8 +100,8 @@ go test -race -count=1 ./...
 
 ## 5. 数据库和协议变更
 
-- SQLite schema 变更必须能在空数据库启动。项目当前仍处于首版开发期，正式 schema 变更直接调整模型并重建开发数据库，不添加旧 schema 迁移或兼容分支。
-- 删除用户数据库不能替代迁移修复。
+- Hub 检查必需的表和列。Studio 从空库创建当前 schema，已有库须通过表、索引与约束检查。变更 schema 时要验证空库创建、当前库重开，以及旧库被拒绝后原数据仍可读取。
+- 验证全新安装时，使用独立的临时数据库。验证已有数据时，先在副本上检查房间、会话与消息。
 - API 字段改变时同步更新 `docs/public/desktop-rest-api.md` 和前端类型。
 - Hub 消息改变时同步更新协议模型、幂等测试和恢复测试。
 - 需要新配置时说明默认值、升级行为和回滚方式。

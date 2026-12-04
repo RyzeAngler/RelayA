@@ -1,113 +1,82 @@
-import { useState, type CSSProperties } from "react";
-import { Collapsible } from "@base-ui/react/collapsible";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { X } from "lucide-react";
+
 import { toast } from "sonner";
 import { desktopApi } from "../../api/desktopApi";
 import { queries } from "../../api/queries";
 import {
-  Badge,
-  Button,
+  CopyButton,
+  TaskBadge,
   Confirm,
   Loading,
   QueryError,
 } from "../../components/ui";
-import { isTaskTerminal, taskLabels } from "../../lib/format";
+import { formatRelativeTime, isTaskTerminal } from "../../lib/format";
 import { useWorkspace } from "../../state/workspace";
 import type { TaskDetail, TaskSummary } from "../../types/api";
-import { TaskCardHeader } from "./TaskCardHeader";
 import { TaskExecutionForm } from "./TaskExecutionForm";
 import { TaskRequestDetails } from "./TaskRequestDetails";
 import { TaskOutcomeSection } from "./TaskOutcome";
+import { AgentIcon } from "../studio/AgentIcon";
 
 export function TaskCard({
   task,
-  expanded,
-  index,
-  onToggle,
   onNetwork,
 }: {
   task: TaskSummary;
-  expanded: boolean;
-  index: number;
-  onToggle: () => void;
   onNetwork: () => void;
 }) {
-  const detail = useQuery({ ...queries.task(task.task_id), enabled: expanded });
+  const detail = useQuery(queries.task(task.task_id));
   const current =
     detail.data && detail.data.revision >= task.revision ? detail.data : task;
-  const isCancelling =
-    "cancel_requested_at" in current &&
-    Boolean(current.cancel_requested_at) &&
-    !isTaskTerminal(current.status);
   return (
-    <Collapsible.Root
-      open={expanded}
-      className={`task-card surface task-${current.status} ${expanded ? "expanded" : ""}`}
-      style={
-        { "--entry-delay": `${Math.min(index, 4) * 50}ms` } as CSSProperties
-      }
-    >
-      {expanded && (
-        <span className="folio-tab">
-          {isCancelling ? "取消中" : taskLabels[current.status]}
-        </span>
-      )}
-      <TaskCardHeader
-        task={task}
-        status={current.status}
-        description={detail.data?.payload.description}
-        expanded={expanded}
-        isCancelling={isCancelling}
-        onToggle={onToggle}
-        onNetwork={onNetwork}
-      />
-      <Collapsible.Panel
-        className="task-panel"
-        id={`task-body-${task.task_id}`}
-      >
-        <div className="task-body">
-          {detail.isPending ? (
-            <Loading />
-          ) : detail.data ? (
-            <>
-              <TaskContent detail={detail.data} />
-              {detail.isError && (
-                <QueryError
-                  error={detail.error}
-                  retry={() => void detail.refetch()}
-                />
-              )}
-            </>
-          ) : (
-            <QueryError
-              error={detail.error}
-              retry={() => void detail.refetch()}
-            />
-          )}
+    <section className="hub-detail" aria-label="任务详情">
+      <header className="hub-detail-heading">
+        <div>
+          <div className="hub-meta mono">
+            <span title="复制任务 ID">
+              <CopyButton value={task.task_id} label={task.task_id} />
+            </span>{" "}
+            · {formatRelativeTime(current.updated_at)}
+          </div>
+          <h2>
+            {"payload" in current ? current.payload.title : current.title}
+          </h2>
         </div>
-      </Collapsible.Panel>
-    </Collapsible.Root>
+        <button
+          type="button"
+          className="btn-secondary"
+          aria-label="查看协作关系"
+          onClick={onNetwork}
+        >
+          协作图谱 ↗
+        </button>
+      </header>
+      {detail.isPending && <Loading />}
+      {detail.isError && (
+        <QueryError error={detail.error} retry={() => void detail.refetch()} />
+      )}
+      {detail.data && <TaskContent detail={detail.data} />}
+    </section>
   );
 }
-
 type TaskAction = "accept-and-execute" | "reject" | "execute" | "cancel";
 
 function TaskContent({ detail }: { detail: TaskDetail }) {
   const client = useQueryClient();
   const node = useQuery(queries.node());
   const settings = useQuery(queries.settings());
+  const inventory = useQuery(queries.agents());
   const draft = useWorkspace((state) => state.drafts[detail.task_id]);
   const setDraft = useWorkspace((state) => state.setDraft);
   const [pendingConfirm, setPendingConfirm] = useState<
     "reject" | "cancel" | null
   >(null);
   const agents = detail.eligible_agents ?? [];
-  const defaultAgent =
-    agents.find(
-      (agent) =>
-        agent.agent_id === settings.data?.default_agent_id && agent.selectable,
-    ) ?? agents.find((agent) => agent.selectable);
+  const defaultAgent = agents.find(
+    (agent) =>
+      agent.agent_id === settings.data?.default_agent_id && agent.selectable,
+  );
   const agentId = draft?.agentId || defaultAgent?.agent_id || "";
   const directory = draft?.directory ?? "";
   const selectedAgent = agents.find((agent) => agent.agent_id === agentId);
@@ -162,79 +131,99 @@ function TaskContent({ detail }: { detail: TaskDetail }) {
       });
     },
   });
+  const assignedAgent = (inventory.data?.items ?? agents).find(
+    (agent) => agent.agent_id === detail.assigned_agent_id,
+  );
+  const canReject = detail.permissions.can_reject && mustAccept;
   return (
     <>
       <TaskRequestDetails
         detail={detail}
-        localPersonID={node.data?.person.person_id}
+        agentType={assignedAgent?.agent_type}
       />
-      {detail.cancel_requested_at && !isTaskTerminal(detail.status) && (
-        <p className="inline-notice">
-          <Badge tone="amber">取消中</Badge>等待执行端确认停止
-        </p>
-      )}
-      {detail.outcome && <TaskOutcomeSection outcome={detail.outcome} />}
-      {detail.permissions.can_reject &&
-        detail.status === "pending_acceptance" && (
-          <footer className="task-footer">
-            <span className="muted">{detail.recipient.display_name}</span>
-            <div className="button-row">
-              {detail.permissions.can_reject && (
-                <Button
-                  variant="ghost"
-                  disabled={action.isPending}
-                  onClick={() => setPendingConfirm("reject")}
-                >
-                  拒绝
-                </Button>
-              )}
-            </div>
-          </footer>
+      <section className="card-25d hub-execution">
+        <strong>
+          {canExecute
+            ? mustAccept
+              ? "接收并配置独立执行（不新建本机协作会话）"
+              : "配置独立执行"
+            : "执行状态与结果"}
+        </strong>
+        {canExecute && (
+          <TaskExecutionForm
+            directory={directory}
+            agentId={agentId}
+            agents={agents}
+            isActionPending={action.isPending}
+            onDirectoryChange={(directory) =>
+              setDraft(detail.task_id, { directory })
+            }
+            onAgentChange={(agentId) => setDraft(detail.task_id, { agentId })}
+          />
         )}
-      {canExecute && (
-        <TaskExecutionForm
-          mustAccept={mustAccept}
-          directory={directory}
-          agentId={agentId}
-          agents={agents}
-          selectedAgent={selectedAgent}
-          isActionPending={action.isPending}
-          hasUnavailableFiles={detail.payload.input_files.some(
-            (file) => file.availability !== "ready",
-          )}
-          onDirectoryChange={(nextDir) =>
-            setDraft(detail.task_id, { directory: nextDir })
-          }
-          onAgentChange={(nextAgentId) =>
-            setDraft(detail.task_id, { agentId: nextAgentId })
-          }
-          onExecute={() =>
-            action.mutate(mustAccept ? "accept-and-execute" : "execute")
-          }
-        />
-      )}
-      {canCancel && (
-        <div className="task-secondary-actions">
-          <Button
-            variant="ghost"
-            className="danger-text compact"
-            disabled={action.isPending}
-            onClick={() => setPendingConfirm("cancel")}
-          >
-            <X size={15} />
-            取消任务
-          </Button>
-        </div>
-      )}
+        {!canExecute && (
+          <div className="hub-state">
+            {assignedAgent && (
+              <AgentIcon type={assignedAgent.agent_type} size={18} />
+            )}
+            <TaskBadge
+              status={detail.status}
+              cancelling={
+                Boolean(detail.cancel_requested_at) &&
+                !isTaskTerminal(detail.status)
+              }
+            />
+          </div>
+        )}
+        {detail.outcome && <TaskOutcomeSection outcome={detail.outcome} />}
+        {(canExecute || canReject || canCancel) && (
+          <div className="hub-action-row">
+            {canExecute && (
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={
+                  action.isPending ||
+                  !directory.trim() ||
+                  !selectedAgent?.selectable ||
+                  detail.payload.input_files.some(
+                    (file) => file.availability !== "ready",
+                  )
+                }
+                onClick={() =>
+                  action.mutate(mustAccept ? "accept-and-execute" : "execute")
+                }
+              >
+                {mustAccept ? "接受并独立执行" : "执行任务"}
+              </button>
+            )}
+            {canReject && (
+              <button
+                type="button"
+                className="btn-danger"
+                disabled={action.isPending}
+                onClick={() => setPendingConfirm("reject")}
+              >
+                拒绝任务
+              </button>
+            )}
+            {canCancel && (
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={action.isPending}
+                onClick={() => setPendingConfirm("cancel")}
+              >
+                取消任务
+              </button>
+            )}
+          </div>
+        )}
+      </section>
       <Confirm
         open={pendingConfirm !== null}
         title={
           pendingConfirm === "cancel" ? "取消这个任务？" : "拒绝这个任务？"
-        }
-        description={
-          pendingConfirm === "cancel"
-            ? "将向执行端请求停止，已经生成的结果仍会保留。"
-            : "发起人会收到拒绝状态。"
         }
         confirmLabel={pendingConfirm === "cancel" ? "请求取消" : "拒绝任务"}
         danger

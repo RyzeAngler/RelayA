@@ -25,8 +25,10 @@ export function localizeProtectionReason(reason?: string): string {
 export function ExternalProcessesPanel() {
   const discovered = useQuery(studioQueries.discovered());
   const [selected, setSelected] = useState<DiscoveredProcess | null>(null);
-  const terminate = useStudioMutation(studioApi.terminateProcess, () =>
-    setSelected(null),
+  const terminate = useStudioMutation(
+    [["studio", "discovered"]],
+    studioApi.terminateProcess,
+    () => setSelected(null),
   );
   return (
     <section className="external-processes surface">

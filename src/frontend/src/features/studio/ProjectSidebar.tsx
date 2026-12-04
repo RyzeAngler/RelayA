@@ -1,188 +1,173 @@
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, FolderOpen, Trash2, Settings2 } from "lucide-react";
+import { useState, type ReactElement, type ReactNode } from "react";
+import { ContextMenu } from "@base-ui/react/context-menu";
 import { studioApi } from "../../api/studioApi";
-import { studioQueries, useStudioMutation } from "../../api/studioQueries";
-import {
-  Confirm,
-  EmptyState,
-  IconButton,
-  Loading,
-  QueryError,
-} from "../../components/ui";
-import type { StudioProject, StudioRoom } from "../../types/studio";
-import { useStudioWorkspace } from "../../state/studioWorkspace";
 import { ProjectSettingsDialog } from "./ProjectSettingsDialog";
+import { useQuery } from "@tanstack/react-query";
+import { studioQueries, useStudioMutation } from "../../api/studioQueries";
+import { Confirm, QueryError } from "../../components/ui";
+import { useStudioWorkspace } from "../../state/studioWorkspace";
+import type { StudioProject, StudioRoomSummary } from "../../types/studio";
+import { AgentIcon } from "./AgentIcon";
 
 interface ProjectNavigation {
   onSelect: (projectID: string, roomID?: string) => void;
-  search: string;
 }
-
 export function ProjectSidebar({
   projects,
-  onSelect,
-  search,
+  ...navigation
 }: ProjectNavigation & { projects: StudioProject[] }) {
   return (
-    <div className="project-tree">
-      {projects.length ? (
-        projects.map((project) => (
-          <ProjectGroup
-            key={project.id}
-            project={project}
-            onSelect={onSelect}
-            search={search}
-          />
-        ))
-      ) : (
-        <EmptyState title="尚未加载项目" icon={<FolderOpen />} />
-      )}
-    </div>
+    <>
+      {projects.map((project) => (
+        <ProjectGroup key={project.id} project={project} {...navigation} />
+      ))}
+    </>
+  );
+}
+function SidebarContextMenu({
+  trigger,
+  children,
+}: {
+  trigger: ReactElement;
+  children: ReactNode;
+}) {
+  return (
+    <ContextMenu.Root>
+      <ContextMenu.Trigger render={trigger} />
+      <ContextMenu.Portal>
+        <ContextMenu.Positioner>
+          <ContextMenu.Popup className="project-context-menu">
+            {children}
+          </ContextMenu.Popup>
+        </ContextMenu.Positioner>
+      </ContextMenu.Portal>
+    </ContextMenu.Root>
   );
 }
 function ProjectGroup({
   project,
   onSelect,
-  search,
 }: ProjectNavigation & { project: StudioProject }) {
-  const projectID = useStudioWorkspace((s) => s.projectID);
-  const roomID = useStudioWorkspace((s) => s.roomID);
-  const selectProject = useStudioWorkspace((s) => s.selectProject);
-  const selected = projectID === project.id;
-  const [expanded, setExpanded] = useState<boolean>();
-  const showRooms = Boolean(search) || (expanded ?? selected);
-  const rooms = useQuery({
-    ...studioQueries.rooms(project.id),
-    enabled: showRooms,
-  });
-  const [deleting, setDeleting] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const remove = useStudioMutation(studioApi.deleteProject, () => {
-    setDeleting(false);
-    if (selected) selectProject("");
-  });
-  const projectMatches =
-    !search || project.name.toLocaleLowerCase().includes(search);
-  const visibleRooms = rooms.data?.rooms.filter(
-    (room) => projectMatches || room.title.toLocaleLowerCase().includes(search),
+  const roomID = useStudioWorkspace((state) =>
+    state.roomCreation === null ? state.roomID : "",
   );
-  if (!projectMatches && visibleRooms?.length === 0) return null;
+  const [action, setAction] = useState<"settings" | "remove" | null>(null);
+  const remove = useStudioMutation(
+    [["studio", "projects"]],
+    studioApi.deleteProject,
+    () => {
+      setAction(null);
+      const workspace = useStudioWorkspace.getState();
+      if (workspace.projectID === project.id) workspace.selectProject("");
+    },
+  );
+  const rooms = useQuery(studioQueries.rooms(project.id));
   return (
-    <section className="project-group">
-      <div className="project-group-head">
-        <button
-          type="button"
-          className="project-name"
-          onClick={() => setExpanded(!showRooms)}
-          disabled={Boolean(search)}
-          aria-expanded={showRooms}
-        >
-          <ChevronDown size={14} className={showRooms ? "" : "collapsed"} />
-          <strong>{project.name}</strong>
-        </button>
-        <IconButton
-          label={`设置项目 ${project.name}`}
-          onClick={() => setEditing(true)}
-        >
-          <Settings2 size={13} />
-        </IconButton>
-        <IconButton
-          label={`移除项目 ${project.name}`}
+    <div>
+      <SidebarContextMenu
+        trigger={
+          <div className="proj-head" tabIndex={0}>
+            <span>{project.name}</span>
+            <span>{rooms.data?.rooms.length}</span>
+          </div>
+        }
+      >
+        <ContextMenu.Item onClick={() => setAction("settings")}>
+          项目设置
+        </ContextMenu.Item>
+        <ContextMenu.Item
           onClick={() => {
             remove.reset();
-            setDeleting(true);
+            setAction("remove");
           }}
         >
-          <Trash2 size={13} />
-        </IconButton>
-      </div>
-      {showRooms && (
-        <>
-          <div className="room-list">
-            {rooms.isPending ? (
-              <Loading />
-            ) : rooms.isError ? (
-              <QueryError
-                error={rooms.error}
-                retry={() => void rooms.refetch()}
-              />
-            ) : (
-              visibleRooms?.map((room) => (
-                <RoomNavItem
-                  key={room.id}
-                  room={room}
-                  selected={roomID === room.id}
-                  onSelect={() => onSelect(project.id, room.id)}
-                />
-              ))
-            )}
-          </div>
-        </>
-      )}
-      {editing && (
+          移除项目
+        </ContextMenu.Item>
+      </SidebarContextMenu>
+      {action === "settings" && (
         <ProjectSettingsDialog
           project={project}
-          onClose={() => setEditing(false)}
+          onClose={() => setAction(null)}
         />
       )}
-      <Confirm
-        open={deleting}
-        onClose={() => {
-          remove.reset();
-          setDeleting(false);
-        }}
-        title="移除项目？"
-        description={`将移除「${project.name}」的聊天室和协作记录，本地项目文件会保留。`}
-        confirmLabel="移除项目"
-        danger
-        busy={remove.isPending}
-        error={remove.error}
-        onConfirm={() => remove.mutate(project.id)}
-      />
-    </section>
+      {action === "remove" && (
+        <Confirm
+          open
+          onClose={() => setAction(null)}
+          title={`移除「${project.name}」及其会话记录？`}
+          confirmLabel="移除项目"
+          danger
+          busy={remove.isPending}
+          error={remove.error}
+          onConfirm={() => remove.mutate(project.id)}
+        />
+      )}
+      {rooms.isError && (
+        <QueryError error={rooms.error} retry={() => void rooms.refetch()} />
+      )}
+      {rooms.data?.rooms.map((room) => (
+        <RoomNavItem
+          key={room.id}
+          room={room}
+          selected={roomID === room.id}
+          onSelect={() => onSelect(project.id, room.id)}
+        />
+      ))}
+    </div>
   );
 }
-
 function RoomNavItem({
   room,
   selected,
   onSelect,
 }: {
-  room: StudioRoom;
+  room: StudioRoomSummary;
   selected: boolean;
   onSelect: () => void;
 }) {
   const [deleting, setDeleting] = useState(false);
-  const remove = useStudioMutation(studioApi.deleteRoom, () => {
-    setDeleting(false);
-    const state = useStudioWorkspace.getState();
-    if (state.roomID === room.id) state.selectRoom("");
-  });
+  const remove = useStudioMutation(
+    [["studio", "rooms", room.project_id]],
+    studioApi.deleteRoom,
+    () => {
+      setDeleting(false);
+      const workspace = useStudioWorkspace.getState();
+      if (workspace.roomID === room.id) workspace.selectRoom("");
+    },
+  );
   return (
-    <div className="room-nav-row">
-      <button
-        type="button"
-        className={`room-item ${selected ? "active" : ""}`}
-        aria-current={selected ? "page" : undefined}
-        onClick={onSelect}
+    <>
+      <SidebarContextMenu
+        trigger={
+          <button
+            type="button"
+            className={`room-item${selected ? " active" : ""}`}
+            data-room={room.id}
+            aria-current={selected ? "page" : undefined}
+            onClick={onSelect}
+          >
+            <span className="room-title">{room.title}</span>
+            <span className="room-member-icons">
+              {room.member_agent_types.map((type, index) => (
+                <AgentIcon key={index} type={type} size={12} />
+              ))}
+            </span>
+          </button>
+        }
       >
-        {room.title}
-      </button>
-      <IconButton
-        label={`删除会话 ${room.title}`}
-        onClick={() => {
-          remove.reset();
-          setDeleting(true);
-        }}
-      >
-        <Trash2 size={13} />
-      </IconButton>
+        <ContextMenu.Item
+          onClick={() => {
+            remove.reset();
+            setDeleting(true);
+          }}
+        >
+          删除会话
+        </ContextMenu.Item>
+      </SidebarContextMenu>
       {deleting && (
         <Confirm
           open
-          title="删除会话？"
-          description={`将删除「${room.title}」及其对话记录。`}
+          title={`删除会话「${room.title}」？`}
           confirmLabel="删除会话"
           danger
           busy={remove.isPending}
@@ -191,6 +176,6 @@ function RoomNavItem({
           onConfirm={() => remove.mutate(room.id)}
         />
       )}
-    </div>
+    </>
   );
 }

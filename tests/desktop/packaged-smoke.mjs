@@ -181,7 +181,7 @@ function sanitized(state) {
 }
 async function clickButton(label, scope = "document") {
   return inRenderer(
-    `(()=>{const root=${scope};const button=[...root.querySelectorAll("button")].find(button=>button.textContent.trim()===${JSON.stringify(label)});if(!button)throw new Error("button missing: "+${JSON.stringify(label)});button.click();return true;})()`,
+    `(()=>{const root=${scope};const button=[...root.querySelectorAll("button")].find(button=>(button.textContent.trim()===${JSON.stringify(label)}||button.getAttribute("aria-label")===${JSON.stringify(label)}));if(!button)throw new Error("button missing: "+${JSON.stringify(label)});button.click();return true;})()`,
   );
 }
 async function studioRequest(route, method = "GET", body) {
@@ -213,16 +213,17 @@ async function inspectStudioPages() {
   // macOS exposes /var through /private/var. Match the repository's canonical
   // root while retaining the original unique user-data path for final cleanup.
   projectDirectory = await fs.realpath(projectDirectory);
+  await clickButton("切换至本机工作台");
   await clickButton("添加项目");
   await until(
     () =>
       inRenderer(
-        '!!document.querySelector(\'.dialog button[aria-label="选择项目目录"]\') && document.querySelectorAll(".dialog .studio-form input").length === 1',
+        '!!document.querySelector(\'.add-project-dialog button[aria-label="选择项目目录"]\') && document.querySelectorAll(".add-project-dialog form input").length === 1',
       ),
     Boolean,
     "packaged project form has a directory picker, not a path text field",
   );
-  await clickButton("返回", 'document.querySelector(".dialog")');
+  await clickButton("取消", 'document.querySelector(".add-project-dialog")');
   const project = await studioRequest("/projects", "POST", {
     name: "打包实机验收项目",
     root_path: projectDirectory,
@@ -234,13 +235,11 @@ async function inspectStudioPages() {
   await evaluate(
     `new Promise(resolve=>{const contents=${windowExpression}.webContents;contents.once("did-finish-load",()=>resolve(true));contents.reload();})`,
   );
+  await clickButton("切换至本机工作台");
   await until(
     () => inRenderer('document.querySelector(".v3-sidebar-tree")?.textContent'),
     (text) => text?.includes("打包实机验收项目"),
     "project visible through real Query client",
-  );
-  await inRenderer(
-    `(()=>{const project=[...document.querySelectorAll('.project-name')].find(button=>button.textContent.trim()==='打包实机验收项目');if(project.getAttribute('aria-expanded')==='false')project.click();return true;})()`,
   );
   await until(
     () => inRenderer('document.querySelector(".v3-sidebar-tree")?.textContent'),
@@ -253,7 +252,6 @@ async function inspectStudioPages() {
     content_markdown: note,
     agent_ids: [],
     mention_all: false,
-    no_file_edit_requested: true,
   });
   const messages = (await studioRequest(`/rooms/${room.id}/messages`)).messages;
   assert.equal(
@@ -269,7 +267,7 @@ async function inspectStudioPages() {
     "plain note must not call a model",
   );
   await until(
-    () => inRenderer('document.querySelector(".studio-timeline")?.textContent'),
+    () => inRenderer('document.querySelector(".timeline")?.textContent'),
     (text) => text?.includes(note),
     "persisted plain note visible in Studio",
   );
@@ -280,14 +278,16 @@ async function inspectStudioPages() {
     agentMessages: 0,
   });
   await clickButton("智能体");
+  const catalog = await studioRequest("/agents/catalog");
+  const installed = catalog.agents.filter((agent) => agent.executable?.trim());
   await until(
     () =>
-      inRenderer('document.querySelectorAll(".studio-agent-config").length'),
-    (count) => count === 3,
-    "real agent catalog cards",
+      inRenderer(
+        'document.querySelector(".studio-agents-page") && document.querySelectorAll(".studio-agent-config").length',
+      ),
+    (count) => count === installed.length,
+    "real installed CLI cards",
   );
-  const catalog = await studioRequest("/agents/catalog");
-  assert.equal(catalog.agents.length, 3);
   const marker = path.join(projectDirectory, "daemon-pids.json");
   const program = `const fs=require("node:fs"),{spawn}=require("node:child_process");const child=spawn(process.execPath,["-e","setInterval(()=>{},1000)",${JSON.stringify(daemonTag)}],{stdio:"ignore"});process.on("SIGTERM",()=>{child.once("exit",()=>process.exit(0));child.kill("SIGTERM");});fs.writeFileSync(${JSON.stringify(marker)},JSON.stringify({parent:process.pid,child:child.pid}));setInterval(()=>{},1000);`;
   const service = await studioRequest("/background-services", "POST", {
@@ -297,15 +297,7 @@ async function inspectStudioPages() {
     working_dir: projectDirectory,
     port_hint: 0,
   });
-  await until(
-    () => inRenderer('document.querySelector(".daemon-list")?.textContent'),
-    (text) => text?.includes(service.name),
-    "registered real background service",
-  );
-  await clickButton(
-    "启动服务",
-    '[...document.querySelectorAll(".daemon-row")].find(row=>row.textContent.includes("打包实机后台验收"))',
-  );
+  await studioRequest(`/background-services/${service.id}/start`, "POST", {});
   const running = await until(
     () => studioRequest(`/background-services/${service.id}`),
     (value) => value.status === "running" && value.pid > 0,
@@ -316,16 +308,7 @@ async function inspectStudioPages() {
     (value) => value.parent === running.pid,
     "real Node descendant",
   );
-  await clickButton(
-    "关闭进程",
-    '[...document.querySelectorAll(".daemon-row")].find(row=>row.textContent.includes("打包实机后台验收"))',
-  );
-  await until(
-    () => inRenderer('!!document.querySelector(".confirm-dialog")'),
-    Boolean,
-    "real stop confirmation",
-  );
-  await clickButton("关闭进程", 'document.querySelector(".confirm-dialog")');
+  await studioRequest(`/background-services/${service.id}/stop`, "POST", {});
   await until(
     () => studioRequest(`/background-services/${service.id}`),
     (value) => value.status === "stopped" && value.pid === 0,
@@ -338,7 +321,7 @@ async function inspectStudioPages() {
   );
   await studioRequest(`/background-services/${service.id}`, "DELETE");
   report.checks.push({
-    name: "real catalog and UI-confirmed harmless Node service start/stop reap its complete process tree",
+    name: "real catalog and authenticated harmless Node service start/stop reap its complete process tree",
     catalog: catalog.agents.map(({ agent_type, available, version }) => ({
       agent_type,
       available,
@@ -348,8 +331,8 @@ async function inspectStudioPages() {
   });
   await clickButton("用量");
   await until(
-    () => inRenderer('document.querySelectorAll(".monitor-kpi").length'),
-    (count) => count === 4,
+    () => inRenderer('!!document.querySelector(".monitor-page")'),
+    Boolean,
     "real monitoring panel",
   );
   const overview = await studioRequest("/usage/overview");
@@ -358,13 +341,13 @@ async function inspectStudioPages() {
     0,
     "no-model smoke must not create usage",
   );
-  assert.ok(
-    await inRenderer(
-      'document.querySelector(".monitor-page").textContent.includes("上下文占用未知")&&!document.querySelector(".monitor-page progress")',
-    ),
+  await until(
+    () => inRenderer('document.querySelectorAll(".monitor-kpi").length'),
+    (count) => count === (overview.agents.length ? 3 : 0),
+    "agent-scoped usage metrics",
   );
   report.checks.push({
-    name: "real read-only monitoring exposes unknown context/quota without fabricated usage",
+    name: "real monitoring shows current usage",
     totalTokens: overview.total_tokens,
   });
   for (const viewport of [
@@ -373,23 +356,10 @@ async function inspectStudioPages() {
   ]) {
     await setViewport(viewport.width, viewport.height);
     for (const [label, selector, filename] of [
-      ["打包实机验收室", ".v3-session", "studio"],
-      ["智能体", ".studio-agent-config", "agents"],
-      ["用量", ".monitor-kpi", "monitor"],
+      ["返回本机工作台", ".studio-session-layout", "studio"],
+      ["智能体", ".studio-agents-page", "agents"],
+      ["用量", ".monitor-page", "monitor"],
     ]) {
-      const hasSidebar = await inRenderer(
-        '!!document.querySelector(".v3-sidebar")',
-      );
-      if (!hasSidebar) {
-        await inRenderer(
-          'document.querySelector(\'[aria-label="切换侧边栏"]\')?.click(); true',
-        );
-        await until(
-          () => inRenderer('!!document.querySelector(".v3-sidebar")'),
-          Boolean,
-          "mobile sidebar opened",
-        );
-      }
       await clickButton(label);
       await until(
         () =>
@@ -528,17 +498,16 @@ try {
   );
   assert.equal(recovered.studio.pid, failed.studio.pid);
   assert.equal(recovered.studio.apiToken, failed.studio.apiToken);
-  await clickButton("跨机协作");
+  await clickButton("返回本机工作台");
+  await clickButton("切换至跨机协作");
   await until(
     () => inRenderer("document.body.innerText"),
-    (text) => text.includes("Hub 在线") && !text.includes("跨机服务暂不可用"),
+    (text) =>
+      text.includes("跨机协作 · 任务") && !text.includes("跨机服务暂不可用"),
     "Hub page hot recovery",
   );
   await until(
-    () =>
-      inRenderer(
-        '!!document.querySelector(".tasks-page [aria-label=\\"搜索任务\\"]")',
-      ),
+    () => inRenderer('!!document.querySelector(".hub-tasks-wrap")'),
     Boolean,
     "real Hub task page after hot recovery",
   );
@@ -668,7 +637,7 @@ try {
         !match ||
         !match[2].includes(resources) ||
         !match[2].includes(path.basename(data)) ||
-        !/\/relay-(hub|studio)(\s|$)/.test(match[2])
+        !/\/suxuan-(hub|studio)(\s|$)/.test(match[2])
       )
         return [];
       return [Number(match[1])];

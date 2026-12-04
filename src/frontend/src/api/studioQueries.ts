@@ -76,12 +76,6 @@ export const studioQueries = {
       queryFn: ({ signal }) => studioApi.consensus(projectID, signal),
       enabled: Boolean(projectID),
     }),
-  gitDiff: (roomID: string, enabled: boolean) =>
-    queryOptions({
-      queryKey: ["studio", "git-diff", roomID],
-      queryFn: ({ signal }) => studioApi.gitDiff(roomID, signal),
-      enabled: Boolean(roomID) && enabled,
-    }),
   services: () =>
     queryOptions({
       queryKey: ["studio", "services"],
@@ -97,6 +91,7 @@ export const studioQueries = {
 };
 
 export function useStudioMutation<T, V>(
+  affectedQueries: readonly (readonly string[])[],
   mutationFn: (value: V) => Promise<T>,
   onSuccess?: (value: T) => void,
 ) {
@@ -104,7 +99,9 @@ export function useStudioMutation<T, V>(
   return useMutation({
     mutationFn,
     onSuccess: (value) => {
-      void client.invalidateQueries({ queryKey: ["studio"] });
+      for (const queryKey of affectedQueries) {
+        void client.invalidateQueries({ queryKey });
+      }
       onSuccess?.(value);
     },
   });

@@ -25,18 +25,27 @@ export function AgentContext({
   const [newSession, setNewSession] = useState(false);
   const [removing, setRemoving] = useState(false);
   const rollover = useStudioMutation(
+    [["studio", "room", roomID]],
     (id: string) => studioApi.rolloverAgent(roomID, id),
     () => setNewSession(false),
   );
   const remove = useStudioMutation(
+    [
+      ["studio", "room", roomID],
+      ["studio", "rooms"],
+    ],
     (id: string) => studioApi.removeAgent(roomID, id),
     () => {
       setRemoving(false);
       onSelect("");
     },
   );
-  const stop = useStudioMutation((id: string) =>
-    studioApi.stopAgent(roomID, id),
+  const stop = useStudioMutation(
+    [
+      ["studio", "room", roomID],
+      ["studio", "messages", roomID],
+    ],
+    (id: string) => studioApi.stopAgent(roomID, id),
   );
   if (!agent) return <EmptyState title="选择协作智能体" />;
   const running =

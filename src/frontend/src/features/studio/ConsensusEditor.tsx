@@ -17,19 +17,23 @@ export function ConsensusEditor({
   const [category, setCategory] = useState<ConsensusCategory>(
     item?.category ?? "decision",
   );
-  const save = useStudioMutation(() => {
-    const input = {
-      title: title.trim(),
-      content: content.trim(),
-      category,
-    };
-    return item
-      ? studioApi.updateConsensus(item.id, {
-          ...input,
-          revision: item.revision,
-        })
-      : studioApi.addConsensus(projectID, input);
-  }, onClose);
+  const save = useStudioMutation(
+    [["studio", "consensus", projectID]],
+    () => {
+      const input = {
+        title: title.trim(),
+        content: content.trim(),
+        category,
+      };
+      return item
+        ? studioApi.updateConsensus(item.id, {
+            ...input,
+            revision: item.revision,
+          })
+        : studioApi.addConsensus(projectID, input);
+    },
+    onClose,
+  );
   const isEdit = Boolean(item);
   return (
     <Modal

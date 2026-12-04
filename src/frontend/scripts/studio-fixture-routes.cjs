@@ -34,9 +34,6 @@ function studioFixtureRoutes({
       supports_fast_mode: false,
       diagnostic: "",
     });
-  if (parts[0] === "agents" && parts[2] === "config") {
-    return send(null, 410, "本机发现信息为只读");
-  }
   if (parts[0] === "projects" && parts.length === 1) {
     if (method === "POST") {
       const value = {
@@ -94,7 +91,14 @@ function studioFixtureRoutes({
       return send(value);
     }
     return send({
-      rooms: studio.rooms.filter((item) => item.project_id === parts[1]),
+      rooms: studio.rooms
+        .filter((item) => item.project_id === parts[1])
+        .map((room) => ({
+          ...room,
+          member_agent_types: studio.agents
+            .filter((agent) => agent.room_id === room.id)
+            .map((agent) => agent.agent_type),
+        })),
     });
   }
   if (parts[0] === "projects" && parts[2] === "consensus") {
@@ -130,6 +134,75 @@ function studioFixtureRoutes({
     }
     publish("consensus.updated", { project_id: value.project_id });
     return send(value);
+  }
+  if (parts[0] === "rooms" && parts[2] === "native-interactions") {
+    const interactions = (studio.interactions ??= []);
+    if (method === "GET")
+      return send(interactions.filter((r) => r.room_id === parts[1]));
+    if (parts[4] === "answer" && method === "POST") {
+      const i = interactions.findIndex(
+        (r) => r.id === parts[3] && r.room_id === parts[1],
+      );
+      if (i < 0) return send(null, 404, "no such request");
+      interactions.splice(i, 1);
+      return send(null);
+    }
+  }
+  if (parts[0] === "rooms" && parts[2] === "sessions" && parts.length === 5) {
+    const room = studio.rooms.find(
+      (r) => r.id === parts[1] && r.active_session_id === parts[3],
+    );
+    if (!room) return send(null, 409, "会话已改变");
+    if (parts[4] === "memory") {
+      const ledger = (studio.memory ??= new Map());
+      if (!ledger.has(parts[3])) ledger.set(parts[3], new Map());
+      const records = ledger.get(parts[3]);
+      if (method === "GET") return send({ entries: [...records.values()] });
+      if (method === "POST") {
+        const agent = studio.agents.find((agent) =>
+          studio.messages.some(
+            (m) =>
+              m.id === body.source_message_id && m.sender_agent_id === agent.id,
+          ),
+        );
+        const value = records.get(body.request_id) ?? {
+          agent: agent?.artifact_dir ?? agent?.agent_type ?? "user",
+          timestamp: new Date().toISOString(),
+          content: body.content,
+        };
+        records.set(body.request_id, value);
+        return send(value);
+      }
+    }
+    if (parts[4] === "canvas" && method === "GET") {
+      const plans = studio.plans.filter(
+        (p) => p.room_id === room.id && p.session_id === parts[3],
+      );
+      const nodes = plans.flatMap((p) =>
+        p.nodes.map((n) => ({
+          id: p.id + "/" + n.id,
+          execution: p.id,
+          title: n.title,
+          status: n.status,
+          member_id: n.agent_id,
+          inputs: n.input_files ?? [],
+          deliveries: n.deliveries ?? [],
+        })),
+      );
+      const edges = nodes.flatMap((n) =>
+        n.inputs.flatMap((path) =>
+          nodes
+            .filter((other) => other.deliveries.some((r) => r.path === path))
+            .map((other) => ({ from: other.id, to: n.id, path })),
+        ),
+      );
+      return send({
+        session_id: parts[3],
+        revisions: Object.fromEntries(plans.map((p) => [p.id, p.revision])),
+        nodes,
+        edges,
+      });
+    }
   }
   if (parts[0] === "rooms" && parts.length === 2) {
     const room = studio.rooms.find((item) => item.id === parts[1]);
@@ -179,7 +252,7 @@ function studioFixtureRoutes({
           depends_on: [],
           input_files: [],
           output_file: "",
-          mode: "read_only",
+
           role: "analyst",
           status: "pending",
           round: 0,
@@ -195,19 +268,69 @@ function studioFixtureRoutes({
     if (!plan) return send(null, 404, "unknown fixture plan");
     if (method === "GET" && parts[4] === "nodes" && parts[6] === "artifact") {
       const node = plan.nodes.find((entry) => entry.id === parts[5]);
-      const content = node && studio.planArtifacts.get(node.output_file);
+      const name = query.get("path");
+      const content =
+        node &&
+        (!name || node.deliveries?.some((ref) => ref.path === name)) &&
+        studio.planArtifacts.get(name || node.output_file);
       return typeof content === "string"
         ? send({ content })
         : send(null, 404, "未找到节点产物");
     }
-    if (method === "PATCH")
-      Object.assign(plan, { nodes: body.nodes, revision: plan.revision + 1 });
+    if (
+      method === "POST" &&
+      parts[4] === "resume" &&
+      body.action === "recheck"
+    ) {
+      const node = plan.nodes.find((n) => n.id === body.node_id);
+      if (
+        !node?.native_completed ||
+        !body.paths?.length ||
+        body.paths.some((path) => !node.candidates.includes(path))
+      )
+        return send(null, 409, "无法重新检查");
+      node.deliveries = body.paths.map((path) => ({
+        path,
+        sha256: require("node:crypto")
+          .createHash("sha256")
+          .update(studio.planArtifacts.get(path))
+          .digest("hex"),
+        bytes: Buffer.byteLength(studio.planArtifacts.get(path)),
+      }));
+      node.output_file = node.deliveries[0].path;
+      node.status = "completed";
+      node.error_text = "";
+      plan.status = "completed";
+      plan.revision++;
+      publish("plan.updated", { room_id: roomID, plan });
+      return send(plan);
+    }
+    if (method !== "POST" || parts.length !== 5)
+      return send(null, 404, "unknown fixture plan route");
     if (parts[4] === "confirm") {
       if (body.revision !== plan.revision) return send(null, 409, "草案已改变");
+      if (plan.status === "running" || plan.status === "completed")
+        return send(plan);
+      if (plan.status !== "draft") return send(null, 409, "计划无法确认");
       plan.status = "running";
+    } else if (parts[4] === "cancel") {
+      if (plan.status === "canceled") return send(plan);
+      if (plan.status === "completed") return send(null, 409, "计划已完成");
+      plan.status = "canceled";
+      for (const node of plan.nodes) {
+        if (node.status !== "completed" && node.status !== "skipped") {
+          node.status = "skipped";
+          node.error_text = "计划已取消";
+        }
+      }
+    } else {
+      return send(null, 404, "unknown fixture plan action");
     }
-    if (parts[4] === "cancel") plan.status = "canceled";
-    publish("plan.updated", { room_id: roomID, plan });
+    plan.revision++;
+    publish(plan.status === "canceled" ? "plan.canceled" : "plan.updated", {
+      room_id: roomID,
+      plan,
+    });
     return send(plan);
   }
   if (parts[0] === "rooms" && parts[2] === "messages") {
@@ -219,7 +342,6 @@ function studioFixtureRoutes({
         sender_kind: "user",
         sender_agent_id: "",
         content_markdown: body.content_markdown,
-        no_file_edit_requested: body.no_file_edit_requested,
         trace_steps: [],
         touched_files: [],
         conflict_alert: null,

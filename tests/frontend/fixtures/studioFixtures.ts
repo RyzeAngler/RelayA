@@ -74,7 +74,6 @@ export function roomMessage(): RoomMessage {
     seq: 2,
     sender_kind: "agent",
     sender_agent_id: "agent-codex",
-    no_file_edit_requested: false,
     content_markdown: "已完成调整。\n```go\nfmt.Println(1)\n```",
     trace_steps: [
       {

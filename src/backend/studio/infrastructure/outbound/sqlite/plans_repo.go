@@ -48,7 +48,7 @@ func (r *PlansRepository) CreatePlan(ctx context.Context, plan chatroom.Executio
 		if err != nil {
 			return plan, err
 		}
-		if original.ContentMarkdown != message.ContentMarkdown || original.RequestDigest != message.RequestDigest || original.NoFileEditRequested != message.NoFileEditRequested {
+		if original.ContentMarkdown != message.ContentMarkdown || original.RequestDigest != message.RequestDigest {
 			return plan, chatroom.ErrConflict
 		}
 		return existing, tx.Commit()

@@ -16,7 +16,7 @@ func TestValidatePlanNodes(t *testing.T) {
 		{"dependency cycle", func(n []PlanNode) { n[0].DependsOn = []string{"review"} }},
 		{"unknown member", func(n []PlanNode) { n[1].AgentID = "absent" }},
 		{"unknown dependency", func(n []PlanNode) { n[1].DependsOn = []string{"missing"} }},
-		{"reviewer write permission", func(n []PlanNode) { n[1].Mode = ModeWriteShared }},
+		{"unknown role", func(n []PlanNode) { n[1].Role = "unknown" }},
 		{"unbounded return", func(n []PlanNode) { n[1].OnNeedsFix.MaxRounds = 3 }},
 		{"return outside ancestry", func(n []PlanNode) { n[1].OnNeedsFix.ReturnToNodeID = "review" }},
 		{"missing review return", func(n []PlanNode) { n[1].OnNeedsFix = nil }},
@@ -26,8 +26,8 @@ func TestValidatePlanNodes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			nodes := []PlanNode{
-				{ID: "analysis", Title: "Inspect", Task: "Analyze", AgentID: "a", Role: "analyst", Mode: ModeReadOnly, OutputFile: root + "a.md"},
-				{ID: "review", Title: "Verify", Task: "Check results", AgentID: "b", Role: "verifier", Mode: ModeReadOnly, OutputFile: root + "b.md", DependsOn: []string{"analysis"}, OnNeedsFix: &LoopPolicy{ReturnToNodeID: "analysis", MaxRounds: 2}},
+				{ID: "analysis", Title: "Inspect", Task: "Analyze", AgentID: "a", Role: "analyst", OutputFile: root + "a.md"},
+				{ID: "review", Title: "Verify", Task: "Check results", AgentID: "b", Role: "verifier", OutputFile: root + "b.md", DependsOn: []string{"analysis"}, OnNeedsFix: &LoopPolicy{ReturnToNodeID: "analysis", MaxRounds: 2}},
 			}
 			if tc.change != nil {
 				tc.change(nodes)

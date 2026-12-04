@@ -33,7 +33,7 @@ jobs:
       - run: go vet ./...
       - run: go test -race ./... -count=1
       - run: npm --prefix desktop test
-      - run: node --test tests/scripts/package-codex-plugin.test.mjs
+      - run: node --test tests/scripts/*.test.mjs
       - run: npm --prefix src/frontend ci
       - run: npm --prefix src/frontend run format:check
       - run: npm --prefix src/frontend test
@@ -58,7 +58,7 @@ jobs:
       - run: npm --prefix desktop run package -- --platform mac --arch arm64,x64
       - uses: actions/upload-artifact@v6
         with:
-          name: relaya-macos
+          name: suxuan-macos
           path: release/*.dmg
 
   windows:
@@ -80,7 +80,7 @@ jobs:
       - run: npm --prefix desktop run package -- --platform windows --arch x64
       - uses: actions/upload-artifact@v6
         with:
-          name: relaya-windows
+          name: suxuan-windows
           path: release/*.exe
 
   release:
@@ -92,7 +92,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v7
         with:
-          pattern: relaya-*
+          pattern: suxuan-*
           path: release
           merge-multiple: true
       - name: Publish GitHub Release
@@ -104,6 +104,6 @@ jobs:
           else
             gh release create "$GITHUB_REF_NAME" release/* \
               --repo "$GITHUB_REPOSITORY" \
-              --title "RelayA $GITHUB_REF_NAME" \
+              --title "Suxuan $GITHUB_REF_NAME" \
               --generate-notes
           fi

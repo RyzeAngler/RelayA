@@ -1,13 +1,55 @@
 package usage_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
 	"testing"
 
 	"github.com/suxuan/suxuan/src/backend/studio/domain/agentruntime"
 	"github.com/suxuan/suxuan/src/backend/studio/domain/usage"
 )
+
+func TestCapabilityTelemetryKeepsCommandBodiesOutOfSQLiteAndWAL(t *testing.T) {
+	f := newUsageFixture(t, nil)
+	const marker = "stage-delivery-body-2dca670a"
+	command := "cat > delivery.md <<'EOF'\n# Document\n" + marker + "\nEOF"
+	for seq, tc := range []struct {
+		agent                agentruntime.AgentType
+		name, item, expected string
+	}{
+		{agentruntime.Codex, command, "commandExecution", "commandExecution"},
+		{agentruntime.Codex, "env", "command_execution", "commandExecution"},
+		{agentruntime.Antigravity, "run_command", "", "run_command"},
+		{agentruntime.DeepSeekHarness, "Bash", "", "Bash"},
+		{agentruntime.Claude, "Write", "", "Write"},
+		{"external", command, "", "tool"},
+	} {
+		o := observation(tc.agent, "agent", "session", fmt.Sprint(seq), "", 0, 0, 0)
+		raw, err := json.Marshal(map[string]any{"item": map[string]any{"type": tc.item, "command": command}})
+		mustUsage(t, err)
+		o.Event = agentruntime.NormalizedStreamEvent{Type: agentruntime.ToolStep, CapabilityKind: "tool", Name: tc.name, RawJSON: raw}
+		mustUsage(t, f.service.Observe(t.Context(), o))
+		var stored string
+		mustUsage(t, f.db.QueryRow("SELECT name FROM usage_capability_events ORDER BY rowid DESC LIMIT 1").Scan(&stored))
+		if o.Event.Name != tc.name || stored != tc.expected {
+			t.Errorf("%s live label changed or telemetry name persisted argument data; expected %q, got %q", tc.agent, tc.expected, stored)
+		}
+	}
+	var dbFile string
+	mustUsage(t, f.db.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&dbFile))
+	// Checkpoint copies WAL pages into the database and keeps the WAL visible.
+	_, err := f.db.Exec("PRAGMA wal_checkpoint(PASSIVE)")
+	mustUsage(t, err)
+	for _, file := range []string{dbFile, dbFile + "-wal"} {
+		data, err := os.ReadFile(file)
+		mustUsage(t, err)
+		if bytes.Contains(data, []byte(marker)) {
+			t.Errorf("found command body in %s", file)
+		}
+	}
+}
 
 func TestCapabilityExtractionAndSQLiteAggregationPreserveFourKindsAndUnknownTokens(t *testing.T) {
 	f := newUsageFixture(t, nil)

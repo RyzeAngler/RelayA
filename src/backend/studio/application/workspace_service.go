@@ -19,14 +19,14 @@ type WorkspaceService struct {
 	MessageStore
 	ConsensusStore
 	turns     *RoomOrchestrator
-	sessions  *NewSessionService
+	sessions  *SessionRolloverService
 	git       GitInspector
 	registrar NativeProjectRegistrar
 	events    RoomEvents
 	lifecycle sync.Map
 }
 
-func NewWorkspaceService(projects ProjectStore, rooms RoomStore, messages MessageStore, consensus ConsensusStore, turns *RoomOrchestrator, sessions *NewSessionService, git GitInspector, events RoomEvents) (*WorkspaceService, error) {
+func NewWorkspaceService(projects ProjectStore, rooms RoomStore, messages MessageStore, consensus ConsensusStore, turns *RoomOrchestrator, sessions *SessionRolloverService, git GitInspector, events RoomEvents) (*WorkspaceService, error) {
 	if projects == nil || rooms == nil || messages == nil || consensus == nil || turns == nil || sessions == nil || git == nil || events == nil {
 		return nil, errors.New("workspace service dependencies are required")
 	}
@@ -135,10 +135,10 @@ func (s *WorkspaceService) CancelRoom(ctx context.Context, id string) error {
 func (s *WorkspaceService) CancelAgent(ctx context.Context, id string) error {
 	return s.turns.CancelAgent(ctx, id)
 }
-func (s *WorkspaceService) NewSession(ctx context.Context, id string) (NewSessionResult, error) {
+func (s *WorkspaceService) NewSession(ctx context.Context, id string) (SessionRolloverResult, error) {
 	lock, err := s.agentLifecycle(ctx, id)
 	if err != nil {
-		return NewSessionResult{}, err
+		return SessionRolloverResult{}, err
 	}
 	lock.RLock()
 	defer lock.RUnlock()

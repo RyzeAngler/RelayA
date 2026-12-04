@@ -38,7 +38,7 @@ type Server struct {
 func New(config Config, health application.HealthChecker, runtime Runtime) (*Server, error) {
 	if health == nil || config.Logger == nil || config.Token == "" ||
 		runtime.Catalog == nil || runtime.Services == nil || runtime.Events == nil ||
-		runtime.Workspace == nil || runtime.Usage == nil || runtime.Diffs == nil || runtime.Planning == nil || runtime.Scheduler == nil {
+		runtime.Memory == nil || runtime.Workspace == nil || runtime.Usage == nil || runtime.Diffs == nil || runtime.Planning == nil || runtime.Scheduler == nil {
 		return nil, errors.New("studio health checker, runtime dependencies, logger and API token are required")
 	}
 	host, portText, err := net.SplitHostPort(config.Address)
@@ -60,8 +60,9 @@ func New(config Config, health application.HealthChecker, runtime Runtime) (*Ser
 	s.registerRuntimeRoutes(mux)
 	s.registerWorkspaceRoutes(mux)
 	s.registerPlanRoutes(mux)
+	s.registerNativeInteractionRoutes(mux)
+	s.registerMemoryRoutes(mux)
 	s.registerUsageRoutes(mux)
-	s.registerConfigurationRoutes(mux)
 	s.registerTerminalRoutes(mux)
 	admitted := s.requests.handler(mux, func(w http.ResponseWriter, _ *http.Request) {
 		s.writeJSON(w, http.StatusServiceUnavailable, 10005, "studio server is shutting down", nil)

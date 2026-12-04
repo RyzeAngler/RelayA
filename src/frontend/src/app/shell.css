@@ -1,0 +1,188 @@
+html {
+  scrollbar-gutter: auto;
+}
+html[data-theme="dark"] {
+  color-scheme: dark;
+}
+html[data-theme="light"] {
+  color-scheme: light;
+}
+#root {
+  width: 100%;
+  height: 100%;
+}
+.top-frame {
+  -webkit-app-region: drag;
+  position: relative;
+  z-index: 32;
+}
+.top-frame button,
+.top-frame select,
+.top-frame .host-pill {
+  -webkit-app-region: no-drag;
+}
+.top-caption {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.top-search-pill .mono {
+  font-size: 10px;
+}
+.native-macos .traffic-lights {
+  visibility: hidden;
+}
+.proj-actions button {
+  height: 26px;
+  font-size: 11.5px;
+}
+.proj-actions .btn-primary {
+  flex: 1;
+}
+.proj-actions .btn-secondary {
+  padding-inline: 7px;
+}
+.workspace-content {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  min-height: 0;
+}
+#main-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+#main-content > :only-child {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.project-scrim {
+  position: absolute;
+  inset: 0;
+  background: #0004;
+  z-index: 35;
+}
+@media (max-width: 900px) {
+  .workspace-card > .proj-pane {
+    display: flex !important;
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 36;
+  }
+}
+.settings-inner > h2 {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: inherit;
+  line-height: inherit;
+}
+.setting-label {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+.setting-label:not(:first-child) {
+  margin-top: 6px;
+}
+.storage-path {
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.setting-submit {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+.profile-settings .setting-submit {
+  margin-top: 6px;
+}
+.member-id {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.theme-choices,
+.pair-key-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pair-key-row {
+  gap: 8px;
+}
+.service-address {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+@media (max-width: 600px) {
+  .settings-nav {
+    width: 100px;
+    min-width: 100px;
+  }
+  .settings-content {
+    min-width: 0;
+    padding: 14px 12px;
+  }
+  .pair-key-row {
+    flex-wrap: wrap;
+  }
+}
+.command-palette {
+  max-width: 440px;
+  margin-bottom: 16vh;
+}
+.command-palette input {
+  width: 100%;
+  padding: 12px 14px;
+  font-size: 12.5px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.command-results {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  overflow: auto;
+}
+.command-results button[data-selected="true"] {
+  background: var(--bg-active);
+}
+.add-project-dialog {
+  max-width: 400px;
+}
+.add-project-dialog form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+}
+.add-project-dialog footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 4px;
+}
+.desktop-frame :focus-visible,
+[role="dialog"] :focus-visible {
+  outline: 2px solid var(--hub-accent);
+  outline-offset: 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::after,
+  *::before {
+    animation-duration: 0s !important;
+    transition-duration: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}

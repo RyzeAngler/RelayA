@@ -1,7 +1,7 @@
 export type StudioAgentType = string;
 export type AdapterSource = "builtin" | "bundled" | "user" | "env";
 export interface AdapterCapabilities {
-  read_only?: boolean;
+  read_only: boolean;
   studio_chat: boolean;
   native_tui: boolean;
   hub_task: boolean;
@@ -41,6 +41,7 @@ export interface ModelCatalog {
   supports_fast_mode: boolean;
   custom_allowed: boolean;
   diagnostic: string;
+  probe_failed?: boolean;
 }
 export interface TerminalOpened {
   terminal_id: string;
@@ -70,7 +71,11 @@ export interface StudioRoom {
   created_at: string;
   updated_at: string;
 }
+export interface StudioRoomSummary extends StudioRoom {
+  member_agent_types: StudioAgentType[];
+}
 export interface RoomAgent {
+  artifact_dir?: string;
   id: string;
   room_id: string;
   agent_type: StudioAgentType;
@@ -110,12 +115,12 @@ export interface FileConflict {
   message_ids?: string[];
 }
 export interface RoomMessage {
+  body_unavailable?: boolean;
   id: string;
   room_id: string;
   seq: number;
   sender_kind: "user" | "agent" | "system";
   sender_agent_id: string;
-  no_file_edit_requested: boolean;
   content_markdown: string;
   trace_steps: StreamTrace[];
   touched_files: string[];
@@ -142,15 +147,15 @@ export interface ConsensusItem {
   updated_at: string;
 }
 export interface AgentCatalogEntry {
-  hub_available?: boolean;
-  native_tui?: boolean;
+  hub_available: boolean;
+  native_tui: boolean;
   agent_type: StudioAgentType;
   display_name: string;
-  source?: AdapterSource;
-  plugin_version?: string;
-  plugin_path?: string;
-  protocol?: string;
-  capabilities?: AdapterCapabilities;
+  source: AdapterSource;
+  plugin_version: string;
+  plugin_path: string;
+  protocol: string;
+  capabilities: AdapterCapabilities;
   available: boolean;
   executable: string;
   version: string;
@@ -162,35 +167,26 @@ export interface AgentCatalogEntry {
 }
 export interface AgentCatalogSnapshot {
   agents: AgentCatalogEntry[];
-  adapter_dirs?: string[];
-  diagnostics?: string[];
+  adapter_dirs: string[] | null;
+  diagnostics: string[] | null;
 }
 export function supportsStudio(entry: AgentCatalogEntry): boolean {
-  if (entry.capabilities) {
-    return entry.available && entry.capabilities.studio_chat;
-  }
-  return entry.available;
+  return entry.available && entry.capabilities.studio_chat;
 }
 export function planningAgentTypes(
   entries: AgentCatalogEntry[] = [],
 ): Set<StudioAgentType> {
   return new Set(
     entries
-      .filter((entry) => supportsStudio(entry) && entry.capabilities?.read_only)
+      .filter((entry) => supportsStudio(entry) && entry.capabilities.read_only)
       .map((entry) => entry.agent_type),
   );
 }
 export function supportsNativeTUI(entry: AgentCatalogEntry): boolean {
-  if (entry.capabilities) {
-    return entry.available && entry.capabilities.native_tui;
-  }
-  return Boolean(entry.available && entry.native_tui);
+  return entry.available && entry.native_tui && entry.capabilities.native_tui;
 }
 export function supportsHubTask(entry: AgentCatalogEntry): boolean {
-  if (entry.capabilities) {
-    return Boolean(entry.hub_available ?? entry.capabilities.hub_task);
-  }
-  return Boolean(entry.hub_available);
+  return entry.hub_available;
 }
 export function formatAgentFallback(agentType: string): string {
   return agentType
@@ -239,6 +235,7 @@ export interface DiscoveredProcess {
   port_error?: string;
 }
 export interface StudioEvent {
+  stream_event?: { type: string; name?: string };
   message?: RoomMessage;
   type: string;
   room_id?: string;

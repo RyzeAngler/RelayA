@@ -1,152 +1,133 @@
-import { Badge, CopyButton, EmptyState } from "../../components/ui";
+import { useState, type PointerEvent } from "react";
+import { studioApi } from "../../api/studioApi";
+import { EmptyState } from "../../components/ui";
 import {
-  adapterToneClass,
-  supportsHubTask,
-  supportsNativeTUI,
   supportsStudio,
-  type AdapterSource,
+  supportsHubTask,
   type AgentCatalogEntry,
 } from "../../types/studio";
+import { AgentIcon, agentPalette } from "../studio/AgentIcon";
 
-const sourceLabels: Record<AdapterSource, string> = {
-  builtin: "内置",
-  bundled: "随包插件",
-  user: "外置插件",
-  env: "环境插件",
-};
-
-function adapterStatus(agent: AgentCatalogEntry) {
-  if (supportsStudio(agent)) return { label: "已就绪", tone: "green" as const };
-  if (supportsHubTask(agent))
-    return { label: "仅跨机任务", tone: "neutral" as const };
-  return { label: "不可用", tone: "amber" as const };
+function tiltCard(event: PointerEvent<HTMLDivElement>) {
+  if (
+    event.pointerType !== "mouse" ||
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  )
+    return;
+  const card = event.currentTarget;
+  const { left, top, width, height } = card.getBoundingClientRect();
+  const x = (event.clientX - left) / width - 0.5;
+  const y = (event.clientY - top) / height - 0.5;
+  card.style.transform = `rotateY(${(x * 7).toFixed(2)}deg) rotateX(${(-y * 7).toFixed(2)}deg) translateY(-3px)`;
 }
 
-function adapterCapabilities(agent: AgentCatalogEntry): string[] {
-  const tags: string[] = [];
-  if (supportsStudio(agent)) tags.push("本机协作");
-  if (supportsNativeTUI(agent)) tags.push("原生终端");
-  if (supportsHubTask(agent)) tags.push("跨机任务");
-  if (agent.capabilities?.project_register) tags.push("项目登记");
-  return tags;
-}
-
-export function AgentConfigGrid({
-  agents,
-  adapterDirs = [],
-  diagnostics = [],
-}: {
-  agents: AgentCatalogEntry[];
-  adapterDirs?: string[];
-  diagnostics?: string[];
-}) {
-  if (!agents.length) {
-    return (
-      <div className="surface adapter-empty-panel">
-        <EmptyState title="未发现本机 Agent" />
-        <p className="muted adapter-empty-note">
-          安装受支持的本机 CLI，或将符合 suxuan.adapter.v1
-          协议的插件放入插件目录后点击「重新扫描」。
-        </p>
-      </div>
-    );
+function AgentCard({ agent }: { agent: AgentCatalogEntry }) {
+  const ready = supportsStudio(agent) || supportsHubTask(agent);
+  const [pending, setPending] = useState(false);
+  const [status, setStatus] = useState({ text: "未检查更新", warn: false });
+  async function check() {
+    setPending(true);
+    try {
+      const result = await studioApi.checkRelease(agent.agent_type);
+      const labels = {
+        available: `发现新版本 ${result.latest}`,
+        current: "已是最新版本",
+        ahead: "本机版本高于发布版本",
+        version_unknown: "无法识别本机版本",
+        source_unknown: "暂无可验证的发布源",
+      };
+      setStatus({
+        text: labels[result.status],
+        warn: result.status === "available",
+      });
+    } catch (error) {
+      setStatus({
+        text: error instanceof Error ? error.message : "检查更新失败",
+        warn: true,
+      });
+    } finally {
+      setPending(false);
+    }
   }
   return (
-    <div className="adapter-catalog-block">
-      <div className="studio-agent-grid">
-        {agents.map((agent) => {
-          const status = adapterStatus(agent);
-          const source = agent.source ?? "builtin";
-          const isExternal = source !== "builtin";
-          const caps = adapterCapabilities(agent);
-          return (
-            <article
-              className={`surface studio-agent-config agent-${agent.agent_type}`}
-              key={agent.agent_type}
-              data-source={source}
-            >
-              <header>
-                <span
-                  className={`agent-letter ${adapterToneClass(agent.agent_type)}`}
-                  aria-hidden="true"
-                >
-                  {agent.display_name.slice(0, 1).toUpperCase()}
-                </span>
-                <div className="adapter-title-group">
-                  <h2>{agent.display_name}</h2>
-                  <span className="muted adapter-sub-meta">
-                    <code>{agent.agent_type}</code>
-                    {agent.version ? ` · ${agent.version}` : " · 版本未知"}
-                  </span>
-                </div>
-                <Badge tone={status.tone}>{status.label}</Badge>
-              </header>
-
-              <div className="adapter-meta-row">
-                <span
-                  className={`adapter-source-pill ${isExternal ? "is-external" : ""}`}
-                >
-                  {sourceLabels[source]}
-                  {isExternal && agent.plugin_version
-                    ? ` v${agent.plugin_version}`
-                    : ""}
-                </span>
-                {agent.protocol && agent.protocol !== "builtin" && (
-                  <code className="adapter-protocol">{agent.protocol}</code>
-                )}
+    <div
+      className="agent-3d-card studio-agent-config"
+      data-tilt="1"
+      onPointerMove={tiltCard}
+      onPointerLeave={(event) =>
+        event.currentTarget.style.removeProperty("transform")
+      }
+    >
+      <div
+        className="aura"
+        style={{ background: agentPalette(agent.agent_type).color }}
+      />
+      <div className="agent-3d-top">
+        <div className="agent-3d-identity">
+          <div className="agent-3d-pedestal">
+            <AgentIcon type={agent.agent_type} size={28} />
+          </div>
+          <div>
+            <div className="agent-3d-name">
+              {agent.display_name || agent.agent_type}
+            </div>
+            {agent.version && (
+              <div className="mono agent-3d-version">
+                {/^\d/.test(agent.version) ? "v" : ""}
+                {agent.version}
               </div>
-
-              <div className="adapter-path-bar inset">
-                <code className="adapter-path-text" title={agent.executable}>
-                  {agent.executable || "未检测到可执行文件"}
-                </code>
-                {agent.executable && (
-                  <CopyButton value={agent.executable} label="复制路径" />
-                )}
-              </div>
-
-              <div className="adapter-caps" aria-label="适配器能力">
-                {caps.length > 0 ? (
-                  caps.map((cap) => (
-                    <span className="adapter-cap-tag" key={cap}>
-                      {cap}
-                    </span>
-                  ))
-                ) : (
-                  <span className="muted">当前 CLI 版本不可用于执行</span>
-                )}
-              </div>
-
-              {agent.visibility_boundary && (
-                <p className="muted adapter-boundary">
-                  {agent.visibility_boundary}
-                </p>
-              )}
-
-              {agent.diagnostic && (
-                <details className="agent-diagnostic">
-                  <summary>查看诊断</summary>
-                  <pre>{agent.diagnostic}</pre>
-                </details>
-              )}
-            </article>
-          );
-        })}
-      </div>
-      {adapterDirs.length > 0 && (
-        <div className="adapter-dirs-note muted">
-          <span>插件扫描目录：</span>
-          {adapterDirs.map((dir) => (
-            <code key={dir}>{dir}</code>
-          ))}
+            )}
+          </div>
         </div>
-      )}
-      {diagnostics.length > 0 && (
-        <details className="agent-diagnostic surface adapter-scan-diagnostics">
-          <summary>插件扫描诊断（{diagnostics.length}）</summary>
-          <pre>{diagnostics.join("\n")}</pre>
-        </details>
-      )}
+        <span className={`badge ${ready ? "ok" : "warn"}`}>
+          ● {ready ? "已就绪" : "不可用"}
+        </span>
+      </div>
+      <div className="agent-3d-path" title={agent.executable}>
+        {agent.executable}
+      </div>
+      <div className="agent-3d-foot">
+        <span
+          className="mono"
+          role="status"
+          style={{
+            fontSize: 11,
+            color: status.warn ? "var(--warn)" : "var(--text-muted)",
+          }}
+        >
+          {status.text}
+        </span>
+        <button
+          className="btn-secondary"
+          type="button"
+          onClick={() => void check()}
+          disabled={pending}
+          aria-busy={pending}
+          data-chk-upd={agent.agent_type}
+        >
+          {pending ? "检查中…" : "检查更新"}
+        </button>
+      </div>
     </div>
+  );
+}
+
+export function isInstalledAgent(agent: AgentCatalogEntry) {
+  return Boolean(agent.executable?.trim());
+}
+
+export function AgentConfigGrid({ agents }: { agents: AgentCatalogEntry[] }) {
+  const installed = agents.filter(isInstalledAgent);
+  return installed.length ? (
+    <div className="agents-3d-grid studio-agent-grid">
+      {installed.map((agent) => (
+        <AgentCard
+          key={`${agent.agent_type}:${agent.executable}:${agent.version}`}
+          agent={agent}
+        />
+      ))}
+    </div>
+  ) : (
+    <EmptyState title="未发现本机智能体" />
   );
 }

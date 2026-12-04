@@ -22,6 +22,20 @@ describe("desktopApi", () => {
     fetchMock.mockReset();
   });
 
+  it("lets the Hub choose discovery providers, including newly registered ones", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({ code: 0, data: { results: [] } }),
+    );
+    const { desktopApi } = await loadApi();
+    await desktopApi.detectAgents();
+    await desktopApi.detectAgents(["external-cli"]);
+    const [[url, first], [, second]] = fetchMock.mock.calls;
+    expect(url).toBe("/api/v1/agent-detections");
+    expect(first.method).toBe("POST");
+    expect(JSON.parse(first.body)).toEqual({ agent_types: [] });
+    expect(JSON.parse(second.body)).toEqual({ agent_types: ["external-cli"] });
+  });
+
   it("sends the execution project, revision and idempotency contracts", async () => {
     fetchMock.mockResolvedValue(
       jsonResponse({ code: 0, message: "", data: { id: "task-1" } }),

@@ -2,18 +2,22 @@ import { studioPlans } from "../../api/studioPlans";
 import type { StudioRoom } from "../../types/studio";
 import { scanMentions } from "./composerModel";
 
+import type { DeliveryMode, DeliverySpec } from "../../types/studioPlans";
+
 const pendingSubmissionIDs = new Map<string, string>();
 
 export async function submitPlanDraft(
   room: StudioRoom,
   encodedText: string,
   {
-    readOnly = false,
     temporaryHostID,
     onSubmitting,
+    deliveryMode,
+    outputs,
   }: {
-    readOnly?: boolean;
     temporaryHostID?: string;
+    deliveryMode?: DeliveryMode;
+    outputs?: DeliverySpec[];
     onSubmitting?: (submissionID: string) => void;
   } = {},
 ) {
@@ -23,7 +27,8 @@ export async function submitPlanDraft(
     room.host_agent_id,
     room.always_use_host,
     encodedText,
-    readOnly,
+    deliveryMode,
+    outputs,
   ]);
   const submissionID =
     pendingSubmissionIDs.get(signature) ?? crypto.randomUUID();
@@ -33,7 +38,8 @@ export async function submitPlanDraft(
     room_id: room.id,
     session_id: room.active_session_id,
     encoded_text: encodedText,
-    ...(readOnly && { no_file_edit_requested: true }),
+    ...(deliveryMode && { delivery_mode: deliveryMode }),
+    ...(outputs && { outputs }),
     ...(temporaryHostID && { temporary_host_agent_id: temporaryHostID }),
     mentions: scanMentions(encodedText),
     always_use_host: room.always_use_host,

@@ -133,7 +133,7 @@ func (g *countingGit) Snapshot(context.Context, string) (chatroom.GitSnapshot, e
 func (*countingGit) CanonicalPath(_ string, file string) (string, error) { return file, nil }
 func TestWorkspaceValidatesAbsoluteProjectPathBeforeGit(t *testing.T) {
 	f := prepare(t)
-	sessions, err := application.NewNewSessionService(f.rollover, f.projects, f.consensus, receiptSummary{}, f.gate)
+	sessions, err := application.NewSessionRolloverService(f.rollover, f.projects, f.consensus, receiptSummary{}, f.gate)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -55,13 +55,13 @@ func TestStudioCreateEmptyConversationWithOptionalHost(t *testing.T) {
 		t.Fatal("room unexpectedly assigned a host")
 	}
 	requestRuntime(t, handler, "POST", "/rooms/"+manual.ID+"/messages", `{"content_markdown":"保留自定义名称"}`, 201)
-	rooms := dataOf[struct{ Rooms []chatroom.Room }](t, requestRuntime(t, handler, "GET", path, "", 200))
+	rooms := dataOf[struct{ Rooms []chatroom.RoomSummary }](t, requestRuntime(t, handler, "GET", path, "", 200))
 	if len(rooms.Rooms) != 2 {
 		t.Fatalf("failed creation left a room: %+v", rooms.Rooms)
 	}
 	for _, value := range rooms.Rooms {
-		if value.Title != "新会话" {
-			t.Fatalf("unexpected title: %s", value.Title)
+		if value.Title != "新会话" || len(value.MemberAgentTypes) != 1 || value.MemberAgentTypes[0] != "codex" {
+			t.Fatalf("unexpected room summary: %+v", value)
 		}
 	}
 }
@@ -138,6 +138,23 @@ func TestStudioRESTWorkspaceCRUDConsensusCASAndReadOnlyGitDiff(t *testing.T) {
 	requestRuntime(t, handler, "GET", "/projects/"+project.ID, "", 404)
 }
 
+func TestStudioRESTBuiltinMemberSettingsAcceptOfflineModelsAndValidateDriverFlags(t *testing.T) {
+	handler := newServer(t, nil).Handler()
+	project, _ := httpProject(t, handler)
+	room := httpRoom(t, handler, project.ID)
+	member := dataOf[chatroom.RoomAgent](t, requestRuntime(t, handler, "POST", "/rooms/"+room.ID+"/agents",
+		`{"agent_type":"codex","display_name":"Local","model_name":"private-route","reasoning_effort":"xhigh","fast_mode":true}`, 201))
+	if member.ModelName != "private-route" || !member.FastMode || member.ReasoningEffort != "xhigh" {
+		t.Fatalf("CLI overrides not persisted: %+v", member)
+	}
+	path := "/room-agents/" + member.ID
+	requestRuntime(t, handler, "PATCH", path, `{"reasoning_effort":"unknown"}`, 400)
+	reset := dataOf[chatroom.RoomAgent](t, requestRuntime(t, handler, "PATCH", path, `{"model_name":"","reasoning_effort":"","fast_mode":false}`, 200))
+	if reset.ModelName != "" || reset.ReasoningEffort != "" || reset.FastMode {
+		t.Fatalf("native defaults not restored: %+v", reset)
+	}
+}
+
 func TestStudioRESTMissingNativeCLIProducesFailedMessageAndPreservesCursor(t *testing.T) {
 	handler := newServer(t, nil).Handler()
 	project, _ := httpProject(t, handler)
@@ -188,7 +205,7 @@ func TestStudioRESTMissingNativeCLIProducesFailedMessageAndPreservesCursor(t *te
 	requestRuntime(t, handler, "POST", "/room-agents/"+agent.ID+"/new-session", "", 502)
 }
 
-func TestStudioRESTUsageAndAgentConfigurationRemainSeparateFromProviderHomes(t *testing.T) {
+func TestStudioRESTUsageOnEmptyDatabase(t *testing.T) {
 	handler := newServer(t, nil).Handler()
 	overview := dataOf[usage.Overview](t, requestRuntime(t, handler, "GET", "/usage/overview", "", 200))
 	if len(overview.Agents) != 0 || overview.TotalTokens != 0 {
@@ -205,8 +222,12 @@ func TestStudioRESTUsageAndAgentConfigurationRemainSeparateFromProviderHomes(t *
 	}
 	requestRuntime(t, handler, "GET", "/usage/agents/codex/capabilities?kind=tool", "", 200)
 	requestRuntime(t, handler, "POST", "/usage/refresh", "", 200)
-	requestRuntime(t, handler, "GET", "/agents/codex/config", "", 410)
-	requestRuntime(t, handler, "PATCH", "/agents/codex/config", `{"model":"global"}`, 410)
+}
+
+func TestMachineAgentConfigurationRoutesAreAbsent(t *testing.T) {
+	handler := newServer(t, nil).Handler()
+	requestRuntime(t, handler, "GET", "/agents/codex/config", "", 404)
+	requestRuntime(t, handler, "PATCH", "/agents/codex/config", `{"model":"global"}`, 404)
 
 }
 
@@ -299,4 +320,34 @@ func TestStudioRESTInvalidProjectDirectoryReturnsUsefulValidationReason(t *testi
 	if len(values.Projects) != 0 {
 		t.Fatal("failed project registration left a durable project")
 	}
+}
+
+func TestSessionMemoryAndEmptyCanvasRoutesAreScopedToCurrentConversation(t *testing.T) {
+	runtime := runtimeFixture(t)
+	server, err := restapi.New(restapi.Config{Address: "127.0.0.1:19199", Token: "secret", Logger: slog.Default()}, healthChecker{}, runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := server.Handler()
+	p, root := httpProject(t, h)
+	r := httpRoom(t, h, p.ID)
+	base := "/rooms/" + r.ID + "/sessions/" + r.ActiveSessionID
+	const input = `{"request_id":"b8ee0b43-f1bd-4a48-83ab-55c512d1f287","content":"统一对齐交付字段"}`
+	requestRuntime(t, h, "POST", base+"/memory", input, 200)
+	requestRuntime(t, h, "POST", base+"/memory", input, 200)
+	memory := dataOf[struct {
+		Entries []struct{ Agent, Timestamp, Content string }
+	}](t, requestRuntime(t, h, "GET", base+"/memory", "", 200))
+	if len(memory.Entries) != 1 || memory.Entries[0].Agent != "user" || memory.Entries[0].Content != "统一对齐交付字段" {
+		t.Fatal(memory)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "docs", ".suxuan", r.ActiveSessionID, "memory.jsonl"))
+	if err != nil || !strings.Contains(string(data), memory.Entries[0].Timestamp) {
+		t.Fatalf("missing file entry: %v", err)
+	}
+	graph := dataOf[chatroom.Canvas](t, requestRuntime(t, h, "GET", base+"/canvas", "", 200))
+	if graph.SessionID != r.ActiveSessionID || graph.Nodes == nil || len(graph.Nodes) != 0 {
+		t.Fatal(graph)
+	}
+	requestRuntime(t, h, "POST", "/rooms/"+r.ID+"/sessions/old/memory", input, 409)
 }

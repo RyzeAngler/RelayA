@@ -30,11 +30,6 @@ const TeamPage = lazy(() =>
     default: TeamPage,
   })),
 );
-const HubAgentsPanel = lazy(() =>
-  import("../features/agents/HubAgentsPanel").then(({ HubAgentsPanel }) => ({
-    default: HubAgentsPanel,
-  })),
-);
 const SettingsPage = lazy(() =>
   import("../features/settings/SettingsPage").then(({ SettingsPage }) => ({
     default: SettingsPage,
@@ -48,15 +43,9 @@ const NetworkPage = lazy(() =>
 
 import type { DesktopServices } from "../api/useDesktopServices";
 
-const collaborationTabs = [
-  { page: "tasks", label: "任务" },
-  { page: "team", label: "组织" },
-  { page: "network", label: "协作网络" },
-  { page: "hub-agents", label: "跨机智能体" },
-] as const;
-
 interface WorkspaceContentProps {
   page: Page;
+  openConnection: boolean;
   service: ServiceState;
   desktopServices: DesktopServices;
   localPage: boolean;
@@ -64,33 +53,16 @@ interface WorkspaceContentProps {
   onNetwork: (center: NetworkCenter) => void;
   networkCenter: NetworkCenter | null;
   onOpenTask: (id: string) => void;
-  onNavigate: (page: Page) => void;
   onOpenProject: () => void;
 }
 
 export function WorkspaceContent(props: WorkspaceContentProps) {
   const { page, service, localPage, restart } = props;
   return (
-    <AppBoundary key={`${page}-${service.status}`}>
+    <AppBoundary key={page === "settings" ? page : `${page}-${service.status}`}>
       <Suspense fallback={<Loading />}>
-        {service.status === "ready" ? (
-          <>
-            {collaborationTabs.some((tab) => tab.page === page) && (
-              <nav className="v3-section-tabs page" aria-label="跨机协作">
-                {collaborationTabs.map((tab) => (
-                  <button
-                    type="button"
-                    key={tab.page}
-                    aria-current={page === tab.page ? "page" : undefined}
-                    onClick={() => props.onNavigate(tab.page)}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </nav>
-            )}
-            <WorkspacePage {...props} />
-          </>
+        {service.status === "ready" || page === "settings" ? (
+          <WorkspacePage {...props} />
         ) : (
           <ServiceUnavailable
             service={service}
@@ -105,6 +77,7 @@ export function WorkspaceContent(props: WorkspaceContentProps) {
 
 function WorkspacePage({
   page,
+  openConnection,
   desktopServices,
   onNetwork,
   networkCenter,
@@ -115,7 +88,9 @@ function WorkspacePage({
     case "studio":
       return <StudioPage openProject={onOpenProject} />;
     case "agents":
-      return <AgentsPage />;
+      return (
+        <AgentsPage hubReady={desktopServices.state.hub.status === "ready"} />
+      );
     case "monitor":
       return <MonitorPage />;
     case "tasks":
@@ -124,9 +99,12 @@ function WorkspacePage({
       return <TeamPage onNetwork={onNetwork} />;
     case "network":
       return <NetworkPage center={networkCenter} onOpenTask={onOpenTask} />;
-    case "hub-agents":
-      return <HubAgentsPanel />;
     case "settings":
-      return <SettingsPage services={desktopServices} />;
+      return (
+        <SettingsPage
+          openConnection={openConnection}
+          services={desktopServices}
+        />
+      );
   }
 }

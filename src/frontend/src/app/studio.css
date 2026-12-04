@@ -395,7 +395,6 @@
   max-height: 360px;
   overflow: auto;
 }
-.message-diff summary,
 .trace-box summary {
   cursor: pointer;
 }
@@ -465,26 +464,6 @@
 .conflict-alert ul {
   padding-left: 18px;
   margin-block: 6px;
-}
-.conflict-alert .button {
-  font-size: 11px;
-  padding: 7px;
-  min-height: 30px;
-}
-.message-diff {
-  margin-top: 12px;
-  font-size: 12px;
-}
-.message-diff-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  vertical-align: middle;
-}
-.message-diff pre {
-  max-height: 200px;
-  overflow: auto;
-  white-space: pre-wrap;
 }
 .room-composer {
   padding: 9px 11px;
@@ -953,69 +932,6 @@
   font-size: 11px;
   margin-top: 8px;
 }
-.monitor-detail-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.4fr);
-  gap: 20px;
-  margin-bottom: 20px;
-}
-.monitor-panel {
-  padding: 22px;
-}
-.monitor-panel header {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  justify-content: space-between;
-  margin-bottom: 18px;
-}
-.monitor-panel h2 {
-  font-size: 16px;
-}
-.quota-pool {
-  padding: 13px;
-  margin-bottom: 12px;
-  font-size: 13px;
-}
-.quota-pool > div {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 10px;
-}
-.quota-pool p,
-.quota-pool small {
-  font-size: 11px;
-}
-.monitor-source {
-  font-size: 12px;
-  display: grid;
-  gap: 6px;
-  margin-top: 16px;
-}
-.monitor-unknown {
-  color: var(--muted);
-  padding-block: 20px;
-}
-.context-breakdown {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 9px 22px;
-}
-.context-breakdown > div {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 12px;
-  border-bottom: 1px solid var(--line);
-  padding-block: 10px;
-}
-.context-breakdown strong {
-  white-space: nowrap;
-  color: var(--muted);
-}
 .capability-panel {
   padding: 22px;
 }
@@ -1139,9 +1055,6 @@
   .monitor-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .monitor-detail-grid {
-    grid-template-columns: 1fr;
-  }
   .monitor-agent-card > div {
     flex-wrap: nowrap;
   }
@@ -1173,9 +1086,6 @@
   }
   .service-banner > .button {
     margin-left: auto;
-  }
-  .context-breakdown {
-    gap: 5px 14px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1217,114 +1127,23 @@
   color: var(--muted);
   font-size: 12px;
 }
-.plan-card {
-  display: grid;
-  flex: none;
-  align-self: stretch;
-  min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--surface);
-}
-.plan-heading {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 15px 17px;
-  min-width: 0;
-}
-.plan-heading-icon {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  background: var(--violet-soft);
-  color: var(--violet);
-}
-.plan-heading-title {
-  display: grid;
-  flex: 1;
-  min-width: 0;
-  gap: 3px;
-  overflow-wrap: anywhere;
-}
-.plan-heading-title strong {
-  color: var(--text);
-  font-size: 15px;
-  line-height: 1.45;
-}
-.plan-heading-title small {
-  color: var(--muted);
-  font-size: 12px;
-}
-.plan-heading .badge {
-  flex-shrink: 0;
-}
-.plan-actions,
-.plan-intervention > div {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.plan-actions {
-  border-top: 1px solid var(--line);
-  padding: 8px 14px;
-}
-.plan-actions .button,
-.plan-intervention .button {
-  min-height: 28px;
-  padding: 4px 9px;
-  font-size: 12px;
-}
-.plan-action-error {
-  margin: 0;
-  padding: 8px 14px;
-}
-.plan-fields,
-.plan-intervention {
-  display: grid;
-  gap: 12px;
-}
-.plan-fields {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.plan-fields label,
-.plan-intervention label {
-  display: grid;
-  gap: 4px;
-  font-size: 13px;
-}
-.plan-fields select,
-.plan-fields textarea,
-.plan-intervention textarea {
-  min-width: 0;
+.markdown-table-scroll {
   max-width: 100%;
-  font: inherit;
-  color: var(--text);
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 6px 8px;
-}
-.plan-task {
   min-width: 0;
-  grid-column: 1 / -1;
+  overflow-x: auto;
+  margin-block: 10px;
 }
-fieldset.plan-task {
-  margin: 0;
-  padding: 8px;
+.markdown-table-scroll table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: inherit;
+}
+.markdown-table-scroll :is(th, td) {
   border: 1px solid var(--line);
-  border-radius: 6px;
+  padding: 6px 9px;
+  text-align: start;
+  vertical-align: top;
 }
-.plan-task label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.plan-intervention {
-  border-top: 1px solid var(--line);
-  padding: 10px;
+.markdown-table-scroll th {
+  background: var(--surface-2);
 }

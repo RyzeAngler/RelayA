@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -34,7 +35,7 @@ func TestDirectMemberTurnDeliversVerbatimBodyToCLIStdin(t *testing.T) {
 	project, _ := httpProject(t, handler)
 	room := httpRoom(t, handler, project.ID)
 	agent := dataOf[chatroom.RoomAgent](t, requestRuntime(t, handler, "POST", "/rooms/"+room.ID+"/agents", `{"agent_type":"codex","display_name":"Agent"}`, 201))
-	for _, body := range []string{" @Agent  原始正文\r\n\t  结尾 \n", "\n  第二轮有引用 a@b.com\n\n"} {
+	for round, body := range []string{" @Agent  原始正文\r\n\t  结尾 \n", "\n  第二轮有引用 a@b.com\n\n"} {
 		request := application.PostMessageRequest{ContentMarkdown: body, AgentIDs: []string{agent.ID}}
 		message, err := runtime.Workspace.PostMessage(t.Context(), room.ID, request)
 		if err != nil {
@@ -73,6 +74,13 @@ func TestDirectMemberTurnDeliversVerbatimBodyToCLIStdin(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 		got, err := os.ReadFile(input)
+		if round == 0 {
+			before, raw, ok := strings.Cut(string(got), strings.TrimSpace(chatroom.StageDeliveryTemplate)+"\n\n")
+			if !ok || !strings.Contains(before, "docs/.suxuan/"+room.ActiveSessionID+"/codex/") || !strings.Contains(before, "memory.jsonl") {
+				t.Fatalf("initial CLI stdin missing session instructions: %q", got)
+			}
+			got = []byte(raw)
+		}
 		if err != nil || string(got) != body {
 			t.Fatalf("CLI stdin = %q, want %q, err = %v", got, body, err)
 		}

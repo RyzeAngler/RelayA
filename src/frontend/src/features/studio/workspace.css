@@ -1,0 +1,318 @@
+.studio-session-layout {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+}
+.room-member-icons {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+}
+.proj-list .room-title {
+  max-width: 100%;
+}
+.studio-session-layout .msg-body .message-content {
+  font: inherit;
+  color: inherit;
+}
+.studio-session-layout .composer-box .mention-editor {
+  min-height: 36px;
+  font-size: 12.5px;
+  width: 100%;
+}
+.studio-session-layout .run-col > .run-head {
+  flex-shrink: 0;
+}
+.run-col .execution-log {
+  background: var(--term-bg);
+  color: var(--term-text);
+  font: 11.5px/1.58 var(--font-mono);
+  padding: 10px 12px;
+}
+.run-col .v3-terminal-host {
+  flex: 1;
+  min-height: 0;
+  padding: 10px 12px;
+}
+.run-col .v3-terminal-host .xterm {
+  height: 100%;
+}
+#configBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.member-settings-head,
+.member-settings-head strong,
+.config-add-member {
+  display: flex;
+  align-items: center;
+}
+.member-settings-head {
+  justify-content: space-between;
+}
+.member-settings-head strong {
+  gap: 7px;
+  font-weight: 600;
+}
+.config-add-member {
+  gap: 6px;
+}
+.config-add-member .btn-primary {
+  flex: none;
+}
+.config-model-controls {
+  display: contents;
+}
+.config-model-controls label:not(.config-fast-toggle) {
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.config-model-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  align-items: center;
+}
+.config-fast-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 15px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.dag-arrow,
+.dag-step-status {
+  color: var(--text-muted);
+}
+.dag-step-status {
+  font-size: 10px;
+}
+.plan-disclosure {
+  display: contents;
+}
+.dag-bar {
+  flex-wrap: nowrap;
+}
+.dag-chain {
+  min-width: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+.dag-chain > *,
+.dag-bar > .chip-btn {
+  flex-shrink: 0;
+}
+.plan-bar-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 4px;
+  margin-left: auto;
+}
+.dag-bar:has([role="alert"]) {
+  flex-wrap: wrap;
+}
+.plan-bar-actions:has([role="alert"]) {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.dag-bar [data-open-dag][aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.plan-canvas-panel {
+  flex: 0 1 50%;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-frame);
+  transition: flex-basis 180ms ease-out;
+}
+.plan-canvas-panel[data-starting-style],
+.plan-canvas-panel[data-ending-style] {
+  flex-basis: 0%;
+}
+.chat-col:has(.plan-canvas-panel) .timeline {
+  min-height: min(20%, 5rem);
+}
+.chat-col > .timeline {
+  /* MessageTimeline owns the scroll position across changes to the canvas height. */
+  overflow-anchor: none;
+}
+.plan-canvas-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.plan-canvas-content > .plan-graph {
+  flex: 1;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+}
+.plan-canvas-content .dag-canvas {
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.dag-connector {
+  width: 36px;
+  flex-shrink: 0;
+  padding-top: 36px;
+  text-align: center;
+  color: var(--text-muted);
+}
+.dag-member-row {
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.dag-member-row .plan-task-member {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 12px;
+}
+.dag-task-title {
+  padding: 0 12px 10px;
+  font-weight: 500;
+  font-size: 12px;
+}
+.dag-task-title > .mono {
+  margin-right: 4px;
+  color: var(--text-muted);
+}
+.dag-node .dag-sec-content {
+  overflow-wrap: anywhere;
+}
+.dag-node .dag-sec-content:not([hidden]) {
+  display: grid;
+  gap: 6px;
+}
+.plan-graph .dag-node {
+  width: 100%;
+}
+.plan-artifact-preview .studio-artifact-body {
+  overflow: auto;
+  padding: 14px;
+  min-height: 0;
+}
+@media (max-width: 500px) {
+  .studio-session-layout .chat-col {
+    min-width: 0;
+  }
+}
+
+.project-context-menu {
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-float);
+  min-width: 115px;
+  padding: 3px;
+}
+.project-context-menu [role="menuitem"] {
+  padding: 5px 8px;
+  cursor: pointer;
+  font-size: 12px;
+  border-radius: 5px;
+}
+.project-context-menu [data-highlighted] {
+  background: var(--bg-hover);
+}
+
+/* The reference sizes the run column against the whole workspace, including the project pane. */
+.workspace-card:has(.studio-session-layout) {
+  container-type: inline-size;
+}
+.studio-session-layout .run-col {
+  width: 37cqw;
+}
+.dag-member-row .badge,
+.dag-chain .badge {
+  line-height: 1.45;
+  font-variant-numeric: normal;
+}
+
+.delivery-options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.delivery-options {
+  margin-block-end: 0.4rem;
+  align-items: flex-end;
+}
+.delivery-options label {
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.delivery-file-spec {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  max-width: 100%;
+}
+.delivery-file-spec .input {
+  width: min(12rem, 35vw);
+  min-width: 0;
+}
+.delivery-file-spec .select,
+.delivery-options label .select {
+  width: auto;
+}
+.delivery-options button {
+  font-size: 0.8rem;
+}
+.artifact-raw {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: start;
+  font-family: var(--font-mono, monospace);
+}
+.shared-memory {
+  margin-block-end: 0.75rem;
+}
+.shared-memory h3 {
+  margin: 0 0 0.5rem;
+}
+.shared-memory textarea {
+  min-height: 3.5rem;
+}
+
+.shared-memory form,
+.shared-memory label {
+  display: grid;
+  gap: 0.4rem;
+}
+.shared-memory form button {
+  justify-self: start;
+}
+.shared-memory ol {
+  max-height: 18rem;
+  overflow: auto;
+  padding-inline-start: 1.3rem;
+}
+.shared-memory li p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

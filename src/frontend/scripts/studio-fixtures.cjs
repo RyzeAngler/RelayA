@@ -54,7 +54,6 @@ function createStudioFixture() {
       seq: 1,
       sender_kind: "user",
       sender_agent_id: "",
-      no_file_edit_requested: false,
       content_markdown: "@全部 请复核界面与交互。",
       trace_steps: [],
       touched_files: [],
@@ -69,7 +68,6 @@ function createStudioFixture() {
       seq: 2,
       sender_kind: "agent",
       sender_agent_id: agents[0].id,
-      no_file_edit_requested: false,
       content_markdown:
         "已核对服务连接层。\n```ts\nconst status = 'ready';\n```",
       trace_steps: [
@@ -112,6 +110,9 @@ function createStudioFixture() {
       agent_type: agent.agent_type,
       display_name: agent.display_name,
       source: "builtin",
+      plugin_version: "builtin",
+      plugin_path: "",
+      hub_available: agent.agent_type === "codex",
       protocol: "builtin",
       available: true,
       executable: `/fixture/bin/${agent.agent_type}`,
@@ -144,7 +145,9 @@ function createStudioFixture() {
       available: true,
       executable: "/work/Suxuan/adapters/gemini-cli/adapter.mjs",
       native_tui: false,
+      hub_available: false,
       capabilities: {
+        read_only: false,
         studio_chat: true,
         native_tui: false,
         hub_task: false,

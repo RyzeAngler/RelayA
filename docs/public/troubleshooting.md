@@ -2,7 +2,7 @@
 doc_type: public
 title: "故障排查"
 audience: user
-last_verified_at: 2026-12-02
+last_verified_at: 2026-12-04
 ---
 
 # 故障排查
@@ -25,22 +25,11 @@ last_verified_at: 2026-12-02
 
 ### 提示“Suxuan 服务提前退出”且包含`incompatible sqlite schema`或`incompatible studio sqlite schema`
 
-这表示当前安装包检测到数据目录中的 SQLite 数据库不是当前首版schema；Studio的查询索引也属于严格校验范围。Suxuan 首版不做旧 schema 迁移，也不会自动删除任务数据。先完全退出 Suxuan，备份并移走当前数据目录，再重新启动让应用创建空数据库：
+Hub 检查必需的表和列，Studio 还核对表的完整定义和索引。上一版开发工作区创建的 `studio.db` 会触发此提示。Studio 会保留原库。
 
-macOS：
-
-```bash
-mv "$HOME/Library/Application Support/Suxuan/data" "$HOME/Library/Application Support/Suxuan/data.backup-$(date +%Y%m%d-%H%M%S)"
-```
-
-Windows PowerShell：
-
-```powershell
-$data = Join-Path $env:APPDATA "Suxuan\data"
-Move-Item $data "$data.backup-$(Get-Date -Format yyyyMMdd-HHmmss)"
-```
-
-备份目录不要直接覆盖新生成的 `data/`。旧任务数据不会自动迁移；需要保留时先停止使用旧版本，并单独导出或人工处理。
+1. 完全退出 Suxuan。桌面安装默认把数据库放在 macOS 的 `~/Library/Application Support/Suxuan/data/` 或 Windows 的 `%APPDATA%\Suxuan\data\`。自定义启动时以服务的 `-db` 路径为准。
+2. 备份整个数据目录，包括已有的 `-wal`、`-shm` 旁文件。如果要查阅以前的项目和聊天，保留这份备份，使用匹配旧结构的版本打开其副本。
+3. 如需使用当前版本，将报错服务的数据库及其同名旁文件一起移到单独的保留目录，再启动 Suxuan。例如仅 Studio 报错时移动 `studio.db` 及已有的 `studio.db-wal`、`studio.db-shm`。Studio 会新建空库，Hub 可继续使用原库。
 
 ### 安装包提示找不到服务文件
 
@@ -69,7 +58,7 @@ curl --fail http://127.0.0.1:9090/api/v1/health
 3. 确认数据库目录和 socket 所在目录可写；
 4. 停止旧的 Hub 后再启动一次。
 
-Studio健康检查需要独立Bearer；使用开发终端中配置的`SUXUAN_STUDIO_API_TOKEN`，不要复制HubToken。某一服务失败可使用对应重试入口；「外部后台进程」只展示安全识别的进程，未知启动时间或交互终端进程不会提供关闭操作。
+Studio健康检查需要独立Bearer；使用开发终端中配置的`SUXUAN_STUDIO_API_TOKEN`，不要复制HubToken。某一服务失败可到「设置 → 本地服务」查看状态并重启。
 
 源码开发时修改 HTTP 端口需同步修改 Vite proxy。安装包使用动态回环端口，开发环境的 `9090` 不复制到安装包配置。
 
@@ -136,7 +125,7 @@ codex --version
 claude --version
 ```
 
-如果命令不存在，安装对应 CLI 并完成登录。然后回到「账户菜单 → 跨机智能体」点击“重新检测”；Codex／agy／dsh本机协作配置在「智能体」页。
+如果命令不存在，安装对应 CLI 并完成登录。然后回到「智能体」点击「重新扫描」，查看 CLI 路径、版本与状态。
 
 如果终端可用、Desktop 不可用：
 
@@ -145,7 +134,7 @@ claude --version
 - Windows：确认 CLI 已安装到当前用户可访问的位置，并重新启动 Suxuan；
 - macOS/Linux：确认 shell profile 能在非交互输出环境下完成，且不会在环境输出前终止 shell；
 - 自定义安装目录仍需写入登录 shell 的 PATH 或系统/用户 PATH；Suxuan 不递归扫描磁盘，也不扫描 IDE 扩展目录；
-- 先用`team_agents`或「账户菜单 → 跨机智能体」确认状态，再接受远程任务；接受后还需在 Desktop 选择本机项目目录和 Agent 执行。
+- 先用`team_agents`或待接收任务的执行智能体列表确认可用状态，再接受远程任务；接受后还需在 Desktop 选择本机项目目录和 Agent 执行。
 
 ## 6. 任务一直待接受
 
@@ -162,7 +151,7 @@ claude --version
 
 ## 7. 任务接受后执行失败
 
-在接收方「账户菜单 → 跨机智能体」确认所选 Agent 在线且不忙。常见原因：
+在接收方任务详情中确认所选 Agent 可用于执行。常见原因：
 
 - Agent CLI 登录过期；
 - 工作目录不存在或没有权限；
@@ -196,7 +185,7 @@ claude --version
 Hub 默认使用 `127.0.0.1:9090`，Vite 默认使用 `5173`。Vite 端口可以直接修改：
 
 ```bash
-npm run dev -- --port 4173
+npm run dev -- --host localhost --port 4173
 ```
 
 Hub 端口可以修改：

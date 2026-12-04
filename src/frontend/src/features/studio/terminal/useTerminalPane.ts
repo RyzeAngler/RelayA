@@ -59,26 +59,26 @@ function connectTerminal(
           reported = true;
           report({
             phase: "exited",
-            message: `终端已退出（${event.exit_code}）`,
+            message: `运行进程已退出（${event.exit_code}）`,
           });
         }
       }
     } catch {
       reported = true;
-      report({ phase: "error", message: "终端返回了无效消息" });
+      report({ phase: "error", message: "运行窗口收到了无效消息" });
       socket.close();
     }
   };
   socket.onerror = () => {
     if (!reported) {
       reported = true;
-      report({ phase: "error", message: "终端连接失败" });
+      report({ phase: "error", message: "运行窗口连接失败" });
     }
   };
   socket.onclose = () => {
     input.dispose();
     dimensions.dispose();
-    if (!reported) report({ phase: "error", message: "终端连接已断开" });
+    if (!reported) report({ phase: "error", message: "运行窗口连接已断开" });
   };
 }
 
@@ -93,8 +93,15 @@ export function useTerminalPane(agentID: string) {
     let terminalID: string | undefined;
     const terminal = new Terminal({
       cursorBlink: false,
-      fontSize: 13,
-      theme: { background: "#15171c", foreground: "#e6eaf0" },
+      fontSize: 11.5,
+      theme: {
+        background:
+          getComputedStyle(container).getPropertyValue("--term-bg").trim() ||
+          undefined,
+        foreground:
+          getComputedStyle(container).getPropertyValue("--term-text").trim() ||
+          undefined,
+      },
     });
     const fit = new FitAddon();
     terminal.loadAddon(fit);
@@ -127,7 +134,7 @@ export function useTerminalPane(agentID: string) {
           }
         }
         if (!disposed) setState({ phase: "error", message });
-        else console.warn("终端观察连接已关闭", message);
+        else console.warn("运行窗口连接已关闭", message);
       }
     };
     // React Strict Mode mounts twice; only the surviving view requests a PTY.
