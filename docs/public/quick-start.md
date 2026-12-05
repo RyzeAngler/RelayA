@@ -60,7 +60,7 @@ Windows 开发可以使用 PowerShell；需要执行 Make 目标时可使用 Git
 ## 2. 获取源码
 
 ```bash
-git clone --branch feat/multi-agent-studio https://github.com/RyzeAngler/RelayA.git Suxuan
+git clone https://github.com/RyzeAngler/RelayA.git Suxuan
 cd Suxuan
 ```
 

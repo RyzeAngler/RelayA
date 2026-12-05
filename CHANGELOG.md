@@ -7,8 +7,17 @@ tag and add a dated section before the tag is pushed.
 
 ## Unreleased
 
-- Current product scope remains one-to-one task delegation between two RelayA
-  desktop installations.
+## 0.3.1 - 2026-12-04
+
+- Fixed Windows packaging so the frontend build uses the npm installation that launched the packager.
+
+## 0.3.0 - 2026-12-04
+
+- Introduced Suxuan Studio, a local workspace for multiple CLI agents, with chat, per-agent execution views, and manual or host-created execution plans.
+- Added local discovery for Codex, Antigravity, DeepSeek Harness, Claude Code, and compatible adapter plugins.
+- Added file-based session handoffs, a collaboration canvas that opens delivered files, and shared session memory.
+- Updated the desktop navigation, local agent catalog, usage views, and Codex plugin packaging.
+- Updated the README screenshots and desktop installers for macOS (Apple Silicon and Intel) and Windows (x64).
 
 ## 0.2.0 - 2026-11-26
 
