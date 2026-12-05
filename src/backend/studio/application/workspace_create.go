@@ -10,15 +10,19 @@ import (
 
 func (s *WorkspaceService) CreateRoom(ctx context.Context, value chatroom.Room) (chatroom.Room, error) {
 	lock := s.projectLifecycle(value.ProjectID)
-	lock.RLock()
-	defer lock.RUnlock()
+	if err := lock.Acquire(ctx, 1); err != nil {
+		return value, err
+	}
+	defer lock.Release(1)
 	return s.RoomStore.CreateRoom(ctx, value)
 }
 
 func (s *WorkspaceService) CreateRoomWithAgents(ctx context.Context, room chatroom.Room, agents []chatroom.RoomAgent) (chatroom.Room, error) {
 	lock := s.projectLifecycle(room.ProjectID)
-	lock.RLock()
-	defer lock.RUnlock()
+	if err := lock.Acquire(ctx, 1); err != nil {
+		return room, err
+	}
+	defer lock.Release(1)
 	for _, agent := range agents {
 		if err := s.validateRoomAgentSettings(ctx, agent); err != nil {
 			return room, err
@@ -68,8 +72,10 @@ func (s *WorkspaceService) RenameRoom(ctx context.Context, id, title string) (ch
 	if err != nil {
 		return chatroom.Room{}, err
 	}
-	lock.RLock()
-	defer lock.RUnlock()
+	if err := lock.Acquire(ctx, 1); err != nil {
+		return chatroom.Room{}, err
+	}
+	defer lock.Release(1)
 	return s.RoomStore.RenameRoom(ctx, id, title)
 }
 
@@ -84,8 +90,10 @@ func (s *WorkspaceService) CreateRoomAgent(ctx context.Context, value chatroom.R
 	if err != nil {
 		return value, err
 	}
-	lock.RLock()
-	defer lock.RUnlock()
+	if err := lock.Acquire(ctx, 1); err != nil {
+		return value, err
+	}
+	defer lock.Release(1)
 	room, err := s.GetRoom(ctx, value.RoomID)
 	if err != nil {
 		return value, err

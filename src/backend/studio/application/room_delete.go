@@ -9,7 +9,7 @@ import (
 
 // WithIdleAgents makes removal atomic against turn scheduling and rollover.
 // Busy work is left intact so the caller can stop it before removing history.
-func (o *RoomOrchestrator) WithIdleAgents(ctx context.Context, ids []string, remove func() error) error {
+func (o *TurnRunner) WithIdleAgents(ctx context.Context, ids []string, remove func() error) error {
 	o.mu.Lock()
 	for _, id := range ids {
 		if o.terminalAttached(id) {
@@ -38,14 +38,27 @@ func (o *RoomOrchestrator) WithIdleAgents(ctx context.Context, ids []string, rem
 		releases = append(releases, release)
 	}
 	o.mu.Lock()
-	defer o.mu.Unlock()
+
 	for _, id := range ordered {
 		if o.terminalAttached(id) {
+			o.mu.Unlock()
 			return chatroom.ErrAgentAttachedTUI
 		}
-		if o.workers[id] != nil {
+		if o.reserved[id] || o.workers[id] != nil {
+			o.mu.Unlock()
 			return chatroom.ErrAgentBusy
 		}
 	}
+	for _, id := range ordered {
+		o.reserved[id] = true
+	}
+	o.mu.Unlock()
+	defer func() {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		for _, id := range ordered {
+			delete(o.reserved, id)
+		}
+	}()
 	return remove()
 }

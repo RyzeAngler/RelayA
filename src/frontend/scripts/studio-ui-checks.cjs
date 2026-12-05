@@ -183,7 +183,7 @@ async function runStudioChecks(context) {
   await typeEditor(chatField, "回归检查消息", false);
   await click('button[aria-label^="发送协作消息"]');
   await until(
-    `document.querySelectorAll('.studio-message').length===4 && document.querySelectorAll('.run-col').length===1`,
+    `document.querySelectorAll('.studio-message').length===5 && document.querySelectorAll('.run-col').length===1`,
     "send with panes open and peer running",
   );
   await screenshot("live-execution");
@@ -203,14 +203,13 @@ async function runStudioChecks(context) {
     "Studio shortcuts, command search, chat and member run selection (fixture WebSocket)",
   );
   const sent = api.requests.findLast(
-    (request) =>
-      request.route.endsWith("/plans/draft") && request.method === "POST",
+    (request) => request.route.endsWith("/runs") && request.method === "POST",
   );
   assert.ok(sent.body.client_submission_id);
   assert.equal(sent.body.mentions[0].agent_id, "room-agent-codex");
   assert.equal(sent.body.mentions[0].in_leading_prefix, true);
   assert.equal(
-    sent.body.encoded_text.slice(sent.body.mentions[0].end).trim(),
+    sent.body.content_markdown.slice(sent.body.mentions[0].end).trim(),
     "回归检查消息",
   );
   assert.ok(
@@ -324,7 +323,7 @@ async function runStudioChecks(context) {
   );
   await openRoom();
   await until(
-    `document.querySelectorAll('.studio-message').length===4`,
+    `document.querySelectorAll('.studio-message').length===5`,
     "Studio remains usable with failed Hub",
   );
   await clickLabel("智能体");
@@ -365,7 +364,7 @@ async function runStudioChecks(context) {
   win.setContentSize(1080, 800);
   await openRoom();
   await until(
-    `document.querySelectorAll('.studio-message').length===4`,
+    `document.querySelectorAll('.studio-message').length===5`,
     "compact Studio layout",
   );
   assert.ok(
@@ -509,7 +508,7 @@ async function runStudioChecks(context) {
   );
   const addressed = api.requests.find(
     (request) =>
-      request.route.endsWith("/rooms/" + firstRoom.id + "/plans/draft") &&
+      request.route.endsWith("/rooms/" + firstRoom.id + "/runs") &&
       request.method === "POST",
   );
   assert.equal(addressed.body.mentions.length, 1);
@@ -520,7 +519,9 @@ async function runStudioChecks(context) {
     ).id,
   );
   assert.equal(
-    addressed.body.encoded_text.slice(addressed.body.mentions[0].end).trim(),
+    addressed.body.content_markdown
+      .slice(addressed.body.mentions[0].end)
+      .trim(),
     "仅给当前成员，保留正文里的 @Antigravity。",
   );
   passed(
@@ -533,71 +534,76 @@ async function runStudioChecks(context) {
   await typeEditor(chatField, "并行复核", false);
   await click('button[aria-label="发送协作消息"]');
   await until(
-    "document.querySelector('.dag-dock .badge')?.textContent.includes('待确认')",
-    "multi-member draft available",
+    "document.querySelector('.dependency-progress')?.textContent.includes('0/2')",
+    "parallel run received",
   );
-  await click("[data-open-dag]");
+  await click(".dependency-toggle");
   await until(
-    `!!document.querySelector('.plan-canvas-content [data-plan-node]')`,
-    "multi-member draft graph",
+    "document.querySelectorAll('[data-turn-id]').length === 2",
+    "parallel turn graph",
   );
-  const draft = api.studio.plans.findLast(
-    (plan) => plan.room_id === firstRoom.id,
-  );
-  const expectedRevision = draft.revision;
-  const planRoute = "/rooms/" + firstRoom.id + "/plans/" + draft.id;
-  assert.equal(
+  assert.ok(
     await evaluate(
-      `[...document.querySelectorAll('.plan-canvas-content button, .plan-canvas-content input, .plan-canvas-content textarea, .plan-canvas-content [contenteditable=true]')].some(el => el.matches('input, textarea, [contenteditable=true]') || /编辑|确认执行|取消计划/.test(el.textContent + (el.getAttribute('aria-label') || '')))`,
-    ),
-    false,
-  );
-  await click('[data-open-dag][aria-expanded="true"]');
-  await until(
-    `document.querySelector('[data-open-dag]')?.getAttribute('aria-expanded') === 'false'`,
-    "read-only canvas collapses",
-  );
-  await clickText("确认执行");
-  await until(
-    `document.querySelector('.dag-dock .badge')?.textContent.includes('执行中')`,
-    "confirmed plan shows running state",
-  );
-  assert.equal(
-    api.requests.some(
-      (request) =>
-        request.method === "PATCH" && request.route.endsWith(planRoute),
-    ),
-    false,
-  );
-  const confirmation = api.requests.findLast(
-    (request) =>
-      request.method === "POST" &&
-      request.route.endsWith(planRoute + "/confirm"),
-  );
-  assert.equal(confirmation.body.revision, expectedRevision);
-  await clickExpression(
-    `[...document.querySelector('[data-execution="${draft.id}"]').querySelectorAll("button")].find(el=>el.textContent==="取消执行")`,
-  );
-  await until(
-    `document.querySelector('.dag-dock .badge')?.textContent.includes('已取消')`,
-    "canceled plan shows final state",
-  );
-  assert.ok(
-    api.requests.some(
-      (request) =>
-        request.method === "POST" &&
-        request.route.endsWith(planRoute + "/cancel"),
+      `[...document.querySelectorAll(".dependency-turn > span")].every(el => el.textContent === "并行复核")`,
     ),
   );
-  assert.ok(
-    draft.nodes.length > 0 &&
-      draft.nodes.every((node) => node.status === "skipped"),
+  const run = api.studio.runs.findLast((r) => r.room_id === firstRoom.id);
+  await click(`[data-turn-id="${run.turns[0].id}"]`);
+  await until(
+    `document.activeElement.id === 'message-${run.turns[0].message_id}'`,
+    "turn focuses its reply",
   );
+  Object.assign(run.turns[0], {
+    status: "failed",
+    error_text: "fixture error",
+  });
+  api.publishStudio("turn.updated", {
+    room_id: firstRoom.id,
+    turn: run.turns[0],
+  });
+  await until(
+    "document.querySelector('.dependency-progress')?.textContent.includes('1/2') && !!document.querySelector('.dependency-turn[data-status=failed]')",
+    "SSE refreshes this turn and aggregate progress",
+  );
+  await click(".dependency-toggle");
   passed(
-    "read-only draft canvas, confirmed displayed revision and canceled from the collapsed plan bar (fixture)",
+    "run graph opens inline, navigates to a reply and tracks parallel progress (Electron/fixture)",
   );
-  const { checkPlanGraph } = require("./plan-graph-ui-checks.cjs");
-  await checkPlanGraph(context);
+  await typeEditor(chatField, "@Co");
+  await click('.composer-box [role="option"]');
+  await typeEditor(chatField, "梳理订单字段，再交给 @An", false);
+  await click('.composer-box [role="option"]');
+  await typeEditor(chatField, "复核字段定义", false);
+  await click('button[aria-label="发送协作消息"]');
+  await until(
+    "document.querySelector('.dependency-active')?.textContent.includes('Codex 执行中')",
+    "serial run received",
+  );
+  const serial = api.studio.runs.findLast((r) => r.room_id === firstRoom.id);
+  const [producer, reviewer] = serial.turns;
+  assert.deepEqual(serial.edges, [
+    { from_turn_id: producer.id, to_turn_id: reviewer.id },
+  ]);
+  await click(".dependency-toggle");
+  await until(
+    "document.querySelectorAll('.dependency-track svg path[marker-end]').length === 1",
+    "directed dependency arrow rendered",
+  );
+  assert.ok(
+    await evaluate(
+      `document.querySelector('[data-turn-id="${producer.id}"]').getBoundingClientRect().right < document.querySelector('[data-turn-id="${reviewer.id}"]').getBoundingClientRect().left`,
+    ),
+  );
+  await click(`[data-turn-id="${reviewer.id}"]`);
+  await until(
+    `document.activeElement.id === 'message-${reviewer.message_id}'`,
+    "downstream turn focuses its own reply",
+  );
+  await screenshot("run-dependencies");
+  await click(".dependency-toggle");
+  passed(
+    "serial handoff renders a directed edge from the producer to the later column; downstream click focuses its exact reply (Electron/fixture)",
+  );
   await clickText("添加项目");
   await clickLabel("选择项目目录");
   await click(".add-project-dialog button[type=submit]");

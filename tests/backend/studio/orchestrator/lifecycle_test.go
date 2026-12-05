@@ -153,7 +153,7 @@ func TestQueuePublicationFailureDoesNotLeaveStreamingPlaceholderOrInvokeDriver(t
 	}}
 	f := prepare(t, driver)
 	f.events.mu.Lock()
-	f.events.failType = "turn.queued"
+	f.events.failType = "turn.updated"
 	f.events.mu.Unlock()
 	if _, err := f.o.PostMessage(context.Background(), f.room.ID, application.PostMessageRequest{ContentMarkdown: "cannot enqueue", MentionAll: true}); err == nil {
 		t.Fatal("queue event failure was hidden")
@@ -221,7 +221,9 @@ func TestSubmissionRetryPreservesQueuedTargetAndRejectsDifferentPayload(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload, err := json.Marshal(req)
+	canonical := req
+	canonical.SessionID = f.room.ActiveSessionID
+	payload, err := json.Marshal(canonical)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,5 +246,52 @@ func TestSubmissionRetryPreservesQueuedTargetAndRejectsDifferentPayload(t *testi
 	f.finished(t, 2)
 	if calls.Load() != 2 {
 		t.Fatalf("driver called %d times", calls.Load())
+	}
+}
+
+type claimedTurnEvent struct {
+	application.RoomEvents
+	claimed chan struct{}
+	resume  chan struct{}
+}
+
+func (e claimedTurnEvent) PublishRoomEvent(ctx context.Context, event chatroom.RoomEvent) error {
+	if event.Type == "turn.updated" && event.Turn.Status == chatroom.TurnQueued {
+		close(e.claimed)
+		select {
+		case <-e.resume:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return e.RoomEvents.PublishRoomEvent(ctx, event)
+}
+
+func TestCancelAfterAtomicClaimBeforeWorkerRegistration(t *testing.T) {
+	var calls atomic.Int32
+	driver := completedCommitDriver(&calls)
+	f := prepare(t, driver)
+	events := claimedTurnEvent{f.events, make(chan struct{}), make(chan struct{})}
+	o := receiptOrchestrator(t, f, driver, func(c *application.RoomServiceConfig) { c.Events = events }, "")
+	posted := make(chan error, 1)
+	go func() {
+		_, err := o.PostMessage(t.Context(), f.room.ID, application.PostMessageRequest{MentionAll: true, ContentMarkdown: "cancel before launch"})
+		posted <- err
+	}()
+	waitCommitSignal(t, events.claimed)
+	err := o.CancelAgent(t.Context(), f.agents[0].ID)
+	close(events.resume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-posted; err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Shutdown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := f.runs.ListRuns(t.Context(), f.room.ID, f.room.ActiveSessionID)
+	if err != nil || len(runs) != 1 || runs[0].Turns[0].Status != chatroom.TurnCancelled || calls.Load() != 0 {
+		t.Fatalf("cancelled claim launched or lost its terminal state: %+v calls=%d err=%v", runs, calls.Load(), err)
 	}
 }

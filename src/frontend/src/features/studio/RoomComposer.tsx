@@ -1,22 +1,20 @@
-import { fileSession } from "../../api/studioMemory";
 import { AgentIcon } from "./AgentIcon";
 import { useEffect, useRef, useState } from "react";
 import { formatErrorMessage } from "../../api/queries";
 import { DesktopApiError } from "../../api/httpClient";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { studioQueries, useStudioMutation } from "../../api/studioQueries";
 import { Button, Loading, QueryError } from "../../components/ui";
 import { useStudioWorkspace } from "../../state/studioWorkspace";
-import { planningAgentTypes, type RoomDetail } from "../../types/studio";
+import { hostAgentTypes, type RoomDetail } from "../../types/studio";
 import { encodeMention, messageTask, scanMentions } from "./composerModel";
 import { MentionEditor } from "./MentionEditor";
-import { submitPlanDraft } from "./submitPlanDraft";
+import { submitRun } from "./submitRun";
 
-import type { DeliveryMode, DeliverySpec } from "../../types/studioPlans";
+import type { DeliveryMode, DeliverySpec } from "../../types/studioRuns";
 
 export function RoomComposer({ room, agents }: RoomDetail) {
   const sessionID = room.active_session_id;
-  const isFileSession = fileSession(sessionID);
   const [deliveryMode, setDeliveryMode] = useState<DeliveryMode>("auto");
   const [outputs, setOutputs] = useState<DeliverySpec[]>([
     { path: "", format: "stage-markdown" },
@@ -32,16 +30,12 @@ export function RoomComposer({ room, agents }: RoomDetail) {
     }
   }, [room.id]);
   const [hostPrompt, setHostPrompt] = useState("");
-  const [submissionID, setSubmissionID] = useState("");
-  const client = useQueryClient();
-  const planning = useQuery(studioQueries.planning(sessionID, submissionID));
-  const planningHost = agents.find((agent) => agent.id === planning.data);
   const catalog = useQuery({
     ...studioQueries.catalog(),
     enabled: Boolean(hostPrompt),
   });
-  const plannerTypes = planningAgentTypes(catalog.data?.agents);
-  const planners = agents.filter((agent) => plannerTypes.has(agent.agent_type));
+  const hostTypes = hostAgentTypes(catalog.data?.agents);
+  const hosts = agents.filter((agent) => hostTypes.has(agent.agent_type));
   const mentions = scanMentions(draft);
   const missingMember = mentions.some(
     (mention) => !agents.some((member) => member.id === mention.agent_id),
@@ -49,29 +43,19 @@ export function RoomComposer({ room, agents }: RoomDetail) {
   const hasTask = Boolean(messageTask(draft, mentions));
   const send = useStudioMutation(
     [
-      ["studio", "plans", room.id],
+      ["studio", "runs", room.id],
       ["studio", "messages", room.id],
       ["studio", "rooms", room.project_id],
     ],
     async (temporaryHostID?: string) => {
       try {
-        await submitPlanDraft(room, draft, {
+        await submitRun(room, draft, {
           temporaryHostID,
-          ...(isFileSession && {
-            deliveryMode,
-            outputs:
-              deliveryMode === "files"
-                ? outputs.map((o) => ({ ...o, path: o.path.trim() }))
-                : undefined,
-          }),
-          onSubmitting: (id) => {
-            // A failed submission keeps its ID for retries, but activity starts anew.
-            client.removeQueries({
-              queryKey: studioQueries.planning(sessionID, id).queryKey,
-              exact: true,
-            });
-            setSubmissionID(id);
-          },
+          deliveryMode,
+          outputs:
+            deliveryMode === "files"
+              ? outputs.map((o) => ({ ...o, path: o.path.trim() }))
+              : undefined,
         });
       } catch (error) {
         if (
@@ -84,8 +68,6 @@ export function RoomComposer({ room, agents }: RoomDetail) {
           return;
         }
         throw error;
-      } finally {
-        setSubmissionID("");
       }
       setHostPrompt("");
       if (useStudioWorkspace.getState().drafts[sessionID] === draft) {
@@ -100,8 +82,7 @@ export function RoomComposer({ room, agents }: RoomDetail) {
     hasTask &&
     !missingMember &&
     !send.isPending &&
-    (!isFileSession ||
-      deliveryMode !== "files" ||
+    (deliveryMode !== "files" ||
       outputs.every((o) => o.path.trim().length > 0));
   function sendDraft(hostID?: string) {
     if (!canSend || submitting.current || (hostPrompt && !hostID)) return;
@@ -121,93 +102,89 @@ export function RoomComposer({ room, agents }: RoomDetail) {
           sendDraft();
         }}
       >
-        {isFileSession && (
-          <div className="delivery-options">
-            <label>
-              交付方式{" "}
-              <select
-                className="select"
-                value={deliveryMode}
-                disabled={send.isPending}
-                onChange={(e) =>
-                  setDeliveryMode(e.target.value as DeliveryMode)
-                }
-              >
-                <option value="auto">自动识别</option>
-                <option value="chat">普通问答</option>
-                <option value="files">指定文件</option>
-              </select>
-            </label>
-            {deliveryMode === "files" && (
-              <>
-                {outputs.map((item, i) => (
-                  <div key={i} className="delivery-file-spec">
-                    <input
-                      className="input"
-                      aria-label={`交付文件 ${i + 1}`}
-                      placeholder="成员目录内的文件名"
-                      value={item.path}
+        <div className="delivery-options">
+          <label>
+            交付方式{" "}
+            <select
+              className="select"
+              value={deliveryMode}
+              disabled={send.isPending}
+              onChange={(e) => setDeliveryMode(e.target.value as DeliveryMode)}
+            >
+              <option value="auto">自动识别</option>
+              <option value="chat">普通问答</option>
+              <option value="files">指定文件</option>
+            </select>
+          </label>
+          {deliveryMode === "files" && (
+            <>
+              {outputs.map((item, i) => (
+                <div key={i} className="delivery-file-spec">
+                  <input
+                    className="input"
+                    aria-label={`交付文件 ${i + 1}`}
+                    placeholder="成员目录内的文件名"
+                    value={item.path}
+                    disabled={send.isPending}
+                    onChange={(e) =>
+                      setOutputs(
+                        outputs.map((v, j) =>
+                          j === i ? { ...v, path: e.target.value } : v,
+                        ),
+                      )
+                    }
+                  />
+                  <select
+                    className="select"
+                    aria-label={`文件格式 ${i + 1}`}
+                    value={item.format}
+                    disabled={send.isPending}
+                    onChange={(e) =>
+                      setOutputs(
+                        outputs.map((v, j) =>
+                          j === i
+                            ? {
+                                ...v,
+                                format: e.target
+                                  .value as DeliverySpec["format"],
+                              }
+                            : v,
+                        ),
+                      )
+                    }
+                  >
+                    <option value="stage-markdown">阶段 Markdown</option>
+                    <option value="raw">原样文件</option>
+                    <option value="json">JSON</option>
+                  </select>
+                  {outputs.length > 1 && (
+                    <button
+                      type="button"
                       disabled={send.isPending}
-                      onChange={(e) =>
-                        setOutputs(
-                          outputs.map((v, j) =>
-                            j === i ? { ...v, path: e.target.value } : v,
-                          ),
-                        )
-                      }
-                    />
-                    <select
-                      className="select"
-                      aria-label={`文件格式 ${i + 1}`}
-                      value={item.format}
-                      disabled={send.isPending}
-                      onChange={(e) =>
-                        setOutputs(
-                          outputs.map((v, j) =>
-                            j === i
-                              ? {
-                                  ...v,
-                                  format: e.target
-                                    .value as DeliverySpec["format"],
-                                }
-                              : v,
-                          ),
-                        )
+                      onClick={() =>
+                        setOutputs(outputs.filter((_, j) => j !== i))
                       }
                     >
-                      <option value="stage-markdown">阶段 Markdown</option>
-                      <option value="raw">原样文件</option>
-                      <option value="json">JSON</option>
-                    </select>
-                    {outputs.length > 1 && (
-                      <button
-                        type="button"
-                        disabled={send.isPending}
-                        onClick={() =>
-                          setOutputs(outputs.filter((_, j) => j !== i))
-                        }
-                      >
-                        移除
-                      </button>
-                    )}
-                  </div>
-                ))}
-                <button
-                  type="button"
-                  disabled={send.isPending}
-                  onClick={() =>
-                    setOutputs([
-                      ...outputs,
-                      { path: "", format: "stage-markdown" },
-                    ])
-                  }
-                >
-                  添加文件
-                </button>
-              </>
-            )}
-          </div>
-        )}
+                      移除
+                    </button>
+                  )}
+                </div>
+              ))}
+              <button
+                type="button"
+                disabled={send.isPending}
+                onClick={() =>
+                  setOutputs([
+                    ...outputs,
+                    { path: "", format: "stage-markdown" },
+                  ])
+                }
+              >
+                添加文件
+              </button>
+            </>
+          )}
+        </div>
         <MentionEditor
           editorRef={editor}
           label="协作消息"
@@ -277,10 +254,10 @@ export function RoomComposer({ room, agents }: RoomDetail) {
                   error={catalog.error}
                   retry={() => void catalog.refetch()}
                 />
-              ) : planners.length === 0 ? (
+              ) : hosts.length === 0 ? (
                 <span>暂无可用主持人，可在消息中直接 @ 成员。</span>
               ) : (
-                planners.map((agent) => (
+                hosts.map((agent) => (
                   <Button
                     key={agent.id}
                     disabled={!canSend}
@@ -304,13 +281,7 @@ export function RoomComposer({ room, agents }: RoomDetail) {
               </Button>
             </div>
           )}
-          {send.isPending && (
-            <span role="status">
-              {planningHost
-                ? planningHost.display_name + " 正在拟定分工…"
-                : "正在提交…"}
-            </span>
-          )}
+          {send.isPending && <span role="status">正在提交…</span>}
           {!hostPrompt && (
             <button
               id="btnSend"

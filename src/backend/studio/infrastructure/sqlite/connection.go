@@ -18,9 +18,6 @@ import (
 //go:embed schema.sql
 var schema string
 
-//go:embed session_files.sql
-var sessionFilesSchema string
-
 // ErrIncompatibleSchema rejects databases without a supported schema.
 var ErrIncompatibleSchema = errors.New("incompatible studio sqlite schema")
 
@@ -49,6 +46,9 @@ func Open(ctx context.Context, path string) (_ *sql.DB, err error) {
 	} else if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
 		return nil, fmt.Errorf("inspect studio database file: %w", statErr)
 	}
+	query.Set("_txlock", "immediate")
+	query.Add("_pragma", "synchronous(NORMAL)")
+	u.RawQuery = query.Encode()
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
 		return nil, fmt.Errorf("open studio sqlite: %w", err)
@@ -75,9 +75,6 @@ func validateExistingFile(ctx context.Context, uri url.URL) (err error) {
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
 	_, err = inspectSchema(ctx, db)
-	if errors.Is(err, errSessionMigration) {
-		return nil
-	}
 	return err
 }
 
@@ -98,8 +95,7 @@ func initialize(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	empty, err := inspectSchema(ctx, db)
-	migrate := errors.Is(err, errSessionMigration)
-	if err != nil && !migrate {
+	if err != nil {
 		return err
 	}
 	var journal string
@@ -110,10 +106,7 @@ func initialize(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf("studio WAL mode unavailable: %s", journal)
 	}
 	if empty {
-		return applySchema(ctx, db, schema+sessionFilesSchema)
-	}
-	if migrate {
-		return applySchema(ctx, db, sessionFilesSchema)
+		return applySchema(ctx, db, schema)
 	}
 	return nil
 }
@@ -147,11 +140,42 @@ func applySchema(ctx context.Context, db *sql.DB, ddl string) (err error) {
 	if _, err = tx.ExecContext(ctx, ddl); err != nil {
 		return fmt.Errorf("create studio schema: %w", err)
 	}
-	if err = backfillMemberDirectories(ctx, tx); err != nil {
-		return err
-	}
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("commit studio schema: %w", err)
 	}
 	return nil
 }
+
+// Pools separates serialized immediate write transactions from concurrent WAL snapshots.
+type Pools struct {
+	WriterDB *sql.DB
+	ReaderDB *sql.DB
+}
+
+func OpenPools(ctx context.Context, path string) (*Pools, error) {
+	writer, err := Open(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, errors.Join(err, writer.Close())
+	}
+	u := url.URL{Scheme: "file", Path: filepath.ToSlash(absolute)}
+	query := u.Query()
+	query.Set("mode", "ro")
+	query.Add("_pragma", "foreign_keys(1)")
+	query.Add("_pragma", "busy_timeout(5000)")
+	u.RawQuery = query.Encode()
+	reader, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return nil, errors.Join(err, writer.Close())
+	}
+	reader.SetMaxOpenConns(8)
+	if err = reader.PingContext(ctx); err != nil {
+		return nil, errors.Join(err, reader.Close(), writer.Close())
+	}
+	return &Pools{WriterDB: writer, ReaderDB: reader}, nil
+}
+
+func (p *Pools) Close() error { return errors.Join(p.ReaderDB.Close(), p.WriterDB.Close()) }

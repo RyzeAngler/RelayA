@@ -210,57 +210,7 @@
   color: #e5e7eb;
 }
 
-.studio-plan-dock {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  flex: none;
-  margin: 8px 12px 4px;
-  padding: 5px 9px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-raised);
-  color: var(--text);
-  background: var(--card-gradient);
-  font-size: 12px;
-}
-.studio-plan-dock > select,
-.studio-plan-steps button {
-  background: var(--surface-2);
-  color: var(--text);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  font: inherit;
-}
-.studio-plan-dock > select {
-  max-width: 34%;
-  padding: 4px;
-}
-.studio-plan-steps {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  flex: 1;
-  overflow: auto;
-  min-width: 0;
-}
-.studio-plan-steps button {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 24px;
-  padding: 2px 6px;
-  background: var(--surface);
-  box-shadow: var(--shadow-control);
-  white-space: nowrap;
-}
-.studio-plan-steps button:hover {
-  border-color: var(--line-strong);
-  background: var(--hover);
-}
-.studio-plan-steps .plan-agent-icon,
-.v3-terminal-pane-head .plan-agent-icon {
+.v3-terminal-pane-head .studio-agent-icon {
   width: 19px;
   height: 19px;
   flex-basis: 19px;
@@ -296,15 +246,6 @@
   max-width: 100%;
   min-width: 0;
 }
-@media (max-width: 600px) {
-  .studio-plan-dock {
-    padding: 6px;
-    gap: 4px;
-  }
-  .studio-plan-dock > svg {
-    display: none;
-  }
-}
 .studio-host-select {
   display: flex;
   align-items: center;
@@ -327,7 +268,7 @@
   font-size: 12px;
   border: 0;
 }
-.studio-host-select .plan-agent-icon {
+.studio-host-select .studio-agent-icon {
   width: 18px;
   height: 18px;
   flex-basis: 18px;

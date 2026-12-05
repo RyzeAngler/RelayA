@@ -15,19 +15,19 @@ import (
 	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
 )
 
-type ProjectsRepository struct{ db *sql.DB }
+type ProjectsRepository struct{ repositoryDB }
 
 func NewProjectsRepository(db *sql.DB) (*ProjectsRepository, error) {
 	if db == nil {
 		return nil, errors.New("studio projects database is required")
 	}
-	return &ProjectsRepository{db: db}, nil
+	return &ProjectsRepository{repositoryDB: repositoryDB{db: db, reader: db}}, nil
 }
 
 const projectColumns = `id,name,root_path,git_branch,budget_limit_usd,created_at,updated_at,is_git_repo`
 
 func (r *ProjectsRepository) ListProjects(ctx context.Context) (_ []chatroom.Project, err error) {
-	rows, err := r.db.QueryContext(ctx, "SELECT "+projectColumns+" FROM projects ORDER BY updated_at DESC,id")
+	rows, err := r.reader.QueryContext(ctx, "SELECT "+projectColumns+" FROM projects ORDER BY updated_at DESC,id")
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +44,7 @@ func (r *ProjectsRepository) ListProjects(ctx context.Context) (_ []chatroom.Pro
 }
 
 func (r *ProjectsRepository) GetProject(ctx context.Context, id string) (chatroom.Project, error) {
-	return scanProject(r.db.QueryRowContext(ctx, "SELECT "+projectColumns+" FROM projects WHERE id=?", id))
+	return scanProject(r.reader.QueryRowContext(ctx, "SELECT "+projectColumns+" FROM projects WHERE id=?", id))
 }
 
 func (r *ProjectsRepository) CreateProject(ctx context.Context, v chatroom.Project) (chatroom.Project, error) {
@@ -70,8 +70,7 @@ func (r *ProjectsRepository) CreateProject(ctx context.Context, v chatroom.Proje
 }
 
 func (r *ProjectsRepository) DeleteProject(ctx context.Context, id string) error {
-	result, err := r.db.ExecContext(ctx, "DELETE FROM projects WHERE id=?", id)
-	return chatAffected(result, err)
+	return deleteIdle(ctx, r.db, "projects", "rooms.project_id", id)
 }
 
 func (r *ProjectsRepository) UpdateProject(ctx context.Context, v chatroom.Project) (chatroom.Project, error) {

@@ -596,7 +596,7 @@ button {
   padding-bottom: 12px;
   border-bottom: 1px solid var(--border-hairline);
 }
-.msg:last-child {
+.timeline > :last-child > .msg {
   border-bottom: none;
 }
 .msg-head {

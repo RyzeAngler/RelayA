@@ -7,6 +7,7 @@ import {
   subscribeServices,
 } from "./serviceClients";
 import { readSseFrames, waitForSseRetry } from "./sseClient";
+import { applyTurn, type RoomRuns } from "./runSnapshots";
 import { studioQueries } from "./studioQueries";
 import { getDesktopBridge } from "../lib/desktopBridge";
 import type { RoomMessages } from "./roomMessageSnapshots";
@@ -17,7 +18,7 @@ const RECONNECT_KEYS: readonly (readonly string[])[] = [
   ["studio", "rooms"],
   ["studio", "room"],
   ["studio", "messages"],
-  ["studio", "plans"],
+  ["studio", "runs"],
   ["studio", "native-interactions"],
   ["studio", "memory"],
   ["studio", "consensus"],
@@ -35,27 +36,17 @@ export function studioInvalidationKeys(
     event.room_id ? ["studio", "room", event.room_id] : ["studio", "room"],
   ];
   switch (event.type) {
-    case "plan.planning":
-      return [];
-    case "plan.created":
+    case "run.created":
       return [
         ...roomKeys(),
-        event.room_id
-          ? ["studio", "plans", event.room_id]
-          : ["studio", "plans"],
-        event.room_id
-          ? ["studio", "messages", event.room_id]
-          : ["studio", "messages"],
+        ["studio", "runs", ...(event.room_id ? [event.room_id] : [])],
+        ["studio", "messages", ...(event.room_id ? [event.room_id] : [])],
       ];
-    case "plan.updated":
-    case "plan.node.updated":
-    case "plan.paused":
-    case "plan.canceled":
-    case "plan.completed":
+    case "turn.updated":
       return [
-        event.room_id
-          ? ["studio", "plans", event.room_id]
-          : ["studio", "plans"],
+        ["studio", "room", ...(event.room_id ? [event.room_id] : [])],
+        ["studio", "runs", ...(event.room_id ? [event.room_id] : [])],
+        ["studio", "messages", ...(event.room_id ? [event.room_id] : [])],
       ];
     case "message.created":
       if (event.message?.sender_kind === "user") {
@@ -90,13 +81,6 @@ export function studioInvalidationKeys(
           : ["studio", "messages"],
         ["studio", "usage"],
       ];
-    case "turn.queued":
-      return [
-        event.room_id ? ["studio", "room", event.room_id] : ["studio", "room"],
-        event.room_id
-          ? ["studio", "messages", event.room_id]
-          : ["studio", "messages"],
-      ];
     case "agent.updated":
       return [
         event.room_id ? ["studio", "room", event.room_id] : ["studio", "room"],
@@ -112,7 +96,7 @@ export function studioInvalidationKeys(
         ["studio", "rooms"],
         ["studio", "room", event.room_id],
         ["studio", "messages", event.room_id],
-        ["studio", "plans", event.room_id],
+        ["studio", "runs", event.room_id],
       ];
     case "room.updated":
       return roomKeys();
@@ -214,20 +198,44 @@ export function useStudioEventSync(): void {
     };
     const stop = subscribeStudioEvents(
       (event) => {
-        if (event.type === "plan.planning") {
+        if (event.type === "run.created" || event.type === "turn.updated") {
+          const keys = studioInvalidationKeys(event);
+          let applied = false;
           if (
-            event.session_id &&
-            event.client_submission_id &&
-            event.room_agent_id
+            event.type === "run.created" &&
+            event.run &&
+            event.run.room_id === event.room_id
           ) {
-            client.setQueryData(
-              studioQueries.planning(
-                event.session_id,
-                event.client_submission_id,
-              ).queryKey,
-              event.room_agent_id,
-            );
+            const run = event.run;
+            const key = studioQueries.runs(
+              run.room_id,
+              run.session_id,
+            ).queryKey;
+            if (client.getQueryData(key)) {
+              client.setQueryData<RoomRuns>(key, (previous) => ({
+                runs: [
+                  ...(previous?.runs ?? []).filter((r) => r.id !== run.id),
+                  run,
+                ],
+              }));
+              applied = true;
+            }
+          } else if (
+            event.type === "turn.updated" &&
+            event.room_id &&
+            event.turn
+          ) {
+            const turn = event.turn;
+            for (const [key, snapshot] of client.getQueriesData<RoomRuns>({
+              queryKey: ["studio", "runs", event.room_id],
+            })) {
+              if (snapshot?.runs.some((run) => run.id === turn.run_id)) {
+                client.setQueryData(key, applyTurn(snapshot, turn));
+                applied = true;
+              }
+            }
           }
+          queue(applied ? keys.filter((key) => key[1] !== "runs") : keys);
           return;
         }
         const snapshot = event.message;

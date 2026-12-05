@@ -2,8 +2,6 @@ package restapi_test
 
 import (
 	"encoding/json"
-	"github.com/google/uuid"
-	"github.com/suxuan/suxuan/src/backend/studio/application"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+	"github.com/suxuan/suxuan/src/backend/studio/application"
 	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
 )
 
@@ -79,7 +79,7 @@ func httpRoom(t *testing.T, handler http.Handler, projectID string) chatroom.Roo
 	return dataOf[chatroom.Room](t, requestRuntime(t, handler, "POST", "/projects/"+projectID+"/rooms", `{"title":"HTTP room"}`, 201))
 }
 
-func directDraftBody(t *testing.T, room chatroom.Room, agent chatroom.RoomAgent, task string) string {
+func directRunBody(t *testing.T, room chatroom.Room, agent chatroom.RoomAgent, task string) string {
 	t.Helper()
-	return jsonBody(t, application.DraftPlanRequest{RoomID: room.ID, SessionID: room.ActiveSessionID, ClientSubmissionID: uuid.NewString(), EncodedText: "@{" + agent.ID + ":" + agent.DisplayName + "} " + task})
+	return jsonBody(t, application.PostMessageRequest{SessionID: room.ActiveSessionID, ClientSubmissionID: uuid.NewString(), ContentMarkdown: "@{" + agent.ID + ":" + agent.DisplayName + "} " + task})
 }

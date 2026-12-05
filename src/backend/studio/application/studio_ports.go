@@ -15,6 +15,8 @@ type ProjectStore interface {
 }
 
 type RoomStore interface {
+	BindHostSession(context.Context, string, string, string, string) error
+	UpdateOrchestration(context.Context, string, string, bool) (chatroom.Room, error)
 	ResetRoomSession(context.Context, string, string) (chatroom.Room, error)
 	ListRooms(context.Context, string) ([]chatroom.RoomSummary, error)
 	GetRoom(context.Context, string) (chatroom.Room, error)
@@ -25,6 +27,7 @@ type RoomStore interface {
 	ListRoomAgents(context.Context, string) ([]chatroom.RoomAgent, error)
 	GetRoomAgent(context.Context, string) (chatroom.RoomAgent, error)
 	CreateRoomAgent(context.Context, chatroom.RoomAgent) (chatroom.RoomAgent, error)
+	UpdateMemberSettings(context.Context, chatroom.RoomAgent) (chatroom.RoomAgent, error)
 	UpdateRoomAgent(context.Context, chatroom.RoomAgent) error
 	DeleteRoomAgent(context.Context, string) error
 }

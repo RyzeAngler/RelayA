@@ -1,0 +1,119 @@
+.dependency-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  min-width: 0;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--bg-frame);
+}
+.dependency-toggle,
+.dependency-turn strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.dependency-toggle {
+  white-space: nowrap;
+}
+.dependency-toggle[aria-expanded="true"] svg:last-child {
+  transform: rotate(180deg);
+}
+.dependency-bar select {
+  min-width: 0;
+  max-width: 40%;
+  color: inherit;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 4px;
+}
+.dependency-progress {
+  margin-left: auto;
+  font-size: 11px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.dependency-viewport {
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  max-height: 50%;
+  padding: 16px;
+  box-sizing: border-box;
+  background: var(--bg-frame);
+  border-bottom: 1px solid var(--border-hairline);
+}
+.dependency-track {
+  position: relative;
+  margin: auto;
+}
+.dependency-track > svg {
+  position: absolute;
+  inset: 0;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+.dependency-turn {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: left;
+  justify-content: center;
+  gap: 3px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.dependency-turn :is(span, strong) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dependency-turn small {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+.dependency-turn[data-status="running"] {
+  border-color: var(--accent-primary, #3877aa);
+}
+.dependency-turn[data-status="completed"] small {
+  color: var(--success, #25815d);
+}
+.dependency-turn[data-status="failed"] small {
+  color: var(--danger, #bd4545);
+}
+.dependency-turn:hover,
+.dependency-turn:focus-visible {
+  outline: 2px solid var(--accent-primary, #3877aa);
+}
+.timeline > [id^="message-"]:focus {
+  outline: 2px solid var(--accent-primary, #3877aa);
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+.turn-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 12px 8px;
+}
+.studio-artifact-body {
+  min-height: 0;
+  overflow: auto;
+  padding: 14px;
+}
+
+.dependency-active {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  color: var(--text-muted);
+}

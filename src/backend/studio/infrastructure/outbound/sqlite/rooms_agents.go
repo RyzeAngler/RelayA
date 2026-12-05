@@ -15,10 +15,14 @@ import (
 
 const roomAgentColumns = `id,room_id,agent_type,display_name,model_name,reasoning_effort,fast_mode,display_order,provider_session_id,native_storage_hint,
 COALESCE(active_checkpoint_id,''),last_synced_seq,last_cumulative_input_tokens,last_cumulative_output_tokens,
-turn_status,active_pid,context_limit_tokens,last_context_tokens,context_occupancy_status,last_error,updated_at,protocol_session_id,COALESCE((SELECT directory FROM studio_member_directories WHERE member_id=room_agents.id),'')`
+COALESCE((SELECT CASE t.status WHEN 'running' THEN 'running' WHEN 'failed' THEN 'error' ELSE 'idle' END
+ FROM turns t JOIN runs r ON r.id=t.run_id JOIN rooms ON rooms.id=r.room_id AND rooms.active_session_id=r.session_id
+ WHERE t.agent_id=room_agents.id AND t.status IN ('running','completed','cancelled','failed')
+ ORDER BY (t.status='running') DESC,t.finished_at DESC,t.rowid DESC LIMIT 1),'idle'),
+active_pid,context_limit_tokens,last_context_tokens,context_occupancy_status,last_error,updated_at,protocol_session_id,COALESCE((SELECT directory FROM studio_member_directories WHERE member_id=room_agents.id),'')`
 
 func (r *RoomsRepository) ListRoomAgents(ctx context.Context, roomID string) (_ []chatroom.RoomAgent, err error) {
-	rows, err := r.db.QueryContext(ctx, "SELECT "+roomAgentColumns+" FROM room_agents WHERE room_id=? ORDER BY display_order,id", roomID)
+	rows, err := r.reader.QueryContext(ctx, "SELECT "+roomAgentColumns+" FROM room_agents WHERE room_id=? ORDER BY display_order,id", roomID)
 	if err != nil {
 		return nil, err
 	}
@@ -35,7 +39,7 @@ func (r *RoomsRepository) ListRoomAgents(ctx context.Context, roomID string) (_ 
 }
 
 func (r *RoomsRepository) GetRoomAgent(ctx context.Context, id string) (chatroom.RoomAgent, error) {
-	return scanRoomAgent(r.db.QueryRowContext(ctx, "SELECT "+roomAgentColumns+" FROM room_agents WHERE id=?", id))
+	return scanRoomAgent(r.reader.QueryRowContext(ctx, "SELECT "+roomAgentColumns+" FROM room_agents WHERE id=?", id))
 }
 
 type roomWriter interface {
@@ -79,17 +83,17 @@ func (r *RoomsRepository) UpdateRoomAgent(ctx context.Context, v chatroom.RoomAg
 		return fmt.Errorf("%w: negative context cursor", chatroom.ErrInvalidArgument)
 	}
 	result, err := r.db.ExecContext(ctx, `UPDATE room_agents SET display_name=?,model_name=?,reasoning_effort=?,fast_mode=?,provider_session_id=?,native_storage_hint=?,
-active_checkpoint_id=?,last_synced_seq=?,last_cumulative_input_tokens=?,last_cumulative_output_tokens=?,turn_status=?,active_pid=?,
+active_checkpoint_id=?,last_synced_seq=?,last_cumulative_input_tokens=?,last_cumulative_output_tokens=?,active_pid=?,
 context_limit_tokens=?,last_context_tokens=?,context_occupancy_status=?,last_error=?,updated_at=?,protocol_session_id=? WHERE id=? AND room_id=?
 AND (?='' OR NOT EXISTS(SELECT 1 FROM rooms WHERE id=? AND host_provider_session_id=?))`,
 		v.DisplayName, v.ModelName, v.ReasoningEffort, v.FastMode, v.ProviderSessionID, v.NativeStorageHint, nullableChatID(v.ActiveCheckpointID), v.LastSyncedSeq,
-		v.LastCumulativeInputTokens, v.LastCumulativeOutputTokens, v.TurnStatus, v.ActivePID, v.ContextLimitTokens, v.LastContextTokens,
+		v.LastCumulativeInputTokens, v.LastCumulativeOutputTokens, v.ActivePID, v.ContextLimitTokens, v.LastContextTokens,
 		v.ContextOccupancyStatus, v.LastError, chatTime(time.Now().UTC()), v.ProtocolSessionID, v.ID, v.RoomID, v.ProviderSessionID, v.RoomID, v.ProviderSessionID)
 	err = chatAffected(result, err)
 	if errors.Is(err, chatroom.ErrNotFound) && v.ProviderSessionID != "" {
-		// Distinguish a deleted member from a collision with the planner's binding.
+		// Distinguish a deleted member from a collision with the host's binding.
 		var collision bool
-		checkErr := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM rooms WHERE id=? AND host_provider_session_id=?)`, v.RoomID, v.ProviderSessionID).Scan(&collision)
+		checkErr := r.reader.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM rooms WHERE id=? AND host_provider_session_id=?)`, v.RoomID, v.ProviderSessionID).Scan(&collision)
 		if checkErr != nil {
 			return checkErr
 		}
@@ -117,6 +121,9 @@ func (r *RoomsRepository) DeleteRoomAgent(ctx context.Context, id string) (err e
 			err = rollbackError(tx, err)
 		}
 	}()
+	if err = checkIdle(ctx, tx, "t.agent_id", id); err != nil {
+		return err
+	}
 	if _, err = tx.ExecContext(ctx, "UPDATE rooms SET host_agent_id='', host_provider_session_id='', always_use_host=0, updated_at=? WHERE host_agent_id=?", chatTime(time.Now()), id); err != nil {
 		return err
 	}
@@ -138,4 +145,22 @@ func scanRoomAgent(row rowScanner) (chatroom.RoomAgent, error) {
 	}
 	v.UpdatedAt, err = time.Parse(time.RFC3339Nano, updated)
 	return v, err
+}
+
+// UpdateMemberSettings checks for a committed turn even during the short gap
+// between SQLite claiming it and registration with its in-memory worker.
+func (r *RoomsRepository) UpdateMemberSettings(ctx context.Context, v chatroom.RoomAgent) (chatroom.RoomAgent, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return v, err
+	}
+	defer tx.Rollback()
+	if err = checkIdle(ctx, tx, "t.agent_id", v.ID); err != nil {
+		return v, err
+	}
+	v, err = scanRoomAgent(tx.QueryRowContext(ctx, `UPDATE room_agents SET model_name=?,reasoning_effort=?,fast_mode=?,updated_at=? WHERE id=? AND room_id=? RETURNING `+roomAgentColumns, v.ModelName, v.ReasoningEffort, v.FastMode, chatTime(time.Now()), v.ID, v.RoomID))
+	if err != nil {
+		return v, err
+	}
+	return v, tx.Commit()
 }

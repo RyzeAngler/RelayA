@@ -74,7 +74,7 @@ func TestStudioRESTDeleteDuringLongSummaryDoesNotBlockOtherProjectAgentMessages(
 	}
 	posted := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
-		posted <- runtimeResponse(handler, "POST", "/rooms/"+otherRoom.ID+"/plans/draft", directDraftBody(t, otherRoom, otherAgent, "independent pending work"))
+		posted <- runtimeResponse(handler, "POST", "/rooms/"+otherRoom.ID+"/runs", directRunBody(t, otherRoom, otherAgent, "independent pending work"))
 	}()
 	select {
 	case response := <-posted:

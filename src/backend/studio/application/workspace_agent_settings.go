@@ -25,16 +25,14 @@ func (s *WorkspaceService) PatchRoomAgent(ctx context.Context, id string, patch 
 	if err != nil {
 		return agent, err
 	}
-	lock.RLock()
-	defer lock.RUnlock()
+	if err := lock.Acquire(ctx, 1); err != nil {
+		return agent, err
+	}
+	defer lock.Release(1)
 	err = s.turns.WithIdleAgents(ctx, []string{id}, func() error {
 		current, err := s.GetRoomAgent(ctx, id)
 		if err != nil {
 			return err
-		}
-		switch current.TurnStatus {
-		case "running", "stopping", "tui_attached":
-			return chatroom.ErrAgentBusy
 		}
 		if patch.ModelName != nil {
 			current.ModelName = strings.TrimSpace(*patch.ModelName)
@@ -48,10 +46,7 @@ func (s *WorkspaceService) PatchRoomAgent(ctx context.Context, id string, patch 
 		if err := s.validateRoomAgentSettings(ctx, current); err != nil {
 			return err
 		}
-		if err := s.UpdateRoomAgent(ctx, current); err != nil {
-			return err
-		}
-		agent, err = s.GetRoomAgent(ctx, id)
+		agent, err = s.UpdateMemberSettings(ctx, current)
 		return err
 	})
 	return agent, err

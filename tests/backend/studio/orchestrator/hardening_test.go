@@ -15,25 +15,17 @@ import (
 	"github.com/suxuan/suxuan/src/backend/studio/domain/agentruntime"
 	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
 	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/gitinspect"
+	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/sessionfiles"
 )
 
 type observedMessages struct {
 	application.MessageStore
-	updates     atomic.Int64
-	appendCalls int
-	failAppend  int
+	updates atomic.Int64
 }
 
 func (s *observedMessages) UpdateMessage(ctx context.Context, message chatroom.RoomMessage) (chatroom.RoomMessage, error) {
 	s.updates.Add(1)
 	return s.MessageStore.UpdateMessage(ctx, message)
-}
-func (s *observedMessages) AppendMessages(ctx context.Context, messages []chatroom.RoomMessage) ([]chatroom.RoomMessage, error) {
-	s.appendCalls += len(messages)
-	if s.failAppend > 0 && s.appendCalls >= s.failAppend {
-		return nil, errors.New("second agent queue unavailable")
-	}
-	return s.MessageStore.AppendMessages(ctx, messages)
 }
 
 type observedRooms struct {
@@ -45,17 +37,20 @@ func (s *observedRooms) UpdateRoomAgent(ctx context.Context, agent chatroom.Room
 	s.updates.Add(1)
 	return s.RoomStore.UpdateRoomAgent(ctx, agent)
 }
-func instrumentedOrchestrator(t *testing.T, f *fixture, messages application.MessageStore, rooms application.RoomStore, drivers ...*fakeDriver) *application.RoomOrchestrator {
+func instrumentedOrchestrator(t *testing.T, f *fixture, messages application.MessageStore, rooms application.RoomStore, drivers ...*fakeDriver) *application.RoomService {
 	t.Helper()
 	return orchestratorWithGit(t, f, messages, rooms, gitinspect.New(), drivers...)
 }
-func orchestratorWithGit(t *testing.T, f *fixture, messages application.MessageStore, rooms application.RoomStore, git application.GitInspector, drivers ...*fakeDriver) *application.RoomOrchestrator {
+func orchestratorWithGit(t *testing.T, f *fixture, messages application.MessageStore, rooms application.RoomStore, git application.GitInspector, drivers ...*fakeDriver) *application.RoomService {
+	return instrumentedService(t, f, f.runs, messages, rooms, git, drivers...)
+}
+func instrumentedService(t *testing.T, f *fixture, runs application.RunStore, messages application.MessageStore, rooms application.RoomStore, git application.GitInspector, drivers ...*fakeDriver) *application.RoomService {
 	t.Helper()
 	registry := fakeRegistry{drivers: map[agentruntime.AgentType]application.StudioDriver{}}
 	for _, driver := range drivers {
 		registry.drivers[driver.kind] = driver
 	}
-	o, err := application.NewRoomOrchestrator(application.RoomOrchestratorConfig{PlanContext: f.planContext,
+	o, err := application.NewRoomService(application.RoomServiceConfig{Context: f.turnContext, Runs: runs, Files: sessionfiles.Store{},
 		Projects: f.projects, Rooms: rooms, Messages: messages, Gate: f.gate,
 		Drivers: registry, Git: git, Events: f.events, Observer: observer{}, Clock: clock{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
@@ -128,6 +123,12 @@ func TestStreamingBatchesTextAndOnlyPersistsChangedNativeIdentity(t *testing.T) 
 		t.Fatalf("unbounded SSE token stream: %d", streams)
 	}
 }
+
+type failingRunStore struct{ application.RunStore }
+
+func (failingRunStore) CreateRunAtomic(context.Context, chatroom.RoomMessage, chatroom.Run) (chatroom.Run, bool, error) {
+	return chatroom.Run{}, false, errors.New("create run failed")
+}
 func TestPartialMultiAgentJobFailureDoesNotStartAnyWorker(t *testing.T) {
 	var calls atomic.Int64
 	makeDriver := func(kind agentruntime.AgentType) *fakeDriver {
@@ -138,8 +139,7 @@ func TestPartialMultiAgentJobFailureDoesNotStartAnyWorker(t *testing.T) {
 	}
 	a, b := makeDriver(agentruntime.Codex), makeDriver(agentruntime.Antigravity)
 	f := prepare(t, a, b)
-	messages := &observedMessages{MessageStore: f.messages, failAppend: 3}
-	o := instrumentedOrchestrator(t, f, messages, f.rooms, a, b)
+	o := instrumentedService(t, f, failingRunStore{f.runs}, f.messages, f.rooms, gitinspect.New(), a, b)
 	if _, err := o.PostMessage(t.Context(), f.room.ID, application.PostMessageRequest{ContentMarkdown: "atomic queue", MentionAll: true}); err == nil {
 		t.Fatal("second job failure hidden")
 	}
@@ -161,18 +161,16 @@ func TestPartialMultiAgentJobFailureDoesNotStartAnyWorker(t *testing.T) {
 }
 
 type terminalStoreGate struct {
-	application.MessageStore
+	application.RunStore
 	entered chan struct{}
 	release <-chan struct{}
 	once    sync.Once
 }
 
-func (s *terminalStoreGate) UpdateMessage(ctx context.Context, message chatroom.RoomMessage) (chatroom.RoomMessage, error) {
-	if message.Status != "streaming" {
-		s.once.Do(func() { close(s.entered) })
-		<-s.release
-	}
-	return s.MessageStore.UpdateMessage(ctx, message)
+func (s *terminalStoreGate) FinishTurn(ctx context.Context, id string, status chatroom.TurnStatus, reason string, refs []chatroom.DeliveryRef, message *chatroom.RoomMessage) ([]chatroom.Turn, error) {
+	s.once.Do(func() { close(s.entered) })
+	<-s.release
+	return s.RunStore.FinishTurn(ctx, id, status, reason, refs, message)
 }
 func TestRoomShutdownDeadlineStillJoinsTerminalStoreBeforeReturning(t *testing.T) {
 	driver := &fakeDriver{kind: agentruntime.Codex, run: func(_ context.Context, _ agentruntime.TurnRequest, emit func(agentruntime.NormalizedStreamEvent) error) error {
@@ -182,8 +180,8 @@ func TestRoomShutdownDeadlineStillJoinsTerminalStoreBeforeReturning(t *testing.T
 	release := make(chan struct{})
 	var once sync.Once
 	defer once.Do(func() { close(release) })
-	store := &terminalStoreGate{MessageStore: f.messages, entered: make(chan struct{}), release: release}
-	o := instrumentedOrchestrator(t, f, store, f.rooms, driver)
+	store := &terminalStoreGate{RunStore: f.runs, entered: make(chan struct{}), release: release}
+	o := instrumentedService(t, f, store, f.messages, f.rooms, gitinspect.New(), driver)
 	if _, err := o.PostMessage(t.Context(), f.room.ID, application.PostMessageRequest{ContentMarkdown: "finish", MentionAll: true}); err != nil {
 		t.Fatal(err)
 	}

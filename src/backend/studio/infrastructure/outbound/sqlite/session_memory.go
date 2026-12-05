@@ -16,12 +16,14 @@ import (
 
 	"github.com/suxuan/suxuan/src/backend/studio/application"
 	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
-	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/planfiles"
+	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/sessionfiles"
 )
 
-type MemoryRepository struct{ db *sql.DB }
+type MemoryRepository struct{ repositoryDB }
 
-func NewMemoryRepository(db *sql.DB) *MemoryRepository { return &MemoryRepository{db} }
+func NewMemoryRepository(db *sql.DB) *MemoryRepository {
+	return &MemoryRepository{repositoryDB{db: db, reader: db}}
+}
 
 type appendIntent struct {
 	request, timestamp, agent, digest string
@@ -31,7 +33,7 @@ type appendIntent struct {
 }
 
 func (r *MemoryRepository) intents(ctx context.Context, room, session string) ([]appendIntent, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT request_id,retry_ids,created_at,agent,digest,file_offset,byte_length,committed FROM studio_memory_appends WHERE room_id=? AND session_id=? ORDER BY file_offset`, room, session)
+	rows, err := r.reader.QueryContext(ctx, `SELECT request_id,retry_ids,created_at,agent,digest,file_offset,byte_length,committed FROM studio_memory_appends WHERE room_id=? AND session_id=? ORDER BY file_offset`, room, session)
 	if err != nil {
 		return nil, err
 	}
@@ -78,17 +80,17 @@ func (r *MemoryRepository) AppendMemory(ctx context.Context, root, room, session
 // The lock covers file validation, append intent, fsync and confirmation. A
 // second process can finish a durable append without receiving its body again.
 func (r *MemoryRepository) access(ctx context.Context, root, room, session, request string, entry application.MemoryEntry) (entries []application.MemoryEntry, out application.MemoryEntry, err error) {
-	unlock, err := (planfiles.Store{}).LockSession(root, session)
+	unlock, err := (sessionfiles.Store{}).LockSession(root, session)
 	if err != nil {
 		return nil, out, err
 	}
 	defer func() { err = errors.Join(err, unlock()) }()
-	dir, err := planfiles.OpenSessionDirectory(root, session, true)
+	dir, err := sessionfiles.OpenSessionDirectory(root, session, true)
 	if err != nil {
 		return nil, out, err
 	}
 	defer dir.Close()
-	file, err := planfiles.OpenMemoryFile(dir, true)
+	file, err := sessionfiles.OpenMemoryFile(dir, true)
 	if err != nil {
 		return nil, out, err
 	}

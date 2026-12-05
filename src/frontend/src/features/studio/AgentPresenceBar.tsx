@@ -27,9 +27,7 @@ export function AgentPresenceBar({
     ],
     () => studioApi.cancelRoom(roomID),
   );
-  const active = agents.some((agent) =>
-    ["running", "stopping"].includes(agent.turn_status),
-  );
+  const active = agents.some((agent) => agent.turn_status === "running");
   return (
     <>
       <div className="presence-bar surface">
@@ -66,11 +64,9 @@ export function AgentPresenceBar({
               >
                 {agent.turn_status === "running"
                   ? "回复中"
-                  : agent.turn_status === "stopping"
-                    ? "正在停止"
-                    : agent.turn_status === "error"
-                      ? "调用失败"
-                      : "就绪"}
+                  : agent.turn_status === "error"
+                    ? "调用失败"
+                    : "就绪"}
               </Badge>
             </button>
           ))}

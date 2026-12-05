@@ -18,7 +18,6 @@ CREATE TABLE rooms (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     title TEXT NOT NULL,
-    max_handoff_hops INTEGER NOT NULL DEFAULT 2,
     next_seq INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -46,8 +45,6 @@ CREATE TABLE room_agents (
     last_synced_seq INTEGER NOT NULL DEFAULT 0,
     last_cumulative_input_tokens INTEGER NOT NULL DEFAULT 0,
     last_cumulative_output_tokens INTEGER NOT NULL DEFAULT 0,
-    turn_status TEXT NOT NULL DEFAULT 'idle'
-        CHECK (turn_status IN ('idle', 'running', 'stopping', 'error', 'tui_attached')),
     active_pid INTEGER NOT NULL DEFAULT 0,
     context_limit_tokens INTEGER NOT NULL DEFAULT 0,
     last_context_tokens INTEGER NOT NULL DEFAULT 0,
@@ -63,7 +60,7 @@ CREATE TABLE agent_rollover_checkpoints (
     room_agent_id TEXT NOT NULL REFERENCES room_agents(id) ON DELETE CASCADE,
     previous_session_id TEXT NOT NULL,
     covered_through_seq INTEGER NOT NULL,
-    summary_markdown TEXT NOT NULL,
+    summary_file TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
 
@@ -97,10 +94,11 @@ CREATE TABLE room_messages (
     conflict_alert_json TEXT NOT NULL DEFAULT '',  -- 与并行 Agent 改到同一文件时的冲突提醒明细
     git_diff_stat TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'completed'
-        CHECK (status IN ('queued','streaming','completed','failed','cancelled')),
+        CHECK (status IN ('queued','streaming','completed','failed','cancelled','skipped')),
     created_at TEXT NOT NULL,
     reply_to_message_id TEXT NOT NULL DEFAULT '',
     request_digest TEXT NOT NULL DEFAULT '',
+    live_body_digest TEXT NOT NULL DEFAULT '',
     UNIQUE(room_id, seq)
 );
 
@@ -188,44 +186,70 @@ CREATE INDEX idx_usage_records_execution ON usage_records(execution_id COLLATE N
 CREATE INDEX idx_usage_cap_scope ON usage_capability_events(agent_type, project_id, room_agent_id, capability_kind);
 CREATE INDEX idx_usage_cap_record ON usage_capability_events(usage_record_id);
 
-CREATE TABLE studio_execution_plans (
-    id TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL,
-    plan_seq INTEGER NOT NULL,
-    room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
-    source_msg_id TEXT NOT NULL REFERENCES room_messages(id) ON DELETE CASCADE,
-    client_submission_id TEXT NOT NULL,
-    created_by_host INTEGER NOT NULL,
-    auto_confirm INTEGER NOT NULL,
-    summary TEXT NOT NULL DEFAULT '',
-    status TEXT NOT NULL CHECK (status IN ('draft','running','paused','completed','canceled')),
-    revision INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    UNIQUE(session_id, plan_seq),
-    UNIQUE(room_id, session_id, client_submission_id)
-);
-
-CREATE TABLE studio_plan_nodes (
-    plan_id TEXT NOT NULL REFERENCES studio_execution_plans(id) ON DELETE CASCADE,
-    node_id TEXT NOT NULL,
-    seq INTEGER NOT NULL,
-    title TEXT NOT NULL,
-    agent_id TEXT NOT NULL,
-    role TEXT NOT NULL,
-    task TEXT NOT NULL,
-    depends_on_json TEXT NOT NULL,
-    input_files_json TEXT NOT NULL,
-    output_file TEXT NOT NULL,
-    loop_policy_json TEXT NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('pending','ready','running','completed','failed','blocked','skipped')),
-    round INTEGER NOT NULL DEFAULT 0,
-    verdict TEXT NOT NULL DEFAULT '',
-    message_id TEXT NOT NULL DEFAULT '',
-    error_text TEXT NOT NULL DEFAULT '',
-    PRIMARY KEY (plan_id, node_id)
-);
-
-CREATE UNIQUE INDEX idx_studio_plan_artifact ON studio_plan_nodes(output_file COLLATE NOCASE);
-CREATE INDEX idx_studio_plan_nodes_state ON studio_plan_nodes(plan_id, status);
 CREATE UNIQUE INDEX idx_rooms_active_session ON rooms(active_session_id);
+
+CREATE TABLE runs (
+    id TEXT PRIMARY KEY,
+    room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL,
+    trigger_msg_id TEXT NOT NULL UNIQUE REFERENCES room_messages(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX idx_runs_room ON runs(room_id,session_id,created_at);
+CREATE TABLE turns (
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL,
+    agent_id TEXT NOT NULL,
+    submission_id TEXT NOT NULL DEFAULT '',
+    message_id TEXT NOT NULL UNIQUE REFERENCES room_messages(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    task TEXT NOT NULL,
+    input_files TEXT NOT NULL,
+    output_file TEXT NOT NULL,
+    delivery_mode TEXT NOT NULL,
+    outputs TEXT NOT NULL,
+    deliveries TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL CHECK (status IN ('pending','queued','running','completed','failed','cancelled','skipped')),
+    blocked_by TEXT NOT NULL DEFAULT '',
+    error_text TEXT NOT NULL DEFAULT '',
+    started_at INTEGER,
+    finished_at INTEGER,
+    UNIQUE(run_id,id),
+    UNIQUE(run_id,seq)
+);
+CREATE INDEX idx_turns_agent_run ON turns(agent_id,run_id);
+CREATE INDEX idx_turns_run_status ON turns(run_id,status);
+CREATE TABLE turn_edges (
+    run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    from_turn_id TEXT NOT NULL,
+    to_turn_id TEXT NOT NULL,
+    PRIMARY KEY(run_id,from_turn_id,to_turn_id),
+    FOREIGN KEY(run_id,from_turn_id) REFERENCES turns(run_id,id) ON DELETE CASCADE,
+    FOREIGN KEY(run_id,to_turn_id) REFERENCES turns(run_id,id) ON DELETE CASCADE,
+    CHECK(from_turn_id <> to_turn_id)
+);
+CREATE INDEX idx_edges_to ON turn_edges(run_id,to_turn_id);
+
+CREATE TABLE studio_member_directories (
+    room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    member_id TEXT PRIMARY KEY,
+    directory TEXT COLLATE NOCASE NOT NULL,
+    UNIQUE(room_id,directory)
+);
+
+
+CREATE TABLE studio_memory_appends (
+    room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    retry_ids TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    agent TEXT NOT NULL,
+    file_offset INTEGER NOT NULL,
+    byte_length INTEGER NOT NULL,
+    digest TEXT NOT NULL,
+    committed INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(session_id,request_id)
+);
+CREATE UNIQUE INDEX idx_memory_pending ON studio_memory_appends(session_id) WHERE committed=0;

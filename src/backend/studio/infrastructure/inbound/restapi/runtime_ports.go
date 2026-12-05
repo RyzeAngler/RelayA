@@ -41,8 +41,7 @@ type Runtime struct {
 	Interactions NativeInteractionService
 	Memory       SessionMemory
 	Releases     ReleaseChecker
-	Planning     PlanEditor
-	Scheduler    PlanExecution
+	Runs         RoomRuns
 	Catalog      AgentCatalog
 	Models       ModelCatalog
 	Terminals    TerminalSessions

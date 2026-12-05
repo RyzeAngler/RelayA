@@ -1797,7 +1797,7 @@ JSON 成功响应为 `{"code":0,"message":"OK","data":...}`；错误为 `{"code"
 | PATCH | `/projects/{id}` | 可选 `name`、`budget_limit_usd` | 更新后的 `Project` |
 | DELETE | `/projects/{id}` | 无 | `{id}` |
 | GET | `/projects/{id}/rooms` | 无 | `{rooms: RoomSummary[]}` |
-| POST | `/projects/{id}/rooms` | `{title?,max_handoff_hops?,agents?,host_agent_type?}`，默认上限 `2`。可选主持人按已选成员的类型指定，与初始成员一起保存。空名称待首条用户消息保存后自动生成 | `Room`，`201` |
+| POST | `/projects/{id}/rooms` | `{title?,agents?,host_agent_type?}`。可选主持人按已选成员的类型指定，与初始成员一起保存。空名称待首条用户消息保存后自动生成 | `Room`，`201` |
 | GET | `/rooms/{id}` | 无 | `{room: Room,agents: RoomAgent[]}` |
 | PATCH | `/rooms/{id}` | `{title}` | 更新后的 `Room` |
 | DELETE | `/rooms/{id}` | 无 | `{id}` |
@@ -1841,32 +1841,27 @@ JSON 成功响应为 `{"code":0,"message":"OK","data":...}`；错误为 `{"code"
 
 ### 16.3 消息、增量与会话交接
 
-工作台通过 `POST /rooms/{id}/plans/draft` 提交任务。传入房间当前的 `session_id`、与路径相同的 `room_id`、`encoded_text`、`always_use_host` 和 `client_submission_id`。例如，`@{member-id:成员名} 检查 README` 引用该房间的实际成员 ID。可附带 `mentions`，其中 `start` 与 `end` 使用 UTF-16 下标。相同提交标识和内容可安全重试，旧会话返回冲突。
-
-需要主持且当前没有可用默认主持人时，接口返回 HTTP `409` 和业务码 `10012`。客户端保留草稿，使用原提交标识和可选字段 `temporary_host_agent_id` 指定本次主持成员。Studio 进入规划时发送 `plan.planning` 事件，含 `room_id`、`session_id`、`client_submission_id` 和 `room_agent_id`，供输入框显示当前主持人。
+工作台通过 `POST /rooms/{id}/runs` 提交协作消息。请求体包含当前 `session_id`、`content_markdown` 和 `client_submission_id`。例如，`@{member-id:成员名} 检查 README` 引用房间中的成员。也可传 `agent_ids` 或 `mention_all` 指定接收者。用相同标识重试同一请求会得到原 Run，使用过期会话或用同一标识更改内容会返回冲突。
 
 | 操作 | 请求 | 返回 |
 | --- | --- | --- |
-| 设置主持人 | `PATCH /rooms/{id}/orchestration`，字段为 `host_agent_id`、`always_use_host`、`max_handoff_hops` | 房间 |
-| 读取当前会话计划 | `GET /rooms/{id}/plans` | `{plans: [...]} ` |
-| 编辑草案 | `PATCH /rooms/{id}/plans/{plan}`，传入 `revision` 和 `nodes` | 更新后的计划，过期版本返回 409 |
-| 确认或取消 | `POST /rooms/{id}/plans/{plan}/confirm` （带已审阅的 `revision`）或 `/cancel` | 当前计划 |
-| 处理暂停节点 | `POST /rooms/{id}/plans/{plan}/resume`，传入 `node_id`、`action`（`retry`、`skip` 或 `recheck`）、`note`，确认候选文件时提供 `paths` 数组 | 当前计划 |
-| 阅读产物 | `GET /rooms/{id}/plans/{plan}/nodes/{node}/artifact`，多文件可用查询参数 `path` 选择已登记的项目相对路径 | `{content: "..."}` |
+| 提交任务 | `POST /rooms/{id}/runs` | Run，含 `id`、`trigger_msg_id`、`turns`、`edges` |
+| 读取当前会话的运行记录 | `GET /rooms/{id}/runs` | `{runs: [...]}` |
+| 阅读产物 | `GET /rooms/{id}/runs/{run}/turns/{turn}/artifact`，可用查询参数 `path` 选择已交付文件 | `{content: "..."}` |
+| 设置主持人 | `PATCH /rooms/{id}/orchestration`，字段为 `host_agent_id`、`always_use_host` | 房间 |
 | 重置房间会话 | `POST /rooms/{id}/new-session`，传入当前 `session_id` | 绑定新会话的房间 |
 
 新会话的提交可带 `delivery_mode`（`auto`、`chat` 或 `files`）与 `outputs`。每个输出包含成员目录内的文件名 `path` 及 `format`（`stage-markdown`、`json` 或 `raw`）。成员按原生会话排队，不同成员可在同一项目中并行工作。
 
 | 会话文件与交互 | 请求 |
 | --- | --- |
-| 读取实际交接画布 | `GET /rooms/{id}/sessions/{session}/canvas` |
 | 读取、追加共享记忆 | `GET/POST /rooms/{id}/sessions/{session}/memory`。追加传 `request_id`、`content`，保存已完成成员回复时加 `source_message_id`。 |
 | 查看原生待处理请求 | `GET /rooms/{id}/native-interactions` |
 | 答复指定请求 | `POST /rooms/{id}/native-interactions/{interaction}/answer`，按请求类型传 `outcome` 或 `answers`。 |
 
-聊天界面通过 `plan.created`、`plan.node.updated`、`plan.paused` 和 `plan.completed` 等 SSE 事件跟踪计划。单成员直聊自动执行，其余计划等待确认。`POST /rooms/{id}/messages` 仅可追加没有接收者的记录，启用全局主持人时请使用计划入口。
+建图提交后，`run.created` 事件的 `run` 字段携带完整拓扑。随后 `turn.updated` 事件的 `turn` 字段携带轮次身份、状态、错误和起止时间。依赖边用 `from_turn_id`、`to_turn_id` 表示。失败或取消会将尚未开始的下游标为 `skipped`，`blocked_by` 指向引发跳过的轮次。重新连接时可读取会话的 Run 列表。
 
-消息查询返回 `seq > after_seq`，包含 `queued` 和 `streaming`。完成、失败或取消后，同一条消息取得新的提交序号。客户端按 ID 合并并按序号排序。服务重启后，无法继续的在途或排队任务会标为失败，可从聊天记录重新发送。
+消息查询返回 `seq > after_seq`，包含 `queued` 和 `streaming`。轮次结束或被上游阻断时，对应回复保留同一 ID 并取得新的提交序号。客户端按 ID 合并并按序号排序。服务重启后，已认领排队或正在执行的轮次标为失败，依赖它们的待执行轮次标为跳过。其余满足依赖的待执行轮次继续派发。
 
 停止请求在终态提交前被接受时，该轮记录为取消。若该轮已开始提交终态，`stop-turn` 返回 `409/10007`，不会假报取消成功；房间 `cancel` 仍会尝试停止其他成员，再报告提交冲突。关闭服务会等待已开始的终态写入，写入失败仍报告错误。
 
@@ -1879,7 +1874,7 @@ JSON 成功响应为 `{"code":0,"message":"OK","data":...}`；错误为 `{"code"
 | 模型 | 字段 |
 | --- | --- |
 | `Project` | `id,name,root_path,is_git_repo,git_branch,budget_limit_usd,created_at,updated_at` |
-| `Room` | `id,project_id,title,active_session_id,host_agent_id,host_provider_session_id,always_use_host,max_handoff_hops,next_seq,created_at,updated_at` |
+| `Room` | `id,project_id,title,active_session_id,host_agent_id,host_provider_session_id,always_use_host,next_seq,created_at,updated_at` |
 | `RoomSummary` | `Room` 字段加 `member_agent_types`。成员按 `display_order,id` 排序，同类成员保留重复项，空房间返回 `[]`。 |
 | `RoomAgent` | `id,room_id,agent_type,display_name,model_name,provider_session_id,native_storage_hint,active_checkpoint_id,last_synced_seq,last_cumulative_input_tokens,last_cumulative_output_tokens,turn_status,active_pid,context_limit_tokens,last_context_tokens,context_occupancy_status,last_error,updated_at` |
 | `RoomMessage` | `id,room_id,seq,sender_kind,sender_agent_id,reply_to_message_id?,content_markdown,trace_steps,touched_files,conflict_alert,git_diff_stat,status,created_at` |
@@ -1887,7 +1882,7 @@ JSON 成功响应为 `{"code":0,"message":"OK","data":...}`；错误为 `{"code"
 | `RolloverCheckpoint` | `id,room_agent_id,previous_session_id,covered_through_seq,summary_markdown,created_at` |
 | `GitDiff` | `is_git_repo:boolean,branch:string,diff:string,status?:string[],stat?:string,truncated?:boolean`；普通目录返回 `{ "is_git_repo": false, "branch": "", "diff": "" }` |
 
-`RoomAgent` 另含 `reasoning_effort`、`fast_mode`、`display_order`。`turn_status` 为 `idle/running/stopping/error`；消息 `status` 为 `queued/streaming/completed/failed/cancelled`。`context_occupancy_status` 为 `exact` 或 `unknown`，未知时不能拿累计 Token 推导占用率。`ConsensusItem.category` 为 `goal/decision/constraint/file_change`，修改时必须携带当前 `revision`。
+`RoomAgent` 另含 `reasoning_effort`、`fast_mode`、`display_order`。成员的 `turn_status` 从当前会话的轮次推导，取值为 `idle`、`running` 或 `error`。消息 `status` 为 `queued`、`streaming`、`completed`、`failed`、`cancelled` 或 `skipped`。`context_occupancy_status` 为 `exact` 或 `unknown`，未知时不能拿累计 Token 推导占用率。`ConsensusItem.category` 为 `goal/decision/constraint/file_change`，修改时必须携带当前 `revision`。
 
 `ws_path` 是本机 WebSocket 路径，连接时必须来自允许的 UI Origin，并在 30 秒内使用一次性票据。输入和输出使用二进制帧；发送 JSON `{type:"resize",cols,rows}` 改变尺寸，服务端以 `exited` 或 `error` 报告结果。原生终端要求当前安装支持共享 TUI 且成员已绑定 Session，执行中也可接入。各窗格有独立票据和连接，断开后执行继续。首次绑定前或驱动仅提供记录时，界面通过消息和 SSE 展示当前步骤。
 
@@ -1940,6 +1935,6 @@ OpenAI／Codex 和 DeepSeek 输入计数已经包含缓存命中，缓存不能�
 
 使用带 Bearer 的 fetch 流连接 `/events`；原生 `EventSource` 无法直接设置 Authorization。服务立即发送注释 heartbeat，之后每 15 秒保活。每个通知含 `id`、`event` 和 JSON `data`。
 
-通知对象包含 `id,type,project_id,room_id,room_agent_id?,message?,agent?,conflict?,stream_event?,service?,occurred_at`。已使用的类型包括 `message.created`、`message.updated`、`turn.queued`、`agent.updated`、`conflict.detected`、`telemetry.error`、`background_service.updated`；消费端也应能处理 `stream_reset`。
+通知对象包含 `id,type,project_id,room_id,session_id?,room_agent_id?,run?,turn?,message?,agent?,conflict?,stream_event?,service?,occurred_at`。`run.created` 携带新图，`turn.updated` 携带轮次。其他通知包括 `message.created`、`message.updated`、`agent.updated`、`conflict.detected`、`telemetry.error` 和 `background_service.updated`。消费端也应处理 `stream_reset`。
 
-Studio SSE 不提供持久事件历史或 `Last-Event-ID` 重放。断线、服务重启或 `stream_reset` 后，重新读取项目、房间、消息和服务快照；用消息 ID 合并，避免把通知当成唯一数据源。Studio 退出时会取消流和未完成请求。
+Studio SSE 不提供持久事件历史或 `Last-Event-ID` 重放。断线重连、服务重启或收到 `stream_reset` 时，重新读取项目、房间、Run、消息和服务快照。按 Run ID、Turn ID 和消息 ID 合并。Studio 退出时会取消流和未完成请求。

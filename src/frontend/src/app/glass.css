@@ -247,13 +247,11 @@
   flex-shrink: 0;
 }
 .v3-terminal-dot[data-phase="connected"],
-.v3-terminal-dot[data-phase="idle"],
-.v3-terminal-dot[data-phase="tui_attached"] {
+.v3-terminal-dot[data-phase="idle"] {
   background: #46bb80;
 }
 .v3-terminal-dot[data-phase="running"],
 .v3-terminal-dot[data-phase="opening"],
-.v3-terminal-dot[data-phase="stopping"],
 .v3-terminal-dot[data-phase="closing"] {
   background: #dab163;
 }

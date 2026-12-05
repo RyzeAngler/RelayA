@@ -14,6 +14,7 @@ const statusText: Record<RoomMessage["status"], string> = {
   streaming: "执行中",
   completed: "已完成",
   failed: "失败",
+  skipped: "已跳过",
   cancelled: "已停止",
 };
 const names: Record<string, string> = {

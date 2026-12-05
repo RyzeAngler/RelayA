@@ -35,11 +35,11 @@ async function checkFileSession(context, room, typeEditor, chatField) {
   await typeEditor(chatField, "生成订单文档和契约", false);
   await clickLabel("发送协作消息");
   await until(
-    "!!document.querySelector('[aria-label=协作画布]')",
-    "file session canvas",
+    "!!document.querySelector('[aria-label=运行依赖]')",
+    "file session dependency bar",
   );
-  const submission = api.requests.findLast((r) =>
-    r.route.endsWith("/plans/draft"),
+  const submission = api.requests.findLast(
+    (r) => r.method === "POST" && r.route.endsWith("/runs"),
   );
   assert.deepEqual(submission.body.outputs, [
     { path: "接口方案.md", format: "stage-markdown" },
@@ -50,46 +50,29 @@ async function checkFileSession(context, room, typeEditor, chatField) {
     "document.querySelector('.delivery-options label select')?.value === 'auto' && !document.querySelector('[aria-label=\"交付文件 1\"]')",
     "next turn starts with a clean delivery selection",
   );
-  const plan = api.studio.plans.find((p) => p.room_id === room.id);
-  const node = plan.nodes[0];
+  const run = api.studio.runs.find((p) => p.room_id === room.id);
+  const turn = run.turns[0];
   const prefix =
     "docs/.suxuan/" + room.active_session_id + "/" + member.agent_type + "/";
   const files = submission.body.outputs.map((o) => prefix + o.path);
-  api.studio.planArtifacts.set(
+  api.studio.artifacts.set(
     files[0],
     "# 接口方案\n\n## 交付内容\n\n保留订单编号。\n\n## 依据与验证\n\n已核对客户端。\n",
   );
   const json = '{\n  "schema": "orders-v2"\n}\n';
-  api.studio.planArtifacts.set(files[1], json);
-  // Simulate an autonomous delivery whose native turn ended with two candidates.
-  Object.assign(node, {
-    delivery_mode: "auto",
-    native_completed: true,
-    candidates: files,
-    status: "failed",
-    error_text: "请选择本轮要交付的文件。",
-    message_id: "fixture-file-turn",
+  api.studio.artifacts.set(files[1], json);
+  Object.assign(turn, {
+    status: "completed",
+    deliveries: files.map((path) => ({
+      path,
+      sha256: require("node:crypto")
+        .createHash("sha256")
+        .update(api.studio.artifacts.get(path))
+        .digest("hex"),
+      bytes: Buffer.byteLength(api.studio.artifacts.get(path)),
+    })),
   });
-  plan.status = "paused";
-  plan.revision++;
-  api.publishStudio("plan.updated", { room_id: room.id, plan });
-  await click("[data-open-dag]");
-  await until(
-    "document.querySelectorAll('.plan-canvas-content fieldset input[type=checkbox]').length===2",
-    "candidate files in the recovery panel",
-  );
-  await click(".plan-canvas-content fieldset label:nth-of-type(1) input");
-  await click(".plan-canvas-content fieldset label:nth-of-type(2) input");
-  await clickText("重新检查文件");
-  await until(
-    "document.querySelector('.dag-dock .badge')?.textContent==='已完成'",
-    "file recheck completed",
-  );
-  assert.deepEqual(
-    api.requests.findLast((r) => r.route.endsWith("/resume")).body.paths,
-    files,
-  );
-  await click('[data-plan-port="output"]');
+  api.publishStudio("turn.updated", { room_id: room.id, turn });
   await until(
     "document.querySelectorAll('[data-artifact-path]').length===2",
     "both published files visible",
@@ -99,9 +82,8 @@ async function checkFileSession(context, room, typeEditor, chatField) {
     `document.querySelector('.studio-artifact-body pre code')?.textContent === ${JSON.stringify(json)} && document.querySelector('.studio-artifact-body')?.closest('[role=dialog]')?.querySelector('h2')?.textContent === '订单契约.json'`,
     "open the named second file and preserve original JSON whitespace",
   );
-  await screenshot("session-canvas-second-attachment");
+  await screenshot("run-second-attachment");
   await clickLabel("关闭");
-  await click("[data-open-dag]");
   api.studio.interactions = [
     {
       room_id: room.id,
@@ -136,7 +118,7 @@ async function checkFileSession(context, room, typeEditor, chatField) {
   await screenshot("session-shared-memory");
   await clickLabel("关闭");
   passed(
-    "UUID session: specified Markdown and JSON, opened second attachment, confirmed both candidates without rerun, wrote shared memory and answered native approval (Electron/fixture)",
+    "UUID session: specified Markdown and JSON, opened second attachment, wrote shared memory and answered native approval (Electron/fixture)",
   );
 }
 module.exports = { checkFileSession };

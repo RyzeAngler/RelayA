@@ -8,11 +8,10 @@ const fixture = structuredClone(require("./fixtures.json"));
 const pendingTask = structuredClone(
   fixture.tasks.find((task) => task.status === "pending_acceptance"),
 );
-const output = path.resolve(
-  __dirname,
-  process.env.SUXUAN_UI_EVIDENCE_DIR ||
-    "../../../docs/assets/steps/2026-12-02-suxuan-rebrand-and-adapter-plugins/step-05/fixture-ui",
-);
+const output = process.env.SUXUAN_UI_EVIDENCE_DIR
+  ? path.resolve(__dirname, process.env.SUXUAN_UI_EVIDENCE_DIR)
+  : fs.mkdtempSync(path.join(os.tmpdir(), "suxuan-ui-evidence-"));
+console.log("UI evidence:", output);
 const checks = [];
 const errors = [];
 const captures = [];

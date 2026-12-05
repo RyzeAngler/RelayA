@@ -36,22 +36,17 @@ func (s *Server) createRoom(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Title         string                 `json:"title"`
 		HostAgentType agentruntime.AgentType `json:"host_agent_type"`
-		MaxHops       *int                   `json:"max_handoff_hops"`
 		Agents        []roomAgentInput       `json:"agents"`
 	}
 	if !s.decodeRuntimeInput(w, r, &input) {
 		return
-	}
-	hops := 2
-	if input.MaxHops != nil {
-		hops = *input.MaxHops
 	}
 	agents, hostID, err := initialRoomMembers(input.Agents, input.HostAgentType)
 	if err != nil {
 		s.runtimeError(w, err)
 		return
 	}
-	room, err := s.runtime.Workspace.CreateRoomWithAgents(r.Context(), chatroom.Room{ProjectID: r.PathValue("id"), Title: input.Title, HostAgentID: hostID, MaxHandoffHops: hops}, agents)
+	room, err := s.runtime.Workspace.CreateRoomWithAgents(r.Context(), chatroom.Room{ProjectID: r.PathValue("id"), Title: input.Title, HostAgentID: hostID}, agents)
 	s.created(w, room, err)
 }
 

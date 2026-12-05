@@ -19,6 +19,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import urllib.parse
 import uuid
 from pathlib import Path
 
@@ -75,7 +76,7 @@ result = {
     "project_type": ("plain" if args.plain else "git"),
     "case": args.case,
     "project": str(project),
-    "nodes": [],
+    "turns": [],
     "outcome": "failed",
 }
 started = time.monotonic()
@@ -143,6 +144,28 @@ def check(b, error):
         raise RuntimeError(error)
 
 
+
+def load_run(base, run_id):
+    return next(r for r in req(base + "/runs")["runs"] if r["id"] == run_id)
+
+
+def run_status(run):
+    statuses = {t["status"] for t in run["turns"]}
+    if statuses & {"queued", "pending", "running"}:
+        return "running"
+    if "failed" in statuses:
+        return "failed"
+    if "cancelled" in statuses:
+        return "cancelled"
+    return "completed"
+
+
+def native_completed(base, turn):
+    replies = req(base + "/messages")["messages"]
+    reply = next(m for m in replies if m["id"] == turn["message_id"])
+    return any(step["type"] == "completed" for step in reply.get("trace_steps", []))
+
+
 def perform():
     catalog = req("/agents/catalog")
     result["discovered"] = [
@@ -203,7 +226,6 @@ def perform():
             + "。把获得的全部票号逐行原样写入本轮指定文件的交付内容，依据与验证写你读取了哪些文件。仅使用本轮指定交付路径，遵循首轮阶段 Markdown 模板。聊天只回文件路径。"
         )
     change = {
-        "room_id": room["id"],
         "session_id": session,
         "client_submission_id": secrets.token_hex(8),
         "delivery_mode": "files",
@@ -217,13 +239,13 @@ def perform():
         ]
         change.update(
             temporary_host_agent_id=members["codex"]["id"],
-            encoded_text="请按以下顺序做精确五步文件接力，末步返回第一位相同的成员，各成员严格使用指定的文件名。主持人仅分工。\n"
+            content_markdown="请按以下顺序做精确五步文件接力，末步返回第一位相同的成员，各成员严格使用指定的文件名。主持人仅分工。\n"
             + "\n".join(rows),
         )
     else:
         item = members[order[0]]
         change.update(
-            encoded_text="@{"
+            content_markdown="@{"
             + item["id"]
             + ":"
             + item["display_name"]
@@ -232,30 +254,28 @@ def perform():
             outputs=[{"path": filenames[0], "format": "stage-markdown"}],
         )
     announce("submitting through Studio REST")
-    plan = req(base + "/plans/draft", "POST", change)
-    pid = plan["id"]
-    nodes = plan["nodes"]
-    check(len(nodes) == len(order), "incorrect draft node count")
+    run = req(base + "/runs", "POST", change)
+    pid = run["id"]
+    nodes = run["turns"]
+    check(len(nodes) == len(order), "incorrect turn count")
     expected = []
     for i, (node, kind) in enumerate(zip(nodes, order)):
         check(node["agent_id"] == members[kind]["id"], "incorrect chain member")
         check(
-            (node["depends_on"] or []) == ([nodes[i - 1]["id"]] if i else []),
-            "incorrect draft dependencies",
+            [edge["from_turn_id"] for edge in run["edges"] if edge["to_turn_id"] == node["id"]] == ([nodes[i - 1]["id"]] if i else []),
+            "incorrect turn dependencies",
         )
         path = f"docs/.suxuan/{session}/{members[kind]['artifact_dir']}/{filenames[i]}"
         check(node["output_file"] == path, "incorrect output filename")
         if i:
             check(expected[i - 1] in node["input_files"], "missing upstream path")
         expected.append(path)
-    if plan["status"] == "draft":
-        req(base + "/plans/" + pid + "/confirm", "POST", {"revision": plan["revision"]})
     prior = None
     known_session = None
     end = time.monotonic() + 480
     while time.monotonic() < end:
-        plan = next(p for p in req(base + "/plans")["plans"] if p["id"] == pid)
-        state = [n["status"] for n in plan["nodes"]]
+        run = load_run(base,pid)
+        state = [n["status"] for n in run["turns"]]
         if state != prior:
             announce(" / ".join(state))
             prior = state
@@ -263,22 +283,20 @@ def perform():
             known_session = next(
                 m for m in req(base)["agents"] if m["agent_type"] == "codex"
             )["provider_session_id"]
-        if plan["status"] in ("completed", "paused", "canceled", "failed") or all(
-            k == "completed" for k in state
-        ):
+        if run_status(run) != "running":
             break
         time.sleep(1)
-    for i, (n, kind) in enumerate(zip(plan["nodes"], order)):
+    for i, (n, kind) in enumerate(zip(run["turns"], order)):
         row = {
             "agent": kind,
             "status": n["status"],
-            "native_completed": bool(n.get("native_completed")),
+            "native_completed": bool(native_completed(base, n)),
             "error": safe(n.get("error_text", "")),
         }
-        result["nodes"].append(row)
+        result["turns"].append(row)
         if n["status"] != "completed":
             continue
-        check(n.get("native_completed"), "no native terminal receipt")
+        check(native_completed(base, n), "no native terminal receipt")
         (ref,) = n["deliveries"]
         path = project / ref["path"]
         raw = path.read_bytes()
@@ -293,7 +311,8 @@ def perform():
             "upstream ticket missing; actual read not proven",
         )
         check(not (path.stat().st_mode & 0o222), "published file writable")
-        returned = req(f"{base}/plans/{pid}/nodes/{n['id']}/artifact")["content"]
+        query = urllib.parse.urlencode({"path":ref["path"]})
+        returned = req(f"{base}/runs/{pid}/turns/{n['id']}/artifact?{query}")["content"]
         check(returned.encode() == raw, "artifact endpoint returned different bytes")
         row.update(
             {
@@ -304,8 +323,7 @@ def perform():
             }
         )
     folder = project / "docs" / ".suxuan" / session
-    dag = json.loads((folder / "dag.json").read_text())
-    result["edge_count"] = len(dag["edges"])
+    result["edge_count"] = len(run["edges"])
     check((folder / "memory.jsonl").is_file(), "missing shared memory journal")
     for path in [db, db.with_name(db.name + "-wal"), db.with_name(db.name + "-shm")]:
         if path.exists():
@@ -315,13 +333,13 @@ def perform():
             )
     result["sqlite_body_scan"] = "pass"
     check(
-        all(n["status"] == "completed" for n in plan["nodes"]),
+        all(n["status"] == "completed" for n in run["turns"]),
         "execution incomplete: "
-        + " ".join(r["error"] for r in result["nodes"] if r["error"]),
+        + " ".join(r["error"] for r in result["turns"] if r["error"]),
     )
     check(
-        {e["path"] for e in dag["edges"]} == set(expected[:-1]),
-        "incorrect verified file edges",
+        len(run["edges"]) == max(0, len(expected)-1),
+        "incorrect dependency edge count",
     )
     if args.case == "chain":
         current = next(m for m in req(base)["agents"] if m["agent_type"] == "codex")[
@@ -339,14 +357,13 @@ def perform():
         for kind in ["deepseek-harness", "antigravity", "claude"]:
             item = bound[kind]
             follow = req(
-                base + "/plans/draft",
+                base + "/runs",
                 "POST",
                 {
-                    "room_id": room["id"],
                     "session_id": session,
                     "client_submission_id": secrets.token_hex(8),
                     "delivery_mode": "chat",
-                    "encoded_text": "@{"
+                    "content_markdown": "@{"
                     + item["id"]
                     + ":"
                     + item["display_name"]
@@ -355,16 +372,14 @@ def perform():
             )
             deadline = time.monotonic() + 100
             while time.monotonic() < deadline:
-                follow = next(
-                    v for v in req(base + "/plans")["plans"] if v["id"] == follow["id"]
-                )
-                if follow["status"] in ("completed", "paused", "canceled", "failed"):
+                follow = load_run(base,follow["id"])
+                if run_status(follow) != "running":
                     break
                 time.sleep(0.5)
-            n = follow["nodes"][0]
+            n = follow["turns"][0]
             after = next(x for x in req(base)["agents"] if x["id"] == item["id"])
             success = (
-                n.get("native_completed")
+                native_completed(base, n)
                 and n["status"] == "completed"
                 and not n.get("deliveries")
                 and bool(item["provider_session_id"])
@@ -373,7 +388,7 @@ def perform():
             result["resumed"][kind] = {
                 "same_native": item["provider_session_id"]
                 == after["provider_session_id"],
-                "native_completed": bool(n.get("native_completed")),
+                "native_completed": bool(native_completed(base, n)),
                 "deliveries": len(n.get("deliveries", [])),
                 "status": n["status"],
                 "reason": safe(n.get("error_text", "")),
@@ -394,7 +409,6 @@ def perform():
 def run_fault(base, room, session, members):
     kind = args.case
     send = {
-        "room_id": room["id"],
         "session_id": session,
         "client_submission_id": secrets.token_hex(8),
     }
@@ -404,7 +418,7 @@ def run_fault(base, room, session, members):
     producer = "@{" + member["id"] + ":" + member["display_name"] + "}"
     if kind == "empty":
         send.update(
-            encoded_text=producer
+            content_markdown=producer
             + " 不需要生成任何文件。请仅运行一次 pwd 作为本轮操作，完成后请直接结束本轮，最终消息留空，不要输出确认或文字说明。",
             delivery_mode="chat",
         )
@@ -417,7 +431,7 @@ def run_fault(base, room, session, members):
             else "请用工具在终端等待二十秒再开始为本次示例制作交付材料"
         )
         send.update(
-            encoded_text="让 "
+            content_markdown="让 "
             + producer
             + " "
             + first
@@ -426,47 +440,46 @@ def run_fault(base, room, session, members):
             + " 读取前一位的交付文件",
             delivery_mode="files",
         )
-    p = req(base + "/plans/draft", "POST", send)
-    prefix = base + "/plans/" + p["id"]
-    if p["status"] == "draft":
-        req(prefix + "/confirm", "POST", {"revision": p["revision"]})
+    p = req(base + "/runs", "POST", send)
     canceled = False
     stop = time.monotonic() + 120
     while time.monotonic() < stop:
-        p = next(v for v in req(base + "/plans")["plans"] if v["id"] == p["id"])
-        if kind == "cancel" and not canceled and p["nodes"][0]["status"] == "running":
+        p = load_run(base,p["id"])
+        if kind == "cancel" and not canceled and p["turns"][0]["status"] == "running":
             actual = req(base)["agents"]
             if any(
                 m["agent_type"] == upstream and m.get("provider_session_id")
                 for m in actual
             ):
-                req(prefix + "/cancel", "POST", {})
+                req("/room-agents/" + member["id"] + "/stop-turn", "POST", {})
                 canceled = True
-        if p["status"] in ("completed", "paused", "canceled", "failed"):
+        if run_status(p) != "running":
             break
         time.sleep(0.2)
-    nodes = p["nodes"]
-    result["plan_status"]=p["status"]
-    result["downstream_dispatched"]=len(nodes)>1 and bool(nodes[1].get("message_id"))
+    nodes = p["turns"]
+    result["run_status"]=run_status(p)
+    result["downstream_dispatched"]=len(nodes)>1 and bool(nodes[1].get("started_at"))
     for n in nodes:
-        result["nodes"].append(
+        result["turns"].append(
             {
                 "status": n["status"],
-                "native_completed": n.get("native_completed", False),
+                "native_completed": native_completed(base, n),
                 "has_delivery": bool(n.get("deliveries")),
                 "reason": safe(n.get("error_text", "")),
             }
         )
-    folder = project / "docs" / ".suxuan" / session
-    dag = json.loads((folder / "dag.json").read_text())
-    result["edge_count"] = len(dag["edges"])
-    check(not dag["edges"], "downstream mistakenly received a file")
+    result["edge_count"] = len(p["edges"])
+    if kind != "empty":
+        check(p["edges"] == [{"from_turn_id": nodes[0]["id"], "to_turn_id": nodes[1]["id"]}], "unexpected dependency topology")
+        check(nodes[1]["status"] == "skipped" and nodes[1]["blocked_by"] == nodes[0]["id"], "downstream not skipped by its upstream")
+    else:
+        check(not p["edges"], "unexpected chat dependency")
     check(not any(n.get("deliveries") for n in nodes), "unexpected delivery")
     if kind == "cancel":
         check(
-            canceled and p["status"] == "canceled", "native cancel did not take effect"
+            canceled and run_status(p) == "cancelled", "native cancel did not take effect"
         )
-        check(not nodes[1].get("message_id"), "downstream started after cancel")
+        check(not nodes[1].get("started_at"), "downstream started after cancel")
         # cancel commits the schedule first. Verify that the active driver really
         # joined the native process before accepting this as a cancellation.
         deadline=time.monotonic()+35
@@ -489,8 +502,8 @@ def run_fault(base, room, session, members):
     elif kind == "missing":
         check(
             nodes[0]["status"] == "failed"
-            and nodes[0].get("native_completed")
-            and not nodes[1].get("message_id"),
+            and native_completed(base, nodes[0])
+            and not nodes[1].get("started_at"),
             "missing file did not block downstream after native completion",
         )
         check(
@@ -499,7 +512,7 @@ def run_fault(base, room, session, members):
         )
     else:
         check(
-            p["status"] == "completed" and nodes[0].get("native_completed"),
+            run_status(p) == "completed" and native_completed(base, nodes[0]),
             "zero-file chat did not complete",
         )
         logs = Path(env["CODEX_HOME"]) / "sessions"
@@ -524,9 +537,9 @@ def run_fault(base, room, session, members):
 def run_question(base,room,session,members):
     member=members["deepseek-harness"]
     result["upstream"]="deepseek-harness"
-    plan=req(base+"/plans/draft","POST",{
-        "room_id":room["id"],"session_id":session,"client_submission_id":secrets.token_hex(8),
-        "delivery_mode":"chat","encoded_text":"@{"+member["id"]+":"+member["display_name"]+"} 本轮是交互能力测试。请实际调用 ask_user_question 工具，只问“演示工单选择哪种颜色”，选项精确使用“蓝色”和“橙色”。不要预选，不要用普通聊天文本提问。收到工具回传的选择后原样回复颜色。请勿读写文件或执行命令。"
+    run=req(base+"/runs","POST",{
+        "session_id":session,"client_submission_id":secrets.token_hex(8),
+        "delivery_mode":"chat","content_markdown":"@{"+member["id"]+":"+member["display_name"]+"} 本轮是交互能力测试。请实际调用 ask_user_question 工具，只问“演示工单选择哪种颜色”，选项精确使用“蓝色”和“橙色”。不要预选，不要用普通聊天文本提问。收到工具回传的选择后原样回复颜色。请勿读写文件或执行命令。"
     })
     end=time.monotonic()+100
     answered=False
@@ -540,20 +553,20 @@ def run_question(base,room,session,members):
             answer={"answers":[{"id":question["id"],"selected":["橙色"]}]}
             req(base+"/native-interactions/"+reqitem["id"]+"/answer","POST",answer)
             answered=True
-        plan=next(v for v in req(base+"/plans")["plans"] if v["id"]==plan["id"])
-        if plan["status"] in ("completed","paused","failed","canceled"):
+        run=load_run(base,run["id"])
+        if run_status(run) != "running":
             break
         time.sleep(0.3)
     result["question_answered"]=answered
-    result["plan_status"]=plan["status"]
-    node=plan["nodes"][0]
-    result["nodes"]=[{"status":node["status"],"native_completed":bool(node.get("native_completed")),"has_delivery":bool(node.get("deliveries"))}]
+    result["run_status"]=run_status(run)
+    node=run["turns"][0]
+    result["turns"]=[{"status":node["status"],"native_completed":bool(native_completed(base, node)),"has_delivery":bool(node.get("deliveries"))}]
     messages=req(base+"/messages?after_seq=0")["messages"]
     reply=next((m for m in messages if m["id"]==node.get("message_id")),{})
     output=reply.get("content_markdown","").strip()
     result["selected_answer_observed"]=bool(ended_with_choice(output))
     result["pending_after_end"]=len(req(base+"/native-interactions"))
-    check(answered and result["selected_answer_observed"] and plan["status"]=="completed" and node.get("native_completed") and not result["pending_after_end"], "native question reply not confirmed in CLI output")
+    check(answered and result["selected_answer_observed"] and run_status(run)=="completed" and native_completed(base, node) and not result["pending_after_end"], "native question reply not confirmed in CLI output")
 
 
 def ended_with_choice(text):

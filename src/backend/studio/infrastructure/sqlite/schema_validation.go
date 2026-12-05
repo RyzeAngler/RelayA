@@ -27,21 +27,12 @@ func referenceSchema(ctx context.Context, ddl string) (_ map[string]string, err 
 	return expected, nil
 }
 
-var errSessionMigration = errors.New("studio file-session metadata migration required")
-
 func validateSchema(ctx context.Context, actual map[string]string) error {
-	expected, err := referenceSchema(ctx, schema+sessionFilesSchema)
+	expected, err := referenceSchema(ctx, schema)
 	if err != nil {
 		return err
 	}
 	if !maps.Equal(actual, expected) {
-		old, err := referenceSchema(ctx, schema)
-		if err != nil {
-			return err
-		}
-		if maps.Equal(actual, old) {
-			return errSessionMigration
-		}
 		return ErrIncompatibleSchema
 	}
 	return nil

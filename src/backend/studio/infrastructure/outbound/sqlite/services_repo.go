@@ -14,20 +14,20 @@ import (
 )
 
 // ServicesRepository consumes the independent studio.db connection.
-type ServicesRepository struct{ db *sql.DB }
+type ServicesRepository struct{ repositoryDB }
 
 func NewServicesRepository(db *sql.DB) (*ServicesRepository, error) {
 	if db == nil {
 		return nil, errors.New("studio services database is required")
 	}
-	return &ServicesRepository{db: db}, nil
+	return &ServicesRepository{repositoryDB: repositoryDB{db: db, reader: db}}, nil
 }
 
 const serviceColumns = `id, name, command, args_json, working_dir, port_hint,
 status, pid, pgid, started_at, last_error, updated_at`
 
 func (s *ServicesRepository) List(ctx context.Context) (_ []agentruntime.BackgroundService, err error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT "+serviceColumns+" FROM background_services ORDER BY name, id")
+	rows, err := s.reader.QueryContext(ctx, "SELECT "+serviceColumns+" FROM background_services ORDER BY name, id")
 	if err != nil {
 		return nil, fmt.Errorf("list background services: %w", err)
 	}
@@ -47,7 +47,7 @@ func (s *ServicesRepository) List(ctx context.Context) (_ []agentruntime.Backgro
 }
 
 func (s *ServicesRepository) Get(ctx context.Context, id string) (agentruntime.BackgroundService, error) {
-	value, err := scanService(s.db.QueryRowContext(ctx, "SELECT "+serviceColumns+" FROM background_services WHERE id = ?", id))
+	value, err := scanService(s.reader.QueryRowContext(ctx, "SELECT "+serviceColumns+" FROM background_services WHERE id = ?", id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return value, fmt.Errorf("%w: %s", agentruntime.ErrBackgroundServiceNotFound, id)
 	}

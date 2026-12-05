@@ -48,8 +48,7 @@ export function AgentContext({
     (id: string) => studioApi.stopAgent(roomID, id),
   );
   if (!agent) return <EmptyState title="选择协作智能体" />;
-  const running =
-    agent.turn_status === "running" || agent.turn_status === "stopping";
+  const running = agent.turn_status === "running";
   const exact =
     agent.context_occupancy_status === "exact" &&
     agent.context_limit_tokens > 0;

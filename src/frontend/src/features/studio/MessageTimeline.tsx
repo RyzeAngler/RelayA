@@ -1,19 +1,18 @@
-import { SessionCanvas } from "./SessionCanvas";
-import { fileSession } from "../../api/studioMemory";
+import { DependencyView } from "./DependencyView";
+import { TurnDeliveries } from "./TurnDeliveries";
 import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import type { RoomAgent, RoomMessage, StudioRoom } from "../../types/studio";
-import type { ExecutionPlan } from "../../types/studioPlans";
-import { PlanDock } from "./PlanDock";
+import type { Run } from "../../types/studioRuns";
 import { MessageCard } from "./MessageCard";
 export function MessageTimeline({
   messages,
   agents,
-  plans,
+  runs,
   room,
 }: {
   messages: RoomMessage[];
   agents: RoomAgent[];
-  plans: ExecutionPlan[];
+  runs: Run[];
   room: StudioRoom;
 }) {
   const panel = useRef<HTMLDivElement>(null);
@@ -23,9 +22,14 @@ export function MessageTimeline({
     () => new Map(messages.map((message) => [message.id, message])),
     [messages],
   );
-  const plansByMessage = useMemo(
-    () => new Map(plans.map((plan) => [plan.source_msg_id, plan])),
-    [plans],
+  const turnsByMessage = useMemo(
+    () =>
+      new Map(
+        runs.flatMap((run) =>
+          run.turns.map((turn) => [turn.message_id, turn] as const),
+        ),
+      ),
+    [runs],
   );
   const streamSignature = messages
     .map(
@@ -49,16 +53,7 @@ export function MessageTimeline({
   }, [syncViewport]);
   return (
     <>
-      {fileSession(room.active_session_id) ? (
-        <SessionCanvas
-          room={room}
-          plans={plans}
-          agents={agents}
-          messages={byID}
-        />
-      ) : (
-        <PlanDock plans={plans} agents={agents} messages={byID} />
-      )}
+      <DependencyView runs={runs} agents={agents} messages={byID} />
       <div
         className="timeline"
         ref={panel}
@@ -71,22 +66,20 @@ export function MessageTimeline({
         }}
       >
         {messages.map((message) => (
-          <MessageCard
-            key={message.id}
-            message={message}
-            agents={agents}
-            memoryRoom={fileSession(room.active_session_id) ? room : undefined}
-            retryRoom={
-              !plansByMessage.has(message.reply_to_message_id ?? "")
-                ? room
-                : undefined
-            }
-            original={
-              message.reply_to_message_id
-                ? byID.get(message.reply_to_message_id)
-                : undefined
-            }
-          />
+          <div key={message.id} id={`message-${message.id}`} tabIndex={-1}>
+            <MessageCard
+              message={message}
+              agents={agents}
+              turn={turnsByMessage.get(message.id)}
+              memoryRoom={room}
+            />
+            {turnsByMessage.get(message.id)?.deliveries?.length ? (
+              <TurnDeliveries
+                roomID={room.id}
+                turn={turnsByMessage.get(message.id)!}
+              />
+            ) : null}
+          </div>
         ))}
       </div>
     </>

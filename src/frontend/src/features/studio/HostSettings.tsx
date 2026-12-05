@@ -1,25 +1,25 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AgentIcon } from "./AgentIcon";
 import { formatErrorMessage } from "../../api/queries";
-import { studioPlans } from "../../api/studioPlans";
+import { studioRuns } from "../../api/studioRuns";
 import { studioQueries, useStudioMutation } from "../../api/studioQueries";
 import { Button } from "../../components/ui";
-import { planningAgentTypes, type RoomDetail } from "../../types/studio";
+import { hostAgentTypes, type RoomDetail } from "../../types/studio";
 
 export function HostSettings({ detail }: { detail: RoomDetail }) {
   const { room, agents } = detail;
   const catalog = useQuery(studioQueries.catalog());
-  const plannerTypes = planningAgentTypes(catalog.data?.agents);
+  const hostTypes = hostAgentTypes(catalog.data?.agents);
   const host = agents.find((agent) => agent.id === room.host_agent_id);
   const available = agents.filter(
     (agent) =>
-      plannerTypes.has(agent.agent_type) || agent.id === room.host_agent_id,
+      hostTypes.has(agent.agent_type) || agent.id === room.host_agent_id,
   );
   const client = useQueryClient();
   const change = useStudioMutation(
     [["studio", "rooms", room.project_id]],
     (id: string) =>
-      studioPlans.settings(room.id, {
+      studioRuns.settings(room.id, {
         host_agent_id: id,
         ...(!id && { always_use_host: false }),
       }),
@@ -48,7 +48,7 @@ export function HostSettings({ detail }: { detail: RoomDetail }) {
             <option
               key={agent.id}
               value={agent.id}
-              disabled={!plannerTypes.has(agent.agent_type)}
+              disabled={!hostTypes.has(agent.agent_type)}
             >
               {agent.display_name}
             </option>

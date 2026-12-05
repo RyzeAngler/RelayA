@@ -13,15 +13,37 @@ type TerminalTarget struct {
 	Submit  func(context.Context, string, string) error
 }
 
-func (o *RoomOrchestrator) terminalAttached(id string) bool { return o.terminals[id] > 0 }
+func (o *TurnRunner) terminalAttached(id string) bool { return o.terminals[id] > 0 }
 
 // Viewers only protect the room against deletion. A viewer never owns the turn gate.
-func (o *RoomOrchestrator) AcquireTerminal(ctx context.Context, id string) (TerminalTarget, func() error, error) {
+func (o *RoomService) AcquireTerminal(ctx context.Context, id string) (TerminalTarget, func() error, error) {
 	o.mu.Lock()
-	defer o.mu.Unlock()
+
 	if o.closed {
+		o.mu.Unlock()
 		return TerminalTarget{}, nil, errors.New("room orchestrator is shutting down")
 	}
+	if o.reserved[id] {
+		o.mu.Unlock()
+		return TerminalTarget{}, nil, chatroom.ErrAgentBusy
+	}
+	o.terminals[id]++
+	o.mu.Unlock()
+	release := func() error {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		o.terminals[id]--
+		if o.terminals[id] == 0 {
+			delete(o.terminals, id)
+		}
+		return nil
+	}
+	admitted := false
+	defer func() {
+		if !admitted {
+			release()
+		}
+	}()
 	agent, err := o.config.Rooms.GetRoomAgent(ctx, id)
 	if err != nil {
 		return TerminalTarget{}, nil, err
@@ -41,14 +63,6 @@ func (o *RoomOrchestrator) AcquireTerminal(ctx context.Context, id string) (Term
 		_, err := o.PostMessage(ctx, room.ID, PostMessageRequest{ClientSubmissionID: submissionID, ContentMarkdown: content, AgentIDs: []string{id}})
 		return err
 	}}
-	o.terminals[id]++
-	return target, func() error {
-		o.mu.Lock()
-		defer o.mu.Unlock()
-		o.terminals[id]--
-		if o.terminals[id] == 0 {
-			delete(o.terminals, id)
-		}
-		return nil
-	}, nil
+	admitted = true
+	return target, release, nil
 }

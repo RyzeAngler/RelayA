@@ -15,6 +15,7 @@ import (
 	"github.com/suxuan/suxuan/src/backend/studio/domain/agentruntime"
 	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
 	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/gitinspect"
+	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/sessionfiles"
 )
 
 func TestChatAndNativeTerminalDeliverExactBodyAcrossQueueAndRollover(t *testing.T) {
@@ -52,21 +53,28 @@ func TestChatAndNativeTerminalDeliverExactBodyAcrossQueueAndRollover(t *testing.
 			t.Fatalf("stored body = %q, want %q: %v", msg.ContentMarkdown, body, err)
 		}
 	}
-	check := func(body, session string) {
+	check := func(body, session, submissionID string) {
 		t.Helper()
 		req := nextReceiptRequest(t, requests)
-		if req.Prompt != body || req.ProviderSessionID != session {
+		matches := req.Prompt == body
+		if session == "" {
+			matches = hasInitialPrompt(req.Prompt, body)
+		}
+		if req.SubmissionID != submissionID {
+			t.Fatalf("native turn/start correlation lost: got %q", req.SubmissionID)
+		}
+		if !matches || req.ProviderSessionID != session {
 			t.Fatalf("provider received (%q, %q), want (%q, %q)", req.Prompt, req.ProviderSessionID, body, session)
 		}
 	}
 	const first = "  @0 is a literal reference\n\tsecond line\r\n "
 	const queued = "\n  保留 @别人、a@b.com 和缩进\n"
 	post(first, "first")
-	check(first, "")
+	check(first, "", "first")
 	post(queued, "queued")
 	post(queued, "queued")
 	close(release)
-	check(queued, "native-1")
+	check(queued, "native-1", "queued")
 	f.finished(t, 2)
 	awaitReceiptIdle(t, f.o, agentID)
 	target, closeViewer, err := f.o.AcquireTerminal(ctx, agentID)
@@ -80,7 +88,7 @@ func TestChatAndNativeTerminalDeliverExactBodyAcrossQueueAndRollover(t *testing.
 	if err := closeViewer(); err != nil {
 		t.Fatal(err)
 	}
-	check(terminal, "native-1")
+	check(terminal, "native-1", "terminal")
 	f.finished(t, 3)
 	awaitReceiptIdle(t, f.o, agentID)
 	service, err := application.NewSessionRolloverService(f.rollover, f.projects, f.consensus, receiptSummary{}, f.gate)
@@ -92,7 +100,7 @@ func TestChatAndNativeTerminalDeliverExactBodyAcrossQueueAndRollover(t *testing.
 		t.Fatalf("checkpoint = %+v, err = %v", rollover.Checkpoint, err)
 	}
 	post("新会话", "new")
-	check("新会话", "")
+	check("新会话", "", "new")
 	for _, message := range receiptAgentMessages(f.finished(t, 4)) {
 		if message.Status != "completed" {
 			t.Fatalf("incomplete reply: %+v", message)
@@ -154,7 +162,7 @@ func TestContextReceiptFailedAndCancelledTurnsDoNotAcknowledgeConsensus(t *testi
 				t.Fatal(err)
 			}
 			request := nextReceiptRequest(t, requests)
-			if request.Prompt != "first" || request.ProviderSessionID != "native-retry" {
+			if !hasInitialPrompt(request.Prompt, "first") || request.ProviderSessionID != "native-retry" {
 				t.Fatalf("retry changed user input or native identity: %+v", request)
 			}
 			assertNoReceipt(t, receiptAgentMessages(f.finished(t, 2))[1])
@@ -185,7 +193,7 @@ func TestContextReceiptFinalGitFailureDoesNotAcknowledgeCompletedProvider(t *tes
 		return emitAll(emit, agentruntime.NormalizedStreamEvent{Type: agentruntime.SessionStarted, ProviderSessionID: "native-git-failure"}, agentruntime.NormalizedStreamEvent{Type: agentruntime.Completed})
 	}}
 	f := prepare(t, driver)
-	o := receiptOrchestrator(t, f, driver, func(config *application.RoomOrchestratorConfig) {
+	o := receiptOrchestrator(t, f, driver, func(config *application.RoomServiceConfig) {
 		config.Git = &failReceiptFinalGit{GitInspector: gitinspect.New()}
 	}, "")
 	if _, err := o.PostMessage(context.Background(), f.room.ID, application.PostMessageRequest{ContentMarkdown: "snapshot failure", MentionAll: true}); err != nil {
@@ -207,7 +215,7 @@ func TestContextReceiptCancellationDuringFinalSnapshotDoesNotAcknowledgeConsensu
 	f := prepare(t, driver)
 	started, release := make(chan struct{}), make(chan struct{})
 	defer close(release)
-	o := receiptOrchestrator(t, f, driver, func(config *application.RoomOrchestratorConfig) {
+	o := receiptOrchestrator(t, f, driver, func(config *application.RoomServiceConfig) {
 		config.Git = &gateReceiptFinalGit{GitInspector: gitinspect.New(), started: started, release: release}
 	}, "")
 	if _, err := o.PostMessage(context.Background(), f.room.ID, application.PostMessageRequest{ContentMarkdown: "cancel final snapshot", MentionAll: true}); err != nil {
@@ -231,11 +239,11 @@ func TestContextReceiptCancellationDuringFinalSnapshotDoesNotAcknowledgeConsensu
 	}
 }
 
-func receiptOrchestrator(t *testing.T, f *fixture, driver *fakeDriver, configure func(*application.RoomOrchestratorConfig), expectedFault string) *application.RoomOrchestrator {
+func receiptOrchestrator(t *testing.T, f *fixture, driver *fakeDriver, configure func(*application.RoomServiceConfig), expectedFault string) *application.RoomService {
 	t.Helper()
-	config := application.RoomOrchestratorConfig{PlanContext: f.planContext, Projects: f.projects, Rooms: f.rooms, Messages: f.messages, Gate: f.gate, Drivers: fakeRegistry{drivers: map[agentruntime.AgentType]application.StudioDriver{driver.kind: driver}}, Git: gitinspect.New(), Events: f.events, Observer: observer{}, Clock: clock{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	config := application.RoomServiceConfig{Context: f.turnContext, Runs: f.runs, Files: sessionfiles.Store{}, Projects: f.projects, Rooms: f.rooms, Messages: f.messages, Gate: f.gate, Drivers: fakeRegistry{drivers: map[agentruntime.AgentType]application.StudioDriver{driver.kind: driver}}, Git: gitinspect.New(), Events: f.events, Observer: observer{}, Clock: clock{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	configure(&config)
-	o, err := application.NewRoomOrchestrator(config)
+	o, err := application.NewRoomService(config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +271,7 @@ func nextReceiptRequest(t *testing.T, requests <-chan agentruntime.TurnRequest) 
 	}
 }
 
-func awaitReceiptIdle(t *testing.T, o *application.RoomOrchestrator, id string) {
+func awaitReceiptIdle(t *testing.T, o *application.RoomService, id string) {
 	t.Helper()
 	eventually(t, func() bool {
 		return o.WithIdleAgents(context.Background(), []string{id}, func() error { return nil }) == nil
@@ -324,4 +332,9 @@ func (g *gateReceiptFinalGit) Snapshot(ctx context.Context, root string) (chatro
 		}
 	}
 	return g.GitInspector.Snapshot(ctx, root)
+}
+
+// A new native session receives the file protocol before the exact user body.
+func hasInitialPrompt(prompt, body string) bool {
+	return strings.Contains(prompt, "本次会话你的交付目录是 ") && strings.HasSuffix(prompt, strings.TrimSpace(chatroom.StageDeliveryTemplate)+"\n\n"+body)
 }

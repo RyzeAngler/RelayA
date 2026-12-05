@@ -1,13 +1,11 @@
 import { SaveMessageMemory } from "./SharedMemory";
 import { memo } from "react";
-import { displayMentions, encodeMention } from "./composerModel";
+import { displayMentions } from "./composerModel";
 import { AgentIcon } from "./AgentIcon";
+import type { Turn } from "../../types/studioRuns";
+import { turnLabels } from "./runGraph";
 import { MessageContent } from "./MessageContent";
-import { useStudioMutation } from "../../api/studioQueries";
-import { formatErrorMessage } from "../../api/queries";
-import { submitPlanDraft } from "./submitPlanDraft";
 import { AlertTriangle } from "lucide-react";
-import { Button } from "../../components/ui";
 import { formatRelativeTime } from "../../lib/format";
 import {
   type RoomAgent,
@@ -17,32 +15,16 @@ import {
 
 export const MessageCard = memo(function MessageCard({
   message,
-  original,
-  retryRoom,
+  turn,
   memoryRoom,
   agents,
 }: {
   message: RoomMessage;
-  original?: RoomMessage;
-  retryRoom?: StudioRoom;
+  turn?: Turn;
   memoryRoom?: StudioRoom;
   agents: RoomAgent[];
 }) {
   const agent = agents.find((value) => value.id === message.sender_agent_id);
-  const retry = useStudioMutation(
-    [
-      ["studio", "plans", message.room_id],
-      ["studio", "messages", message.room_id],
-    ],
-    () => {
-      if (!original || !agent || !retryRoom)
-        throw new Error("找不到原指令或接收成员");
-      return submitPlanDraft(
-        retryRoom,
-        encodeMention(agent) + " " + original.content_markdown,
-      );
-    },
-  );
   const senderLabel =
     message.sender_kind === "user"
       ? "我"
@@ -97,9 +79,18 @@ export const MessageCard = memo(function MessageCard({
           message.content_markdown && (
             <SaveMessageMemory room={memoryRoom} message={message} />
           )}
+        {turn &&
+          !message.content_markdown &&
+          !message.body_unavailable &&
+          turn.status !== "running" && (
+            <p className="muted">
+              {turnLabels[turn.status]}
+              {turn.error_text && " · " + turn.error_text}
+            </p>
+          )}
         {message.body_unavailable && (
           <p className="muted">
-            会话正文仅在运行时展示。已交付的文件可在协作画布中打开。
+            会话正文仅在运行时展示。已交付的文件可在本条消息下方打开。
           </p>
         )}
         {message.status === "streaming" && !message.content_markdown && (
@@ -122,26 +113,6 @@ export const MessageCard = memo(function MessageCard({
               </ul>
             </div>
           </div>
-        )}
-        {retryRoom &&
-          agent &&
-          original &&
-          (message.status === "failed" || message.status === "cancelled") && (
-            <Button
-              variant="ghost"
-              busy={retry.isPending}
-              disabled={retry.isSuccess}
-              onClick={() => retry.mutate()}
-            >
-              {retry.isSuccess
-                ? "已重新提交"
-                : "将原指令重发给 " + agent.display_name}
-            </Button>
-          )}
-        {retry.isError && (
-          <p role="alert" className="error-message">
-            {formatErrorMessage(retry.error)}
-          </p>
         )}
       </div>
     </article>

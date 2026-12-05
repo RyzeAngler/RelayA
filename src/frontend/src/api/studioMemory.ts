@@ -6,8 +6,6 @@ export interface MemoryEntry {
   agent: string;
   content: string;
 }
-export const fileSession = (id: string) =>
-  /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id);
 export const memoryKey = (room: StudioRoom) =>
   ["studio", "memory", room.id, room.active_session_id] as const;
 const memoryPath = (room: StudioRoom) =>

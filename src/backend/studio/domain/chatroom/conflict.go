@@ -79,7 +79,8 @@ func (p HandoffPolicy) Validate(hops int, explicit bool) error {
 type RoomEvent struct {
 	SessionID          string                              `json:"session_id,omitempty"`
 	ClientSubmissionID string                              `json:"client_submission_id,omitempty"`
-	Plan               *ExecutionPlan                      `json:"plan,omitempty"`
+	Run                *Run                                `json:"run,omitempty"`
+	Turn               *Turn                               `json:"turn,omitempty"`
 	ID                 string                              `json:"id"`
 	Type               string                              `json:"type"`
 	RoomID             string                              `json:"room_id"`

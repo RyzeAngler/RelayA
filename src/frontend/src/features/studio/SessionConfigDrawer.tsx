@@ -1,5 +1,4 @@
 import { SharedMemory } from "./SharedMemory";
-import { fileSession } from "../../api/studioMemory";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatErrorMessage } from "../../api/queries";
@@ -49,12 +48,7 @@ export function SessionConfigDrawer({
       onClose={close}
     >
       <div id="configBody">
-        {fileSession(detail.room.active_session_id) && (
-          <SharedMemory
-            key={detail.room.active_session_id}
-            room={detail.room}
-          />
-        )}
+        <SharedMemory key={detail.room.active_session_id} room={detail.room} />
         {detail.agents.map((agent) => (
           <MemberSettings
             key={agent.id}
@@ -150,9 +144,7 @@ function MemberSettings({
     () => studioApi.removeAgent(agent.room_id, agent.id),
   );
   const busy =
-    ["running", "stopping", "tui_attached"].includes(agent.turn_status) ||
-    remove.isPending ||
-    save.isPending;
+    agent.turn_status === "running" || remove.isPending || save.isPending;
   const settings: RoomAgentSettings = {
     model_name: agent.model_name,
     reasoning_effort: agent.reasoning_effort ?? "",

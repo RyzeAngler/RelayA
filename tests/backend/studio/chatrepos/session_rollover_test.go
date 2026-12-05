@@ -98,7 +98,7 @@ func TestNewSessionFreezes100AndPreservesConcurrent101And102(t *testing.T) {
 	must(t, err)
 	_, err = f.consensus.SaveConsensus(t.Context(), chatroom.ConsensusItem{ProjectID: f.project.ID, Category: "goal", Title: "other", Content: "SKIP_UNPINNED"})
 	must(t, err)
-	composer, err := application.NewPlanContextComposer(f.consensus, f.rollovers)
+	composer, err := application.NewTurnContextComposer(f.consensus, f.rollovers)
 	must(t, err)
 	prompt, err := composer.Compose(t.Context(), f.project.ID, result.result.Agent)
 	must(t, err)
@@ -107,12 +107,12 @@ func TestNewSessionFreezes100AndPreservesConcurrent101And102(t *testing.T) {
 	}
 	for _, required := range []string{checkpoint.SummaryFile, "PINNED_GUIDANCE"} {
 		if !strings.Contains(prompt, required) {
-			t.Fatalf("missing %s in plan context %q", required, prompt)
+			t.Fatalf("missing %s in turn context %q", required, prompt)
 		}
 	}
 	for _, excluded := range []string{"HANDOFF_THROUGH_100", "NEW_101", "NEW_102", "history-001", "history-100", "SKIP_UNPINNED"} {
 		if strings.Contains(prompt, excluded) {
-			t.Fatalf("unexpected %s in plan context %q", excluded, prompt)
+			t.Fatalf("unexpected %s in turn context %q", excluded, prompt)
 		}
 	}
 
@@ -178,7 +178,7 @@ func TestRolloverCASRejectsChangedAgentAndInsertionFailureRollsBack(t *testing.T
 	snapshot, err = f.rollovers.SnapshotRollover(t.Context(), f.agent.ID)
 	must(t, err)
 	checkpoint.PreviousSessionID = snapshot.Agent.ProviderSessionID
-	_, err = f.db.Exec(`INSERT INTO agent_rollover_checkpoints(id,room_agent_id,previous_session_id,covered_through_seq,summary_markdown,created_at) VALUES(?,?,?,?,?,?)`, checkpoint.ID, f.agent.ID, "archived", 1, "existing", time.Now().UTC().Format(time.RFC3339Nano))
+	_, err = f.db.Exec(`INSERT INTO agent_rollover_checkpoints(id,room_agent_id,previous_session_id,covered_through_seq,summary_file,created_at) VALUES(?,?,?,?,?,?)`, checkpoint.ID, f.agent.ID, "archived", 1, "existing", time.Now().UTC().Format(time.RFC3339Nano))
 	must(t, err)
 	err = f.rollovers.CommitRollover(t.Context(), snapshot, checkpoint)
 	if !errors.Is(err, chatroom.ErrConflict) {

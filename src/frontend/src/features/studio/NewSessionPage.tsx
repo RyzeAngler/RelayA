@@ -7,7 +7,7 @@ import { Loading, QueryError } from "../../components/ui";
 import { useStudioWorkspace } from "../../state/studioWorkspace";
 import {
   supportsStudio,
-  planningAgentTypes,
+  hostAgentTypes,
   type AgentCatalogEntry,
   type RoomAgentInput,
   type StudioProject,
@@ -34,11 +34,9 @@ export function NewSessionPage({
     (member) => !availableTypes.has(member.agent_type),
   );
   const selectedTypes = new Set(members.map((member) => member.agent_type));
-  const plannerTypes = planningAgentTypes(candidates);
-  const planners = members.filter((member) =>
-    plannerTypes.has(member.agent_type),
-  );
-  const host = members.length > 1 ? planners[0] : undefined;
+  const hostTypes = hostAgentTypes(candidates);
+  const hosts = members.filter((member) => hostTypes.has(member.agent_type));
+  const host = members.length > 1 ? hosts[0] : undefined;
   const currentRoom = useStudioWorkspace((state) => state.roomID);
   const client = useQueryClient();
   const create = useMutation({

@@ -24,19 +24,18 @@ func (e Event) Clone() Event {
 		}
 		e.Service = &v
 	}
-	if e.Plan != nil {
-		plan := *e.Plan
-		plan.Nodes = slices.Clone(e.Plan.Nodes)
-		for index := range plan.Nodes {
-			node := &plan.Nodes[index]
-			node.DependsOn = slices.Clone(node.DependsOn)
-			node.InputFiles = slices.Clone(node.InputFiles)
-			if node.OnNeedsFix != nil {
-				policy := *node.OnNeedsFix
-				node.OnNeedsFix = &policy
-			}
+	if e.Run != nil {
+		run := *e.Run
+		run.Turns = slices.Clone(run.Turns)
+		for i := range run.Turns {
+			run.Turns[i] = cloneTurn(run.Turns[i])
 		}
-		e.Plan = &plan
+		run.Edges = slices.Clone(run.Edges)
+		e.Run = &run
+	}
+	if e.Turn != nil {
+		turn := cloneTurn(*e.Turn)
+		e.Turn = &turn
 	}
 	if e.Agent != nil {
 		v := *e.Agent
@@ -73,4 +72,19 @@ func cloneConflict(value *chatroom.FileConflictAlert) *chatroom.FileConflictAler
 	v.MessageIDs = append([]string{}, v.MessageIDs...)
 	v.RoomAgentIDs = append([]string{}, v.RoomAgentIDs...)
 	return &v
+}
+
+func cloneTurn(turn chatroom.Turn) chatroom.Turn {
+	turn.InputFiles = slices.Clone(turn.InputFiles)
+	turn.Outputs = slices.Clone(turn.Outputs)
+	turn.Deliveries = slices.Clone(turn.Deliveries)
+	if turn.StartedAt != nil {
+		v := *turn.StartedAt
+		turn.StartedAt = &v
+	}
+	if turn.FinishedAt != nil {
+		v := *turn.FinishedAt
+		turn.FinishedAt = &v
+	}
+	return turn
 }

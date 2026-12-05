@@ -90,128 +90,8 @@
   font-size: 12px;
   cursor: pointer;
 }
-.dag-arrow,
-.dag-step-status {
-  color: var(--text-muted);
-}
-.dag-step-status {
-  font-size: 10px;
-}
-.plan-disclosure {
-  display: contents;
-}
-.dag-bar {
-  flex-wrap: nowrap;
-}
-.dag-chain {
-  min-width: 0;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-}
-.dag-chain > *,
-.dag-bar > .chip-btn {
-  flex-shrink: 0;
-}
-.plan-bar-actions {
-  display: flex;
-  align-items: center;
-  flex-shrink: 0;
-  gap: 4px;
-  margin-left: auto;
-}
-.dag-bar:has([role="alert"]) {
-  flex-wrap: wrap;
-}
-.plan-bar-actions:has([role="alert"]) {
-  flex-wrap: wrap;
-  max-width: 100%;
-}
-.dag-bar [data-open-dag][aria-expanded="true"] svg {
-  transform: rotate(180deg);
-}
-.plan-canvas-panel {
-  flex: 0 1 50%;
-  min-height: 0;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  background: var(--bg-frame);
-  transition: flex-basis 180ms ease-out;
-}
-.plan-canvas-panel[data-starting-style],
-.plan-canvas-panel[data-ending-style] {
-  flex-basis: 0%;
-}
-.chat-col:has(.plan-canvas-panel) .timeline {
-  min-height: min(20%, 5rem);
-}
 .chat-col > .timeline {
-  /* MessageTimeline owns the scroll position across changes to the canvas height. */
   overflow-anchor: none;
-}
-.plan-canvas-content {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  border-bottom: 1px solid var(--border-hairline);
-}
-.plan-canvas-content > .plan-graph {
-  flex: 1;
-  min-height: 0;
-  border: 0;
-  border-radius: 0;
-}
-.plan-canvas-content .dag-canvas {
-  min-height: 0;
-  overscroll-behavior: contain;
-}
-.dag-connector {
-  width: 36px;
-  flex-shrink: 0;
-  padding-top: 36px;
-  text-align: center;
-  color: var(--text-muted);
-}
-.dag-member-row {
-  padding: 10px 12px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.dag-member-row .plan-task-member {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-weight: 600;
-  font-size: 12px;
-}
-.dag-task-title {
-  padding: 0 12px 10px;
-  font-weight: 500;
-  font-size: 12px;
-}
-.dag-task-title > .mono {
-  margin-right: 4px;
-  color: var(--text-muted);
-}
-.dag-node .dag-sec-content {
-  overflow-wrap: anywhere;
-}
-.dag-node .dag-sec-content:not([hidden]) {
-  display: grid;
-  gap: 6px;
-}
-.plan-graph .dag-node {
-  width: 100%;
-}
-.plan-artifact-preview .studio-artifact-body {
-  overflow: auto;
-  padding: 14px;
-  min-height: 0;
 }
 @media (max-width: 500px) {
   .studio-session-layout .chat-col {
@@ -244,12 +124,6 @@
 .studio-session-layout .run-col {
   width: 37cqw;
 }
-.dag-member-row .badge,
-.dag-chain .badge {
-  line-height: 1.45;
-  font-variant-numeric: normal;
-}
-
 .delivery-options {
   display: flex;
   align-items: center;

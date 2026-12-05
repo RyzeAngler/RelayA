@@ -11,13 +11,13 @@ export function SessionChat({ detail }: { detail: RoomDetail }) {
   const messages = useQuery(
     studioQueries.messages(roomID, detail.room.active_session_id),
   );
-  const plans = useQuery(
-    studioQueries.plans(roomID, detail.room.active_session_id),
+  const runs = useQuery(
+    studioQueries.runs(roomID, detail.room.active_session_id),
   );
   return (
     <section className="chat-col" aria-label="会话对话">
-      {plans.isError && (
-        <QueryError error={plans.error} retry={() => void plans.refetch()} />
+      {runs.isError && (
+        <QueryError error={runs.error} retry={() => void runs.refetch()} />
       )}
       {messages.isError ? (
         <QueryError
@@ -32,7 +32,7 @@ export function SessionChat({ detail }: { detail: RoomDetail }) {
           messages={messages.data.messages ?? []}
           agents={detail.agents}
           room={detail.room}
-          plans={plans.data?.plans ?? []}
+          runs={runs.data?.runs ?? []}
         />
       )}
       <NativeInteractions room={roomID} agents={detail.agents} />

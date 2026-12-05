@@ -17,9 +17,9 @@ func TestContextCommitRejectsCancellationWhileTerminalSQLiteWriteIsPending(t *te
 	var calls atomic.Int32
 	driver := completedCommitDriver(&calls)
 	f := prepare(t, driver)
-	store := &gatedTerminalStore{MessageStore: f.messages, entered: make(chan struct{}), release: make(chan struct{})}
+	store := &gatedTerminalStore{RunStore: f.runs, entered: make(chan struct{}), release: make(chan struct{})}
 	defer close(store.release)
-	o := receiptOrchestrator(t, f, driver, func(config *application.RoomOrchestratorConfig) { config.Messages = store }, "")
+	o := receiptOrchestrator(t, f, driver, func(config *application.RoomServiceConfig) { config.Runs = store }, "")
 	first, err := o.PostMessage(t.Context(), f.room.ID, application.PostMessageRequest{ContentMarkdown: "terminal write pending", MentionAll: true})
 	if err != nil {
 		t.Fatal(err)
@@ -56,9 +56,9 @@ func TestContextCommitSQLiteWriteFailureRemainsVisibleAfterCancellationIsRejecte
 	var calls atomic.Int32
 	driver := completedCommitDriver(&calls)
 	f := prepare(t, driver)
-	store := &gatedTerminalStore{MessageStore: f.messages, entered: make(chan struct{}), release: make(chan struct{}), failure: errors.New("fixture terminal write failed")}
+	store := &gatedTerminalStore{RunStore: f.runs, entered: make(chan struct{}), release: make(chan struct{}), failure: errors.New("fixture terminal write failed")}
 	defer close(store.release)
-	o := receiptOrchestrator(t, f, driver, func(config *application.RoomOrchestratorConfig) { config.Messages = store }, "fixture terminal write failed")
+	o := receiptOrchestrator(t, f, driver, func(config *application.RoomServiceConfig) { config.Runs = store }, "fixture terminal write failed")
 	if _, err := o.PostMessage(t.Context(), f.room.ID, application.PostMessageRequest{ContentMarkdown: "terminal persistence failure", MentionAll: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -78,6 +78,14 @@ func TestContextCommitSQLiteWriteFailureRemainsVisibleAfterCancellationIsRejecte
 	if err != nil || agent.LastSyncedSeq != 0 || message.Status != "streaming" {
 		t.Fatalf("failed terminal commit persisted false synchronization: %+v %+v %v", agent, message, err)
 	}
+	if agent.TurnStatus != "running" {
+		t.Fatalf("badge changed despite rolled-back turn: %q", agent.TurnStatus)
+	}
+	for _, event := range f.events.events() {
+		if event.Agent != nil && event.Agent.ID == agent.ID && event.Agent.TurnStatus != "running" {
+			t.Fatalf("uncommitted member badge broadcast: %+v", event.Agent)
+		}
+	}
 	// receiptOrchestrator cleanup asserts Shutdown retains the actual store error.
 }
 
@@ -95,10 +103,10 @@ func TestContextCommitCancelRoomStillCancelsOtherActiveAgents(t *testing.T) {
 		return ctx.Err()
 	}}
 	f := prepare(t, committing, other)
-	store := &gatedTerminalStore{MessageStore: f.messages, entered: make(chan struct{}), release: make(chan struct{})}
+	store := &gatedTerminalStore{RunStore: f.runs, entered: make(chan struct{}), release: make(chan struct{})}
 	defer close(store.release)
-	o := receiptOrchestrator(t, f, committing, func(config *application.RoomOrchestratorConfig) {
-		config.Messages = store
+	o := receiptOrchestrator(t, f, committing, func(config *application.RoomServiceConfig) {
+		config.Runs = store
 		config.Drivers = fakeRegistry{drivers: map[agentruntime.AgentType]application.StudioDriver{committing.kind: committing, other.kind: other}}
 	}, "")
 	if _, err := o.PostMessage(t.Context(), f.room.ID, application.PostMessageRequest{ContentMarkdown: "cancel all despite commit", MentionAll: true}); err != nil {
@@ -126,9 +134,9 @@ func TestContextCommitShutdownWaitsForTerminalSQLiteWrite(t *testing.T) {
 	var calls atomic.Int32
 	driver := completedCommitDriver(&calls)
 	f := prepare(t, driver)
-	store := &gatedTerminalStore{MessageStore: f.messages, entered: make(chan struct{}), release: make(chan struct{})}
+	store := &gatedTerminalStore{RunStore: f.runs, entered: make(chan struct{}), release: make(chan struct{})}
 	defer close(store.release)
-	o := receiptOrchestrator(t, f, driver, func(config *application.RoomOrchestratorConfig) { config.Messages = store }, "")
+	o := receiptOrchestrator(t, f, driver, func(config *application.RoomServiceConfig) { config.Runs = store }, "")
 	_, err := o.PostMessage(t.Context(), f.room.ID, application.PostMessageRequest{ContentMarkdown: "shutdown waits for commit", MentionAll: true})
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +168,7 @@ func completedCommitDriver(calls *atomic.Int32) *fakeDriver {
 	}}
 }
 
-func cancelPendingCommit(t *testing.T, o *application.RoomOrchestrator, id string) error {
+func cancelPendingCommit(t *testing.T, o *application.RoomService, id string) error {
 	t.Helper()
 	result := make(chan error, 1)
 	go func() { result <- o.CancelAgent(t.Context(), id) }()
@@ -183,24 +191,24 @@ func waitCommitSignal(t *testing.T, signal <-chan struct{}) {
 }
 
 type gatedTerminalStore struct {
-	application.MessageStore
+	application.RunStore
 	entered chan struct{}
 	release chan struct{}
 	failure error
 	gated   atomic.Bool
 }
 
-func (s *gatedTerminalStore) UpdateMessage(ctx context.Context, message chatroom.RoomMessage) (chatroom.RoomMessage, error) {
-	if message.Status == "completed" && s.gated.CompareAndSwap(false, true) {
+func (s *gatedTerminalStore) FinishTurn(ctx context.Context, id string, status chatroom.TurnStatus, reason string, refs []chatroom.DeliveryRef, message *chatroom.RoomMessage) ([]chatroom.Turn, error) {
+	if status == chatroom.TurnCompleted && s.gated.CompareAndSwap(false, true) {
 		close(s.entered)
 		select {
 		case <-s.release:
 		case <-ctx.Done():
-			return message, ctx.Err()
+			return nil, ctx.Err()
 		}
 		if s.failure != nil {
-			return message, s.failure
+			return nil, s.failure
 		}
 	}
-	return s.MessageStore.UpdateMessage(ctx, message)
+	return s.RunStore.FinishTurn(ctx, id, status, reason, refs, message)
 }

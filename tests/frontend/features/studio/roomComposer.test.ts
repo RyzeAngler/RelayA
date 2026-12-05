@@ -4,13 +4,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesktopApiError } from "../../../../src/frontend/src/api/httpClient";
 import { studioApi } from "../../../../src/frontend/src/api/studioApi";
-import { studioQueries } from "../../../../src/frontend/src/api/studioQueries";
-import { studioPlans } from "../../../../src/frontend/src/api/studioPlans";
-import type { ExecutionPlan } from "../../../../src/frontend/src/types/studioPlans";
+import { studioRuns } from "../../../../src/frontend/src/api/studioRuns";
+import type { Run } from "../../../../src/frontend/src/types/studioRuns";
 import { RoomComposer } from "../../../../src/frontend/src/features/studio/RoomComposer";
-import { MessageCard } from "../../../../src/frontend/src/features/studio/MessageCard";
 import { useStudioWorkspace } from "../../../../src/frontend/src/state/studioWorkspace";
-import { roomAgent, roomMessage } from "../../fixtures/studioFixtures";
+import { roomAgent } from "../../fixtures/studioFixtures";
 
 const roomID = "composer-test";
 const room = {
@@ -20,7 +18,6 @@ const room = {
   title: "Room",
   host_agent_id: "host",
   always_use_host: false,
-  max_handoff_hops: 2,
   next_seq: 1,
   created_at: "",
   updated_at: "",
@@ -87,9 +84,7 @@ afterEach(async () => {
 describe("live room composer", () => {
   it("sends once while another member runs and refreshes only this room and its project list", async () => {
     const invalidate = vi.spyOn(client, "invalidateQueries");
-    const send = vi
-      .spyOn(studioPlans, "draft")
-      .mockResolvedValue({} as ExecutionPlan);
+    const send = vi.spyOn(studioRuns, "create").mockResolvedValue({} as Run);
     await type("@Co");
     await act(async () => {
       expect(enter({ isComposing: true })).toBe(true);
@@ -112,7 +107,7 @@ describe("live room composer", () => {
       await vi.advanceTimersByTimeAsync(5);
     });
     expect(invalidate.mock.calls.map(([filter]) => filter?.queryKey)).toEqual([
-      ["studio", "plans", roomID],
+      ["studio", "runs", roomID],
       ["studio", "messages", roomID],
       ["studio", "rooms", room.project_id],
     ]);
@@ -120,7 +115,7 @@ describe("live room composer", () => {
     expect(send.mock.calls[0][0]).toMatchObject({
       room_id: roomID,
       session_id: roomID,
-      encoded_text: "@{agent-codex:Codex} 继续",
+      content_markdown: "@{agent-codex:Codex} 继续",
       mentions: [
         {
           agent_id: "agent-codex",
@@ -135,9 +130,9 @@ describe("live room composer", () => {
   });
   it("keeps failed text and reuses its submission ID until receipt, then permits an intentional repeat", async () => {
     const send = vi
-      .spyOn(studioPlans, "draft")
+      .spyOn(studioRuns, "create")
       .mockRejectedValueOnce(new Error("连接中断"))
-      .mockResolvedValue({} as ExecutionPlan);
+      .mockResolvedValue({} as Run);
     await type("@Codex 保留草稿");
     await act(async () => {
       enter();
@@ -160,43 +155,6 @@ describe("live room composer", () => {
     expect(ids).toHaveLength(3);
     expect(ids[1]).toBe(ids[0]);
     expect(ids[2]).not.toBe(ids[1]);
-  });
-  it("shows the host selected by Studio while the matching submission is pending", async () => {
-    let complete!: (plan: ExecutionPlan) => void;
-    const send = vi.spyOn(studioPlans, "draft").mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          complete = resolve;
-        }),
-    );
-    await type("请安排这项工作");
-    await act(async () => {
-      enter();
-      await vi.advanceTimersByTimeAsync(5);
-    });
-    const id = send.mock.calls[0][0].client_submission_id;
-    await act(async () => {
-      client.setQueryData(
-        studioQueries.planning(roomID, "another-submission").queryKey,
-        "agent-codex",
-      );
-      await vi.advanceTimersByTimeAsync(5);
-    });
-    expect(document.body.textContent).not.toContain("Codex 正在拟定分工");
-    await act(async () => {
-      client.setQueryData(
-        studioQueries.planning(roomID, id).queryKey,
-        "agent-codex",
-      );
-      await vi.advanceTimersByTimeAsync(5);
-    });
-    expect(document.body.textContent).toContain("Codex 正在拟定分工");
-    await act(async () => {
-      complete({} as ExecutionPlan);
-      await vi.advanceTimersByTimeAsync(5);
-    });
-    expect(document.body.textContent).not.toContain("正在拟定分工");
-    expect(input.textContent).toBe("");
   });
   it("resolves a host prompt in place for just this submission", async () => {
     vi.spyOn(studioApi, "catalog").mockResolvedValue({
@@ -232,7 +190,7 @@ describe("live room composer", () => {
       ],
     });
     const send = vi
-      .spyOn(studioPlans, "draft")
+      .spyOn(studioRuns, "create")
       .mockRejectedValueOnce(
         new DesktopApiError(
           "这次请谁安排？Codex 当前不可用",
@@ -242,7 +200,7 @@ describe("live room composer", () => {
           "studio",
         ),
       )
-      .mockResolvedValue({} as ExecutionPlan);
+      .mockResolvedValue({} as Run);
     await type("帮我看看这个项目还缺什么");
     await act(async () => {
       enter();
@@ -271,7 +229,7 @@ describe("live room composer", () => {
     expect(send.mock.calls[1][0]).toMatchObject({
       temporary_host_agent_id: "agent-antigravity",
       client_submission_id: send.mock.calls[0][0].client_submission_id,
-      encoded_text: "帮我看看这个项目还缺什么",
+      content_markdown: "帮我看看这个项目还缺什么",
     });
     expect(input.textContent).toBe("");
     await type("第二条指令");
@@ -283,7 +241,7 @@ describe("live room composer", () => {
   });
   it("returns to editing without sending or losing the draft when a host prompt is cancelled", async () => {
     const send = vi
-      .spyOn(studioPlans, "draft")
+      .spyOn(studioRuns, "create")
       .mockRejectedValueOnce(
         new DesktopApiError("请选择", 10012, 409, "", "studio"),
       );
@@ -300,47 +258,5 @@ describe("live room composer", () => {
     expect(send).toHaveBeenCalledTimes(1);
     expect(document.querySelector('[aria-label="选择本次主持人"]')).toBeNull();
     expect(input.textContent).toBe("整理项目能力");
-  });
-  it("retries a historical broadcast only for its failed member, retaining literal mentions", async () => {
-    const send = vi
-      .spyOn(studioPlans, "draft")
-      .mockResolvedValue({} as ExecutionPlan);
-    const agent = roomAgent("antigravity");
-    const body = "@全部 请说明 @Codex 的反馈，并保留邮箱 dev@example.com。";
-    await act(async () =>
-      root.render(
-        createElement(
-          QueryClientProvider,
-          { client },
-          createElement(MessageCard, {
-            message: {
-              ...roomMessage(),
-              sender_agent_id: agent.id,
-              status: "failed",
-            },
-            retryRoom: room,
-            original: {
-              ...roomMessage(),
-              sender_kind: "user",
-              content_markdown: body,
-            },
-            agents: [roomAgent(), agent],
-          }),
-        ),
-      ),
-    );
-    const retry = [...document.querySelectorAll("button")].find((b) =>
-      b.textContent.includes("将原指令重发给 Antigravity"),
-    )!;
-    expect(retry.closest("details")).toBeNull();
-    await act(async () => {
-      retry.click();
-      await vi.advanceTimersByTimeAsync(5);
-    });
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(send.mock.calls[0][0]).toMatchObject({
-      encoded_text: "@{agent-antigravity:Antigravity} " + body,
-      mentions: [expect.objectContaining({ agent_id: agent.id })],
-    });
   });
 });

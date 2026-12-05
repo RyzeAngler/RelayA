@@ -30,12 +30,14 @@ type TurnObserver interface {
 	Observe(context.Context, TurnObservation) error
 }
 
-type PlanContextReader interface {
+type TurnContextReader interface {
 	Compose(context.Context, string, chatroom.RoomAgent) (string, error)
 }
 
-type RoomOrchestratorConfig struct {
-	PlanContext   PlanContextReader
+type RoomServiceConfig struct {
+	Context       TurnContextReader
+	Runs          RunStore
+	Files         SessionFiles
 	WorkspaceLock *WorkspaceLock
 	Projects      ProjectStore
 	Rooms         RoomStore
@@ -50,8 +52,13 @@ type RoomOrchestratorConfig struct {
 	Logger        *slog.Logger
 }
 type PostMessageRequest struct {
-	ClientSubmissionID string   `json:"client_submission_id,omitempty"`
-	ContentMarkdown    string   `json:"content_markdown"`
-	AgentIDs           []string `json:"agent_ids"`
-	MentionAll         bool     `json:"mention_all"`
+	SessionID            string                  `json:"session_id,omitempty"`
+	Mentions             []MentionToken          `json:"mentions,omitempty"`
+	TemporaryHostAgentID string                  `json:"temporary_host_agent_id,omitempty"`
+	DeliveryMode         string                  `json:"delivery_mode,omitempty"`
+	Outputs              []chatroom.DeliverySpec `json:"outputs,omitempty"`
+	ClientSubmissionID   string                  `json:"client_submission_id,omitempty"`
+	ContentMarkdown      string                  `json:"content_markdown"`
+	AgentIDs             []string                `json:"agent_ids"`
+	MentionAll           bool                    `json:"mention_all"`
 }

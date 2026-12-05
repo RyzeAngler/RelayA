@@ -1,3 +1,4 @@
+import type { Run, Turn } from "./studioRuns";
 export type StudioAgentType = string;
 export type AdapterSource = "builtin" | "bundled" | "user" | "env";
 export interface AdapterCapabilities {
@@ -8,12 +9,7 @@ export interface AdapterCapabilities {
   project_register: boolean;
   list_models: boolean;
 }
-export type TurnStatus =
-  | "idle"
-  | "running"
-  | "stopping"
-  | "error"
-  | "tui_attached";
+export type AgentActivity = "idle" | "running" | "error";
 export interface RoomAgentSettings {
   model_name: string;
   reasoning_effort?: string;
@@ -63,7 +59,6 @@ export interface StudioRoom {
   id: string;
   project_id: string;
   title: string;
-  max_handoff_hops: number;
   next_seq: number;
   active_session_id: string;
   host_agent_id: string;
@@ -87,7 +82,7 @@ export interface RoomAgent {
   native_storage_hint: string;
   active_checkpoint_id: string | null;
   last_synced_seq: number;
-  turn_status: TurnStatus;
+  turn_status: AgentActivity;
   active_pid: number;
   context_limit_tokens: number;
   last_context_tokens: number;
@@ -127,7 +122,13 @@ export interface RoomMessage {
   conflict_alert: FileConflict | null;
   git_diff_stat: string;
   reply_to_message_id?: string;
-  status: "queued" | "streaming" | "completed" | "failed" | "cancelled";
+  status:
+    | "queued"
+    | "streaming"
+    | "completed"
+    | "failed"
+    | "cancelled"
+    | "skipped";
   created_at: string;
 }
 export type ConsensusCategory =
@@ -173,7 +174,7 @@ export interface AgentCatalogSnapshot {
 export function supportsStudio(entry: AgentCatalogEntry): boolean {
   return entry.available && entry.capabilities.studio_chat;
 }
-export function planningAgentTypes(
+export function hostAgentTypes(
   entries: AgentCatalogEntry[] = [],
 ): Set<StudioAgentType> {
   return new Set(
@@ -235,6 +236,8 @@ export interface DiscoveredProcess {
   port_error?: string;
 }
 export interface StudioEvent {
+  run?: Run;
+  turn?: Turn;
   stream_event?: { type: string; name?: string };
   message?: RoomMessage;
   type: string;

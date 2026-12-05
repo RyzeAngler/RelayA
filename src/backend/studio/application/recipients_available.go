@@ -8,7 +8,7 @@ import (
 )
 
 // Validate every addressed member before changing the room or committing a submission.
-func (o *RoomOrchestrator) validateRecipientsAvailable(agents []chatroom.RoomAgent) error {
+func (o *TurnRunner) validateRecipientsAvailable(agents []chatroom.RoomAgent) error {
 	var unavailable []string
 	for _, agent := range agents {
 		if _, err := o.config.Drivers.Lookup(agent.AgentType); err != nil {

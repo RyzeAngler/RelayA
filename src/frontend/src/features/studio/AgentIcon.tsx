@@ -121,7 +121,7 @@ export function AgentIcon({
   }
   return (
     <svg
-      className="plan-agent-icon"
+      className="studio-agent-icon"
       data-brand={brand}
       width={size}
       height={size}
