@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
 )
@@ -34,11 +35,10 @@ func (d *TurnDispatcher) Advance(ctx context.Context, runID string) error {
 	}
 	var failures []error
 	for _, turn := range turns {
-		err := d.notices.updated(ctx, room, run, turn)
-		if err == nil {
-			err = d.pool.submit(ctx, room, run, turn)
+		if err := d.notices.updated(ctx, room, run, turn); err != nil {
+			slog.WarnContext(ctx, "publish queued turn update failed", "run_id", run.ID, "turn_id", turn.ID, "error", err)
 		}
-		if err != nil {
+		if err := d.pool.submit(ctx, room, run, turn); err != nil {
 			cleanup, cancel := cleanupContext(ctx)
 			failed, saveErr := d.runs.FinishTurn(cleanup, turn.ID, chatroom.TurnFailed, err.Error(), nil, nil)
 			publishErr := d.notices.publishChanges(cleanup, room, run, failed)

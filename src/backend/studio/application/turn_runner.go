@@ -197,8 +197,6 @@ func (o *TurnRunner) consume(job *roomJob, agent *chatroom.RoomAgent, event agen
 }
 
 func (o *TurnRunner) finish(job *roomJob, agent chatroom.RoomAgent, completed bool, cause error) error {
-	ctx, cancel := cleanupContext(job.context)
-	defer cancel()
 	if job.context.Err() != nil {
 		cause = errors.Join(cause, job.context.Err())
 	}
@@ -207,18 +205,30 @@ func (o *TurnRunner) finish(job *roomJob, agent chatroom.RoomAgent, completed bo
 		job.message.ContentMarkdown = job.finalText
 	}
 	if job.driverStarted {
-		if snapshot, err := o.config.Git.Snapshot(ctx, job.project.RootPath); err == nil {
+		snapshotCtx, cancel := cleanupContext(job.context)
+		snapshot, err := o.config.Git.Snapshot(snapshotCtx, job.project.RootPath)
+		switch {
+		case err == nil:
 			job.message.GitDiffStat = "项目全局 Git 快照（归属未确认）\n" + snapshot.DiffStat
-		} else if !errors.Is(err, chatroom.ErrNotGitRepository) {
+		case errors.Is(snapshotCtx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded):
+			o.config.Logger.Warn("final git snapshot timed out", "turn_id", job.turn.ID, "error", err)
+		case !errors.Is(err, chatroom.ErrNotGitRepository):
 			cause = errors.Join(cause, err)
 		}
+		cancel()
 	}
 	if err := job.beginTerminalCommit(); err != nil && !errors.Is(cause, err) {
 		cause = errors.Join(cause, err)
 	}
 	var deliveries []chatroom.DeliveryRef
 	if completed && cause == nil {
-		deliveries, cause = o.finishDelivery(ctx, job, agent)
+		deliveryCtx, cancel := cleanupContext(job.context)
+		deliveries, cause = o.finishDelivery(deliveryCtx, job, agent)
+		if errors.Is(cause, context.DeadlineExceeded) {
+			o.config.Logger.Warn("finish delivery timed out", "turn_id", job.turn.ID, "error", cause)
+			cause = nil
+		}
+		cancel()
 	}
 	var persistErr error
 	if agent.ID != "" {
@@ -233,7 +243,9 @@ func (o *TurnRunner) finish(job *roomJob, agent chatroom.RoomAgent, completed bo
 			}
 		}
 		agent.UpdatedAt = o.config.Clock.Now().UTC()
-		persistErr = o.config.Rooms.UpdateRoomAgent(ctx, agent)
+		agentCtx, cancel := cleanupContext(job.context)
+		persistErr = o.config.Rooms.UpdateRoomAgent(agentCtx, agent)
+		cancel()
 	}
 	cause = errors.Join(cause, persistErr)
 	setTerminalMessage(job, completed, cause)
