@@ -11,15 +11,20 @@
   font: inherit;
   font-size: 12px;
   line-height: 1.45;
-  background: var(--bg-hover);
+  background: var(--bg-card);
   color: var(--text-primary);
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--r-sm);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--glass-rim);
+  border-radius: var(--r-xs);
   cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
 }
 
 .glass-select-trigger:is(:hover, [data-popup-open]):not(:disabled) {
-  background: var(--bg-active);
+  background: var(--bg-card-elevated);
+  border-color: var(--border-strong);
 }
 
 .glass-select-trigger:focus-visible {
@@ -57,14 +62,12 @@
   overscroll-behavior: contain;
   padding: 4px;
   background: var(--bg-glass-float);
-  backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur-float);
   color: var(--text-primary);
-  border: 1px solid var(--border-hairline);
+  border: 1px solid var(--border-default);
   border-radius: var(--r-md);
-  box-shadow:
-    var(--glass-rim),
-    0 5px 18px #00000020;
-  font-size: 13px;
+  box-shadow: var(--shadow-float), var(--rim-card);
+  font-size: 12.5px;
   line-height: 1.45;
 }
 

@@ -30,24 +30,25 @@ export const MessageCard = memo(function MessageCard({
       ? "我"
       : (agent?.display_name ??
         (message.sender_kind === "agent" ? "已移出智能体" : "系统"));
+  const isUser = message.sender_kind === "user";
   return (
     <article
-      className="msg studio-message"
-      aria-label={
-        message.sender_kind === "user" ? "我的消息" : `${senderLabel}的消息`
-      }
+      className={`msg studio-message${isUser ? " is-user" : ""}`}
+      aria-label={isUser ? "我的消息" : `${senderLabel}的消息`}
     >
       <header className="msg-head">
         <span
           style={{
             display: "flex",
             alignItems: "center",
-            gap: 6,
+            gap: 7,
             fontWeight: 600,
           }}
         >
           {agent ? (
             <AgentIcon type={agent.agent_type} size={16} />
+          ) : isUser ? (
+            <span className="user-avatar-dot" aria-hidden="true" />
           ) : (
             <span
               className="dot"

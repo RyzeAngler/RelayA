@@ -38,8 +38,10 @@ func validateSchema(ctx context.Context, actual map[string]string) error {
 	return nil
 }
 
-func schemaObjects(ctx context.Context, db *sql.DB) (_ map[string]string, err error) {
-	rows, err := db.QueryContext(ctx, `SELECT type, name, sql FROM sqlite_master WHERE name NOT GLOB 'sqlite_*' ORDER BY type, name`)
+func schemaObjects(ctx context.Context, db interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}) (_ map[string]string, err error) {
+	rows, err := db.QueryContext(ctx, `SELECT type, name, sql FROM main.sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type, name`)
 	if err != nil {
 		return nil, err
 	}

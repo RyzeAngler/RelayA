@@ -25,7 +25,9 @@ last_verified_at: 2026-12-04
 
 ### 提示“Suxuan 服务提前退出”且包含`incompatible sqlite schema`或`incompatible studio sqlite schema`
 
-Hub 检查必需的表和列，Studio 还核对表的完整定义和索引。上一版开发工作区创建的 `studio.db` 会触发此提示。Studio 会保留原库。
+Hub 检查必需的表和列，Studio 还核对表的完整定义和索引。遇到已识别的 `9364bde` 旧结构时，Studio 会先归档数据库，再在启动时自动升级一次。项目、会话、聊天和用量在新版继续可用。暂停的旧执行保存在归档中。备份位于数据目录中的 `studio-upgrade-*/studio-before-upgrade.db`。
+
+如果启动仍提示结构不兼容，先查看诊断里提到的数据结构、升级阶段或备份路径。
 
 1. 完全退出 Suxuan。桌面安装默认把数据库放在 macOS 的 `~/Library/Application Support/Suxuan/data/` 或 Windows 的 `%APPDATA%\Suxuan\data\`。自定义启动时以服务的 `-db` 路径为准。
 2. 备份整个数据目录，包括已有的 `-wal`、`-shm` 旁文件。如果要查阅以前的项目和聊天，保留这份备份，使用匹配旧结构的版本打开其副本。

@@ -185,6 +185,7 @@ export function App() {
     <Tooltip.Provider delay={500}>
       <div
         className="desktop-frame"
+        data-space={space}
         data-platform={
           /Mac.*Electron/.test(navigator.userAgent)
             ? "mac"
@@ -193,6 +194,7 @@ export function App() {
               : "other"
         }
       >
+        <div className="ambient-aurora" aria-hidden="true" />
         <a className="skip-link" href="#main-content">
           跳转到内容
         </a>

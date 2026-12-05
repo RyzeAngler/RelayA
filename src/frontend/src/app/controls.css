@@ -17,11 +17,12 @@
   border: 1px solid var(--border-default);
 }
 .button-primary {
-  min-height: 46px;
-  padding-inline: 24px;
-  color: var(--text-primary);
-  background: var(--action-bg);
-  border: 1px solid var(--border-default);
+  min-height: 40px;
+  padding-inline: 20px;
+  color: var(--accent-text);
+  background: var(--accent-grad);
+  border: 1px solid var(--accent-border);
+  box-shadow: var(--accent-shadow);
 }
 .button-ghost {
   background: transparent;
@@ -218,13 +219,14 @@
   overflow-y: auto;
   color: var(--text-primary);
   border-radius: var(--r-lg);
-  padding: 28px;
+  border: 1px solid var(--border-default);
+  padding: 24px;
   transition:
     transform var(--dur-med) var(--ease-out),
     opacity var(--dur-med) var(--ease-out);
   background: var(--bg-glass-float);
   backdrop-filter: var(--glass-blur);
-  box-shadow: var(--glass-rim);
+  box-shadow: var(--shadow-float), var(--rim-card);
 }
 .dialog[data-starting-style],
 .dialog[data-ending-style] {

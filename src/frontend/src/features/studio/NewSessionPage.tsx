@@ -91,7 +91,7 @@ export function NewSessionPage({
     <div className="page-scroll v3-new-session">
       <form
         className="page-full"
-        style={{ maxWidth: 740 }}
+        style={{ maxWidth: 720, marginInline: "auto" }}
         onSubmit={(event) => {
           event.preventDefault();
           if (canCreate) create.mutate();

@@ -125,6 +125,8 @@ export function DependencyView({
                 {run.edges.map(({ from_turn_id: from, to_turn_id: to }) => {
                   const a = graph.positions.get(from)!,
                     b = graph.positions.get(to)!;
+                  const targetTurn = turns.get(to);
+                  const activeEdge = targetTurn?.status === "running";
                   const start = a.x + cardWidth,
                     end = b.x,
                     mid = (start + end) / 2,
@@ -133,8 +135,10 @@ export function DependencyView({
                   return (
                     <path
                       key={from + "/" + to}
+                      className={activeEdge ? "dep-edge-flow" : undefined}
                       d={`M${start},${sy} C${mid},${sy} ${mid},${ey} ${end},${ey}`}
-                      stroke="currentColor"
+                      stroke={activeEdge ? "var(--accent)" : "currentColor"}
+                      strokeWidth={activeEdge ? 1.6 : 1.25}
                       fill="none"
                       markerEnd={`url(#${marker})`}
                     />

@@ -118,13 +118,13 @@ async function runStudioChecks(context) {
     await evaluate(
       "document.querySelector('.run-head').getBoundingClientRect().height",
     ),
-    34,
+    36,
   );
   assert.equal(
     await evaluate(
       "document.querySelector('.top-frame').getBoundingClientRect().height",
     ),
-    36,
+    38,
   );
   assert.ok(
     await evaluate(

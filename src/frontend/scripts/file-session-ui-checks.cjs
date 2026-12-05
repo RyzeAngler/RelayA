@@ -26,13 +26,16 @@ async function checkFileSession(context, room, typeEditor, chatField) {
   assert.equal(writes[0].body.content, "订单字段保持兼容。");
   assert.ok(!("agent" in writes[0].body) && !("timestamp" in writes[0].body));
   await clickLabel("关闭");
-  await clickLabel("交付方式");
-  await click('[role="option"][data-value="files"]');
-  await input('[aria-label="交付文件 1"]', "接口方案.md");
-  await clickText("添加文件");
-  await input('[aria-label="交付文件 2"]', "订单契约.json");
-  await clickLabel("文件格式 2");
-  await click('[role="option"][data-value="json"]');
+  assert.equal(
+    await evaluate(`document.querySelector('[aria-label="交付方式"]')`),
+    null,
+    "delivery mode selector is removed from the composer",
+  );
+  await clickLabel("添加附件");
+  await until(
+    `document.querySelector('.attach-chip-name')?.textContent === 'configured-codex'`,
+    "attached file chip renders from native file picker",
+  );
   await click(`[data-at="${member.id}"]`);
   await typeEditor(chatField, "生成订单文档和契约", false);
   await clickLabel("发送协作消息");
@@ -43,20 +46,20 @@ async function checkFileSession(context, room, typeEditor, chatField) {
   const submission = api.requests.findLast(
     (r) => r.method === "POST" && r.route.endsWith("/runs"),
   );
-  assert.deepEqual(submission.body.outputs, [
-    { path: "接口方案.md", format: "stage-markdown" },
-    { path: "订单契约.json", format: "json" },
-  ]);
-  assert.equal(submission.body.delivery_mode, "files");
+  assert.equal(submission.body.delivery_mode, "chat");
+  assert.ok(
+    submission.body.content_markdown.includes("/fixture/bin/configured-codex"),
+    "attached file path is included in run submission",
+  );
   await until(
-    "document.querySelector('.delivery-options [aria-label=交付方式]')?.textContent.includes('自动识别') && !document.querySelector('[aria-label=\"交付文件 1\"]')",
-    "next turn starts with a clean delivery selection",
+    "!document.querySelector('.attach-chip')",
+    "attachments clear after successful submission",
   );
   const run = api.studio.runs.find((p) => p.room_id === room.id);
   const turn = run.turns[0];
   const prefix =
     "docs/.suxuan/" + room.active_session_id + "/" + member.agent_type + "/";
-  const files = submission.body.outputs.map((o) => prefix + o.path);
+  const files = [prefix + "接口方案.md", prefix + "订单契约.json"];
   api.studio.artifacts.set(
     files[0],
     "# 接口方案\n\n## 交付内容\n\n保留订单编号。\n\n## 依据与验证\n\n已核对客户端。\n",

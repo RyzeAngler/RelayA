@@ -115,6 +115,7 @@ describe("live room composer", () => {
     expect(send.mock.calls[0][0]).toMatchObject({
       room_id: roomID,
       session_id: roomID,
+      delivery_mode: "chat",
       content_markdown: "@{agent-codex:Codex} 继续",
       mentions: [
         {
@@ -258,5 +259,48 @@ describe("live room composer", () => {
     expect(send).toHaveBeenCalledTimes(1);
     expect(document.querySelector('[aria-label="选择本次主持人"]')).toBeNull();
     expect(input.textContent).toBe("整理项目能力");
+  });
+  it("attaches a local file via the desktop bridge without a delivery mode selector", async () => {
+    expect(document.querySelector('[aria-label="交付方式"]')).toBeNull();
+    const selectFile = vi.fn().mockResolvedValue("/work/RelayA/spec.md");
+    const win = window as typeof window & {
+      suxuanDesktop?: {
+        packaged: boolean;
+        notify: () => Promise<boolean>;
+        selectFile: typeof selectFile;
+      };
+    };
+    const previousBridge = win.suxuanDesktop;
+    win.suxuanDesktop = {
+      packaged: false,
+      notify: vi.fn().mockResolvedValue(true),
+      selectFile,
+    };
+    const send = vi.spyOn(studioRuns, "create").mockResolvedValue({} as Run);
+    try {
+      const attachBtn = document.querySelector<HTMLButtonElement>(
+        '[aria-label="添加附件"]',
+      )!;
+      await act(async () => {
+        attachBtn.click();
+        await vi.advanceTimersByTimeAsync(5);
+      });
+      expect(selectFile).toHaveBeenCalledTimes(1);
+      expect(document.querySelector(".attach-chip-name")?.textContent).toBe(
+        "spec.md",
+      );
+      await type("@Codex 审查附件");
+      await act(async () => {
+        enter();
+        await vi.advanceTimersByTimeAsync(5);
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0][0].content_markdown).toContain(
+        "/work/RelayA/spec.md",
+      );
+      expect(document.querySelector(".attach-chip")).toBeNull();
+    } finally {
+      win.suxuanDesktop = previousBridge;
+    }
   });
 });

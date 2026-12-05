@@ -230,19 +230,19 @@ async function run() {
     document.querySelector(".top-frame").getBoundingClientRect().height,
     document.querySelector(".workspace-rail").getBoundingClientRect().width
   ]`),
-    [36, 48],
+    [38, 44],
   );
   assert.ok(
     await evaluate(
       `!document.querySelector("#workspace-sidebar,[aria-label=用量]") && !!document.querySelector(".workspace-rail [aria-current=page][aria-label=任务]")`,
     ),
   );
-  passed("Hub rail, workspace switch and 36px/48px L-shaped shell");
+  passed("Hub rail, workspace switch and 38px/44px L-shaped shell");
   assert.equal(
     await evaluate(
       "document.querySelector('.hub-list').getBoundingClientRect().width",
     ),
-    350,
+    320,
   );
   assert.deepEqual(
     await evaluate(
