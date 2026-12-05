@@ -58,7 +58,7 @@ export const MessageCard = memo(function MessageCard({
         </span>
         <time
           className="mono"
-          style={{ fontSize: 10.5, color: "var(--text-muted)" }}
+          style={{ fontSize: 12, color: "var(--text-muted)" }}
           dateTime={message.created_at}
           title={message.created_at}
         >
@@ -83,7 +83,7 @@ export const MessageCard = memo(function MessageCard({
           !message.content_markdown &&
           !message.body_unavailable &&
           turn.status !== "running" && (
-            <p className="muted">
+            <p className="msg-turn-status" data-status={turn.status}>
               {turnLabels[turn.status]}
               {turn.error_text && " · " + turn.error_text}
             </p>

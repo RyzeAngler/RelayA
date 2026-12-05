@@ -1,4 +1,5 @@
 const { app, BrowserWindow, ipcMain } = require("electron");
+const { nativeWindowOptions } = require("../../../desktop/window-manager.cjs");
 const { createFixtureServer } = require("./fixture-server.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -118,6 +119,15 @@ async function captureThemes(name) {
         `${theme} theme`,
       );
     }
+    assert.equal(
+      await evaluate("getComputedStyle(document.documentElement).colorScheme"),
+      theme,
+    );
+    assert.ok(
+      await evaluate(
+        `[document.documentElement, document.body, document.querySelector('#root')].every(el=>getComputedStyle(el).backgroundColor==='rgba(0, 0, 0, 0)')`,
+      ),
+    );
     if (
       theme !== previous ||
       !captures.some((c) => c.name === `${name}-${theme}`)
@@ -141,6 +151,12 @@ async function run() {
   app.dock?.hide();
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   let openedAdapterDirCount = 0;
+  const notifications = [];
+  ipcMain.handle("suxuan:notify", (event, details) => {
+    assert.equal(event.senderFrame, win.webContents.mainFrame);
+    notifications.push(details);
+    return true;
+  });
   ipcMain.handle("suxuan:select-directory", (event, { title } = {}) => {
     assert.equal(event.sender, win.webContents);
     if (title === "选择项目目录") return "/work/PlainProject";
@@ -186,6 +202,7 @@ async function run() {
     return servicesState;
   });
   win = new BrowserWindow({
+    ...nativeWindowOptions(),
     width: 1440,
     height: 1024,
     useContentSize: true,
@@ -764,6 +781,7 @@ async function run() {
   api.setTaskFailure(false);
   const { runStudioChecks } = require("./studio-ui-checks.cjs");
   await runStudioChecks({
+    notifications,
     win,
     api,
     evaluate,

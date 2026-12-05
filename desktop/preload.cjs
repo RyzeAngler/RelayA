@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("suxuanDesktop", {
   packaged: !process.defaultApp,
+  notify: (details) => ipcRenderer.invoke("suxuan:notify", details),
   selectDirectory: (options) => ipcRenderer.invoke("suxuan:select-directory", options),
   selectFile: (options) => ipcRenderer.invoke("suxuan:select-file", options),
   openAdapterDirectory: () => ipcRenderer.invoke("suxuan:open-adapter-directory"),

@@ -1,4 +1,7 @@
 import { ChevronDown, GitBranch } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { GlassSelect } from "../../components/GlassSelect";
+import { runStatus } from "../../api/runSnapshots";
 import { useId, useState } from "react";
 import type { RoomAgent, RoomMessage } from "../../types/studio";
 import type { Run, Turn } from "../../types/studioRuns";
@@ -8,7 +11,6 @@ import {
   cardHeight,
   cardWidth,
   layoutRun,
-  runStatus,
   turnLabels,
   turnSummary,
 } from "./runGraph";
@@ -33,6 +35,7 @@ export function DependencyView({
 }) {
   const [selected, setSelected] = useState("");
   const [open, setOpen] = useState(false);
+  const reduceMotion = useReducedMotion();
   const marker = useId();
   const run = runs.find((r) => r.id === selected) ?? runs[0];
   if (!run) return null;
@@ -56,26 +59,25 @@ export function DependencyView({
   return (
     <>
       <div className="dependency-bar" aria-label="运行依赖">
-        <button
+        <motion.button
+          whileTap={{ scale: 0.98 }}
           type="button"
           className="chip-btn dependency-toggle"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
         >
           <GitBranch size={14} /> 运行依赖 <ChevronDown size={13} />
-        </button>
+        </motion.button>
         {runs.length > 1 && (
-          <select
-            aria-label="选择运行"
+          <GlassSelect
+            label="选择运行"
             value={run.id}
-            onChange={(e) => setSelected(e.target.value)}
-          >
-            {runs.map((r) => (
-              <option key={r.id} value={r.id}>
-                {runName(r)}
-              </option>
-            ))}
-          </select>
+            options={runs.map((item) => ({
+              value: item.id,
+              label: runName(item),
+            }))}
+            onChange={setSelected}
+          />
         )}
         {activeTurns.length > 0 && (
           <span className="dependency-active">
@@ -93,97 +95,111 @@ export function DependencyView({
           {turnLabels[status]} · {done}/{run.turns.length}
         </span>
       </div>
-      {graph && (
-        <section className="dependency-viewport" aria-label="轮次依赖图">
-          <div
-            className="dependency-track"
-            style={{ width: graph.width, height: graph.height }}
+      <AnimatePresence>
+        {graph && (
+          <motion.section
+            className="dependency-viewport"
+            aria-label="轮次依赖图"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={reduceMotion ? { duration: 0 } : undefined}
           >
-            <svg aria-hidden="true" width={graph.width} height={graph.height}>
-              <defs>
-                <marker
-                  id={marker}
-                  markerWidth="6"
-                  markerHeight="6"
-                  refX="6"
-                  refY="3"
-                  orient="auto"
-                >
-                  <path d="M0 0L6 3L0 6Z" fill="currentColor" />
-                </marker>
-              </defs>
-              {run.edges.map(({ from_turn_id: from, to_turn_id: to }) => {
-                const a = graph.positions.get(from)!,
-                  b = graph.positions.get(to)!;
-                const start = a.x + cardWidth,
-                  end = b.x,
-                  mid = (start + end) / 2,
-                  sy = a.y + cardHeight / 2,
-                  ey = b.y + cardHeight / 2;
+            <div
+              className="dependency-track"
+              style={{ width: graph.width, height: graph.height }}
+            >
+              <svg aria-hidden="true" width={graph.width} height={graph.height}>
+                <defs>
+                  <marker
+                    id={marker}
+                    markerWidth="6"
+                    markerHeight="6"
+                    refX="6"
+                    refY="3"
+                    orient="auto"
+                  >
+                    <path d="M0 0L6 3L0 6Z" fill="currentColor" />
+                  </marker>
+                </defs>
+                {run.edges.map(({ from_turn_id: from, to_turn_id: to }) => {
+                  const a = graph.positions.get(from)!,
+                    b = graph.positions.get(to)!;
+                  const start = a.x + cardWidth,
+                    end = b.x,
+                    mid = (start + end) / 2,
+                    sy = a.y + cardHeight / 2,
+                    ey = b.y + cardHeight / 2;
+                  return (
+                    <path
+                      key={from + "/" + to}
+                      d={`M${start},${sy} C${mid},${sy} ${mid},${ey} ${end},${ey}`}
+                      stroke="currentColor"
+                      fill="none"
+                      markerEnd={`url(#${marker})`}
+                    />
+                  );
+                })}
+              </svg>
+              {run.turns.map((turn) => {
+                const p = graph.positions.get(turn.id)!;
+                const member = members.get(turn.agent_id);
+                const blocker = turn.blocked_by && turns.get(turn.blocked_by);
+                const reason = blocker
+                  ? "上游轮次：" +
+                    (blocker.title ||
+                      members.get(blocker.agent_id)?.display_name ||
+                      blocker.id)
+                  : turn.error_text;
                 return (
-                  <path
-                    key={from + "/" + to}
-                    d={`M${start},${sy} C${mid},${sy} ${mid},${ey} ${end},${ey}`}
-                    stroke="currentColor"
-                    fill="none"
-                    markerEnd={`url(#${marker})`}
-                  />
+                  <button
+                    key={turn.id}
+                    type="button"
+                    className="dependency-turn"
+                    data-status={turn.status}
+                    data-turn-id={turn.id}
+                    style={{
+                      left: p.x,
+                      top: p.y,
+                      width: cardWidth,
+                      height: cardHeight,
+                    }}
+                    title={[
+                      displayMentions(turn.task, false),
+                      reason,
+                      "定位到回复",
+                    ]
+                      .filter(Boolean)
+                      .join("\n")}
+                    onClick={() => {
+                      const el = document.getElementById(
+                        "message-" + turn.message_id,
+                      );
+                      el?.focus({ preventScroll: true });
+                      el?.scrollIntoView({ block: "nearest" });
+                    }}
+                  >
+                    <strong>
+                      {member && (
+                        <AgentIcon size={14} type={member.agent_type} />
+                      )}{" "}
+                      {member?.display_name || turn.agent_id}
+                    </strong>
+                    <span>{turnSummary(turn, member?.display_name)}</span>
+                    <small>
+                      {turn.status === "running" && (
+                        <i className="turn-status-pulse" aria-hidden />
+                      )}
+                      {turnLabels[turn.status]}
+                      {duration(turn)}
+                    </small>
+                  </button>
                 );
               })}
-            </svg>
-            {run.turns.map((turn) => {
-              const p = graph.positions.get(turn.id)!;
-              const member = members.get(turn.agent_id);
-              const blocker = turn.blocked_by && turns.get(turn.blocked_by);
-              const reason = blocker
-                ? "上游轮次：" +
-                  (blocker.title ||
-                    members.get(blocker.agent_id)?.display_name ||
-                    blocker.id)
-                : turn.error_text;
-              return (
-                <button
-                  key={turn.id}
-                  type="button"
-                  className="dependency-turn"
-                  data-status={turn.status}
-                  data-turn-id={turn.id}
-                  style={{
-                    left: p.x,
-                    top: p.y,
-                    width: cardWidth,
-                    height: cardHeight,
-                  }}
-                  title={[
-                    displayMentions(turn.task, false),
-                    reason,
-                    "定位到回复",
-                  ]
-                    .filter(Boolean)
-                    .join("\n")}
-                  onClick={() => {
-                    const el = document.getElementById(
-                      "message-" + turn.message_id,
-                    );
-                    el?.focus({ preventScroll: true });
-                    el?.scrollIntoView({ block: "nearest" });
-                  }}
-                >
-                  <strong>
-                    {member && <AgentIcon size={14} type={member.agent_type} />}{" "}
-                    {member?.display_name || turn.agent_id}
-                  </strong>
-                  <span>{turnSummary(turn, member?.display_name)}</span>
-                  <small>
-                    {turnLabels[turn.status]}
-                    {duration(turn)}
-                  </small>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      )}
+            </div>
+          </motion.section>
+        )}
+      </AnimatePresence>
     </>
   );
 }

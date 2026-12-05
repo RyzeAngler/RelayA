@@ -1,3 +1,4 @@
+import { motion } from "motion/react";
 import type { ReactNode } from "react";
 import { useAppearance, useResolvedAppearance } from "../state/appearance";
 import type { Page } from "../state/workspace";
@@ -153,7 +154,14 @@ export function WorkspaceSidebar({
   children: ReactNode;
 }) {
   return (
-    <aside className="proj-pane" id="workspace-sidebar" aria-label="项目与会话">
+    <motion.aside
+      initial={{ x: -8, opacity: 0 }}
+      animate={{ x: 0, opacity: 1 }}
+      exit={{ x: -8, opacity: 0 }}
+      className="proj-pane"
+      id="workspace-sidebar"
+      aria-label="项目与会话"
+    >
       <div className="proj-actions">
         <button
           type="button"
@@ -168,6 +176,6 @@ export function WorkspaceSidebar({
         </button>
       </div>
       <div className="proj-list v3-sidebar-tree">{children}</div>
-    </aside>
+    </motion.aside>
   );
 }

@@ -20,7 +20,7 @@
 }
 .studio-session-layout .composer-box .mention-editor {
   min-height: 36px;
-  font-size: 12.5px;
+  font-size: 14px;
   width: 100%;
 }
 .studio-session-layout .run-col > .run-head {
@@ -73,7 +73,7 @@
 }
 .config-model-controls label:not(.config-fast-toggle) {
   min-width: 0;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 .config-model-options {
@@ -102,10 +102,11 @@
 .project-context-menu {
   border: 1px solid var(--border-default);
   border-radius: 8px;
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-float);
+  background: var(--bg-glass-float);
+  box-shadow: var(--glass-rim);
   min-width: 115px;
   padding: 3px;
+  backdrop-filter: var(--glass-blur);
 }
 .project-context-menu [role="menuitem"] {
   padding: 5px 8px;
@@ -189,4 +190,34 @@
 .shared-memory li p {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.v3-terminal-status {
+  padding: 4px 8px;
+  color: #e5e7eb;
+}
+.member-settings-card {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--r-md);
+  overflow-wrap: anywhere;
+  background: var(--bg-surface);
+}
+.member-settings-card h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.member-settings-card select,
+.member-settings-card input {
+  max-width: 100%;
+  min-width: 0;
+}
+@media (max-width: 900px) {
+  .studio-session-layout .run-col {
+    display: none;
+  }
 }

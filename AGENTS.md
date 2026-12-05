@@ -1,5 +1,7 @@
 # RelayA Repository Guidelines for Coding Agents
 
+Any UI/UX or Electron window change MUST strictly follow DESIGN.md.
+
 This file defines mandatory workspace rules for all AI coding agents (Codex, Antigravity, DeepSeek Harness, Claude Code, etc.) working in RelayA.
 
 ## 1. Documentation Governance (Mandatory)

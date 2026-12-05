@@ -1,17 +1,9 @@
-.network-dialog {
-  width: min(1280px, 100%);
-  padding: 24px;
-  overflow: hidden;
-}
-.network-dialog > h1 {
-  margin: 0 0 18px;
-}
 .network-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 18px;
+  margin-bottom: 20px;
 }
 .network-toolbar strong {
   max-width: 340px;
@@ -20,28 +12,19 @@
   text-overflow: ellipsis;
 }
 .network-depth select {
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  padding: 8px 10px;
-  box-shadow: var(--shadow-inset);
-}
-.network-canvas {
-  height: clamp(300px, 58dvh, 680px);
-  border-radius: 14px;
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow-inset);
-  overflow: hidden;
-  background: var(--surface);
+  background: var(--bg-hover);
+  border: 1px solid var(--border-default);
+  border-radius: var(--r-sm);
+  padding: 8px 12px;
 }
 .relationship-canvas .react-flow {
   --network-edge: light-dark(#85838f, #828b9c);
   --network-dots: light-dark(#aeb3bf, #4b515c);
-  --xy-background-color: var(--surface);
+  --xy-background-color: var(--bg-surface);
   --xy-edge-stroke-default: var(--network-edge);
-  --xy-edge-label-color-default: var(--muted);
-  --xy-edge-label-background-color-default: var(--surface);
-  --xy-controls-button-background-color-default: var(--surface);
+  --xy-edge-label-color-default: var(--text-secondary);
+  --xy-edge-label-background-color-default: var(--bg-surface);
+  --xy-controls-button-background-color-default: var(--bg-surface);
   --xy-controls-button-background-color-hover-default: light-dark(
     #e6e9ef,
     #353a45
@@ -49,70 +32,11 @@
   --xy-controls-button-color-default: inherit;
   --xy-controls-button-border-color-default: var(--network-dots);
 }
-.relationship-node {
-  display: flex;
-  gap: 14px;
-  align-items: center;
-  width: 206px;
-  padding: 18px;
-  background: var(--surface);
-  box-shadow: var(--shadow-raised);
-  border-radius: 14px;
-  border: 1px solid var(--line-strong);
-}
-.relationship-node > div {
-  min-width: 0;
-  flex: 1;
-}
-.relationship-node strong {
-  display: block;
-  font-size: 14px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-  margin-bottom: 5px;
-}
-.relationship-node small {
-  color: var(--muted);
-  font-size: 12px;
-}
-.relationship-node .badge {
-  font-size: 11px;
-  padding: 3px 7px;
-}
-.relationship-node.person {
-  width: 180px;
-  border-radius: 40px;
-}
-.relationship-node.central {
-  border: 2px solid #8c74a3;
-}
-.relationship-node.central.task {
-  background: var(--primary);
-  color: var(--on-primary);
-  box-shadow: 6px 8px 22px #30354125;
-}
-.relationship-node .react-flow__handle {
-  opacity: 0;
-  width: 5px;
-  height: 5px;
-  border: 0;
-  pointer-events: none;
-}
-.network-task-icon {
-  color: #997bb8;
-}
-.central .network-task-icon {
-  color: light-dark(#d1bee6, #654682);
-}
-.react-flow__node.selected .relationship-node {
-  outline: 2px solid var(--focus);
-  outline-offset: 5px;
-}
 .relationship-canvas .react-flow__edge-path {
   stroke-width: 1.5;
 }
 .relationship-canvas .react-flow__edge {
-  transition: opacity 150ms ease;
+  transition: opacity var(--dur-fast) ease;
 }
 .relationship-canvas .react-flow__edge.highlighted-edge .react-flow__edge-path {
   stroke: #8a769e;
@@ -121,18 +45,8 @@
 .relationship-canvas .react-flow__edge.dimmed-edge {
   opacity: 0.18;
 }
-.relationship-flow-dot {
-  fill: #9985ac;
-  pointer-events: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .relationship-flow-dot {
-    display: none;
-  }
-}
 .react-flow__controls {
-  box-shadow: var(--shadow-control);
-  border-radius: 10px;
+  border-radius: var(--r-md);
   overflow: hidden;
 }
 .react-flow__controls-button {
@@ -140,7 +54,7 @@
   height: 34px;
 }
 .react-flow__attribution {
-  font-size: 10px;
+  font-size: 12px;
   opacity: 0.6;
 }
 .network-footer {
@@ -152,7 +66,7 @@
 }
 .network-footer > div:first-child {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   flex-direction: column;
   min-width: 0;
 }
@@ -178,22 +92,22 @@
 .network-list-label small {
   display: block;
   margin-top: 4px;
-  color: var(--muted);
+  color: var(--text-secondary);
   overflow-wrap: anywhere;
 }
 .network-list-row {
   display: flex;
   align-items: center;
   gap: 20px;
-  padding: 18px 12px;
+  padding: 20px 12px;
   width: 100%;
   text-align: left;
   background: none;
   border: 0;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border-default);
 }
 .network-list-row > span:first-child {
-  color: var(--muted);
+  color: var(--text-secondary);
   font-size: 12px;
 }
 .network-list-row strong {
@@ -201,14 +115,9 @@
   overflow-wrap: anywhere;
 }
 .network-list-row.selected {
-  background: var(--violet-soft);
+  background: var(--info-bg);
 }
 @media (max-width: 760px) {
-  .network-dialog {
-    padding: 18px;
-    max-height: calc(100dvh - 24px);
-    overflow-y: auto;
-  }
   .network-toolbar {
     flex-wrap: wrap;
   }
@@ -222,7 +131,6 @@
     width: 100%;
     justify-content: flex-end;
   }
-  .network-canvas,
   .network-list {
     height: 48dvh;
     min-height: 280px;

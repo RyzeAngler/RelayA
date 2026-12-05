@@ -1,3 +1,5 @@
+import { motion } from "motion/react";
+import { GlassSelect } from "../../components/GlassSelect";
 import { AgentIcon } from "./AgentIcon";
 import { useEffect, useRef, useState } from "react";
 import { formatErrorMessage } from "../../api/queries";
@@ -12,6 +14,18 @@ import { MentionEditor } from "./MentionEditor";
 import { submitRun } from "./submitRun";
 
 import type { DeliveryMode, DeliverySpec } from "../../types/studioRuns";
+
+const deliveryModes = [
+  { value: "auto", label: "自动识别" },
+  { value: "chat", label: "普通问答" },
+  { value: "files", label: "指定文件" },
+] as const;
+
+const deliveryFormats = [
+  { value: "stage-markdown", label: "阶段 Markdown" },
+  { value: "raw", label: "原样文件" },
+  { value: "json", label: "JSON" },
+] as const;
 
 export function RoomComposer({ room, agents }: RoomDetail) {
   const sessionID = room.active_session_id;
@@ -105,16 +119,13 @@ export function RoomComposer({ room, agents }: RoomDetail) {
         <div className="delivery-options">
           <label>
             交付方式{" "}
-            <select
-              className="select"
+            <GlassSelect
+              label="交付方式"
               value={deliveryMode}
+              options={deliveryModes}
               disabled={send.isPending}
-              onChange={(e) => setDeliveryMode(e.target.value as DeliveryMode)}
-            >
-              <option value="auto">自动识别</option>
-              <option value="chat">普通问答</option>
-              <option value="files">指定文件</option>
-            </select>
+              onChange={setDeliveryMode}
+            />
           </label>
           {deliveryMode === "files" && (
             <>
@@ -134,29 +145,19 @@ export function RoomComposer({ room, agents }: RoomDetail) {
                       )
                     }
                   />
-                  <select
-                    className="select"
-                    aria-label={`文件格式 ${i + 1}`}
+                  <GlassSelect
+                    label={`文件格式 ${i + 1}`}
                     value={item.format}
+                    options={deliveryFormats}
                     disabled={send.isPending}
-                    onChange={(e) =>
-                      setOutputs(
-                        outputs.map((v, j) =>
-                          j === i
-                            ? {
-                                ...v,
-                                format: e.target
-                                  .value as DeliverySpec["format"],
-                              }
-                            : v,
+                    onChange={(format) =>
+                      setOutputs((current) =>
+                        current.map((file, index) =>
+                          index === i ? { ...file, format } : file,
                         ),
                       )
                     }
-                  >
-                    <option value="stage-markdown">阶段 Markdown</option>
-                    <option value="raw">原样文件</option>
-                    <option value="json">JSON</option>
-                  </select>
+                  />
                   {outputs.length > 1 && (
                     <button
                       type="button"
@@ -283,7 +284,8 @@ export function RoomComposer({ room, agents }: RoomDetail) {
           )}
           {send.isPending && <span role="status">正在提交…</span>}
           {!hostPrompt && (
-            <button
+            <motion.button
+              whileTap={{ scale: 0.98 }}
               id="btnSend"
               type="submit"
               className="btn-primary"
@@ -293,7 +295,7 @@ export function RoomComposer({ room, agents }: RoomDetail) {
               aria-label="发送协作消息"
             >
               发送
-            </button>
+            </motion.button>
           )}
         </div>
         {send.isError && (

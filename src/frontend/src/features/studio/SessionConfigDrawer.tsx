@@ -152,7 +152,7 @@ function MemberSettings({
   };
   return (
     <section
-      className="card-25d member-settings-card"
+      className="surface-card member-settings-card"
       aria-label={agent.display_name}
     >
       <div className="member-settings-head">

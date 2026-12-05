@@ -91,17 +91,22 @@ export function useTerminalPane(agentID: string) {
     let disposed = false;
     let socket: WebSocket | undefined;
     let terminalID: string | undefined;
+    const terminalStyles = getComputedStyle(container);
+    const terminalTheme = () => ({
+      background: terminalStyles.getPropertyValue("--term-bg").trim(),
+      foreground: terminalStyles.getPropertyValue("--term-text").trim(),
+    });
     const terminal = new Terminal({
       cursorBlink: false,
-      fontSize: 11.5,
-      theme: {
-        background:
-          getComputedStyle(container).getPropertyValue("--term-bg").trim() ||
-          undefined,
-        foreground:
-          getComputedStyle(container).getPropertyValue("--term-text").trim() ||
-          undefined,
-      },
+      fontSize: 12,
+      fontFamily: terminalStyles.getPropertyValue("--font-mono").trim(),
+      theme: terminalTheme(),
+    });
+    const themeObserver = new MutationObserver(() => {
+      terminal.options.theme = terminalTheme();
+    });
+    themeObserver.observe(document.documentElement, {
+      attributeFilter: ["data-theme"],
     });
     const fit = new FitAddon();
     terminal.loadAddon(fit);
@@ -143,6 +148,7 @@ export function useTerminalPane(agentID: string) {
       disposed = true;
       window.clearTimeout(start);
       observer.disconnect();
+      themeObserver.disconnect();
       socket?.close();
       terminal.dispose();
       // A connected WebSocket owns its viewer; closing it leaves the turn alive.

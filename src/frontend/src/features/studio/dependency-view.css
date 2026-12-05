@@ -4,8 +4,9 @@
   gap: 8px;
   padding: 6px 12px;
   min-width: 0;
-  border-bottom: 1px solid var(--border-hairline);
-  background: var(--bg-frame);
+  background: var(--bg-glass-float);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-rim);
 }
 .dependency-toggle,
 .dependency-turn strong {
@@ -19,19 +20,12 @@
 .dependency-toggle[aria-expanded="true"] svg:last-child {
   transform: rotate(180deg);
 }
-.dependency-bar select {
-  min-width: 0;
-  max-width: 40%;
-  color: inherit;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-hairline);
-  border-radius: 4px;
-}
 .dependency-progress {
   margin-left: auto;
-  font-size: 11px;
+  font-size: 12px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+  color: var(--turn-color, var(--text-secondary));
 }
 .dependency-viewport {
   overflow: auto;
@@ -40,8 +34,9 @@
   max-height: 50%;
   padding: 16px;
   box-sizing: border-box;
-  background: var(--bg-frame);
+  background: var(--bg-glass-float);
   border-bottom: 1px solid var(--border-hairline);
+  backdrop-filter: var(--glass-blur);
 }
 .dependency-track {
   position: relative;
@@ -75,24 +70,21 @@
   text-overflow: ellipsis;
 }
 .dependency-turn small {
-  font-size: 10px;
-  color: var(--text-muted);
+  font-size: 12px;
+  color: var(--turn-color);
+  display: flex;
+  align-items: center;
+  gap: 5px;
 }
 .dependency-turn[data-status="running"] {
-  border-color: var(--accent-primary, #3877aa);
-}
-.dependency-turn[data-status="completed"] small {
-  color: var(--success, #25815d);
-}
-.dependency-turn[data-status="failed"] small {
-  color: var(--danger, #bd4545);
+  border-color: var(--accent);
 }
 .dependency-turn:hover,
 .dependency-turn:focus-visible {
-  outline: 2px solid var(--accent-primary, #3877aa);
+  outline: 2px solid var(--accent);
 }
 .timeline > [id^="message-"]:focus {
-  outline: 2px solid var(--accent-primary, #3877aa);
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
   border-radius: 6px;
 }
@@ -114,6 +106,34 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
+}
+
+.dependency-turn[data-status="skipped"] {
+  border-style: dashed;
+}
+
+.turn-status-pulse {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+  outline: 2px solid color-mix(in srgb, currentColor 35%, transparent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .turn-status-pulse {
+    animation: turn-breathe 1.8s ease-in-out infinite alternate;
+  }
+  @keyframes turn-breathe {
+    from {
+      opacity: 0.35;
+    }
+    to {
+      opacity: 0.85;
+    }
+  }
 }

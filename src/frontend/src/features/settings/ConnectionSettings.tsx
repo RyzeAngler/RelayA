@@ -42,7 +42,7 @@ export function ConnectionSettings({
     );
   return (
     <form
-      className="card-25d"
+      className="surface-card"
       onSubmit={(e) => {
         e.preventDefault();
         if (valid && !save.isPending) save.mutate();

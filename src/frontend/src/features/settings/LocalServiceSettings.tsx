@@ -24,7 +24,7 @@ export function LocalServiceSettings({
   const hub = useQuery({ ...queries.node(), enabled: !services.managed });
   const restart = useMutation({ mutationFn: services.restart });
   return (
-    <div className="card-25d">
+    <div className="surface-card">
       {(["studio", "hub"] as const).map((name) => {
         const service = services.state[name];
         const probe = name === "studio" ? studio : hub;

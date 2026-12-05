@@ -26,11 +26,13 @@ async function checkFileSession(context, room, typeEditor, chatField) {
   assert.equal(writes[0].body.content, "订单字段保持兼容。");
   assert.ok(!("agent" in writes[0].body) && !("timestamp" in writes[0].body));
   await clickLabel("关闭");
-  await input(".delivery-options label select", "files");
+  await clickLabel("交付方式");
+  await click('[role="option"][data-value="files"]');
   await input('[aria-label="交付文件 1"]', "接口方案.md");
   await clickText("添加文件");
   await input('[aria-label="交付文件 2"]', "订单契约.json");
-  await input('[aria-label="文件格式 2"]', "json");
+  await clickLabel("文件格式 2");
+  await click('[role="option"][data-value="json"]');
   await click(`[data-at="${member.id}"]`);
   await typeEditor(chatField, "生成订单文档和契约", false);
   await clickLabel("发送协作消息");
@@ -47,7 +49,7 @@ async function checkFileSession(context, room, typeEditor, chatField) {
   ]);
   assert.equal(submission.body.delivery_mode, "files");
   await until(
-    "document.querySelector('.delivery-options label select')?.value === 'auto' && !document.querySelector('[aria-label=\"交付文件 1\"]')",
+    "document.querySelector('.delivery-options [aria-label=交付方式]')?.textContent.includes('自动识别') && !document.querySelector('[aria-label=\"交付文件 1\"]')",
     "next turn starts with a clean delivery selection",
   );
   const run = api.studio.runs.find((p) => p.room_id === room.id);

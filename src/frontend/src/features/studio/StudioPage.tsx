@@ -1,4 +1,5 @@
 import "./workspace.css";
+import { AnimatePresence } from "motion/react";
 import { lazy, Suspense, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { studioQueries } from "../../api/studioQueries";
@@ -78,22 +79,26 @@ function ActiveSession({ detail }: { detail: RoomDetail }) {
   return (
     <div className="studio-session-layout" data-terminal={mode === "terminal"}>
       <SessionChat detail={detail} />
-      {mode === "terminal" && (
-        <Suspense fallback={<Loading />}>
-          <TerminalWorkspace
-            key={detail.room.active_session_id}
-            sessionID={detail.room.active_session_id}
-            agents={detail.agents}
-            onClose={() => {
-              setMode("chat");
-              document.getElementById("studio-terminal-toggle")?.focus();
-            }}
-          />
-        </Suspense>
-      )}
-      {config && (
-        <SessionConfigDrawer detail={detail} close={() => setConfig(false)} />
-      )}
+      <AnimatePresence initial={false}>
+        {mode === "terminal" && (
+          <Suspense fallback={<Loading />}>
+            <TerminalWorkspace
+              key={detail.room.active_session_id}
+              sessionID={detail.room.active_session_id}
+              agents={detail.agents}
+              onClose={() => {
+                setMode("chat");
+                document.getElementById("studio-terminal-toggle")?.focus();
+              }}
+            />
+          </Suspense>
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {config && (
+          <SessionConfigDrawer detail={detail} close={() => setConfig(false)} />
+        )}
+      </AnimatePresence>
     </div>
   );
 }

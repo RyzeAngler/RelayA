@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { AnimatePresence } from "motion/react";
 import { Tooltip } from "@base-ui/react/tooltip";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Toaster } from "sonner";
@@ -182,7 +183,16 @@ export function App() {
     : services.state.hub;
   return (
     <Tooltip.Provider delay={500}>
-      <div className="desktop-frame">
+      <div
+        className="desktop-frame"
+        data-platform={
+          /Mac.*Electron/.test(navigator.userAgent)
+            ? "mac"
+            : /Windows.*Electron/.test(navigator.userAgent)
+              ? "windows"
+              : "other"
+        }
+      >
         <a className="skip-link" href="#main-content">
           跳转到内容
         </a>
@@ -243,26 +253,28 @@ export function App() {
                 onClick={() => setCollapsed(true)}
               />
             )}
-            {showProjectNavigation && !collapsed && (
-              <WorkspaceSidebar
-                onNew={() => beginCreate()}
-                onOpen={() => setOpeningProject(true)}
-              >
-                <ProjectSidebar
-                  projects={projectList}
-                  onSelect={selectSession}
-                />
-                {projects.isError && (
-                  <button
-                    type="button"
-                    className="v3-nav-item"
-                    onClick={() => void projects.refetch()}
-                  >
-                    项目列表加载失败，重试
-                  </button>
-                )}
-              </WorkspaceSidebar>
-            )}
+            <AnimatePresence initial={false}>
+              {showProjectNavigation && !collapsed && (
+                <WorkspaceSidebar
+                  onNew={() => beginCreate()}
+                  onOpen={() => setOpeningProject(true)}
+                >
+                  <ProjectSidebar
+                    projects={projectList}
+                    onSelect={selectSession}
+                  />
+                  {projects.isError && (
+                    <button
+                      type="button"
+                      className="v3-nav-item"
+                      onClick={() => void projects.refetch()}
+                    >
+                      项目列表加载失败，重试
+                    </button>
+                  )}
+                </WorkspaceSidebar>
+              )}
+            </AnimatePresence>
             <div className="workspace-content">
               {services.state.hub.status === "failed" && localPage && (
                 <ServiceBanner

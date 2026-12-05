@@ -36,7 +36,7 @@
   white-space: nowrap;
 }
 .path-picker-action {
-  color: var(--muted);
+  color: var(--text-secondary);
   font-size: 0.85em;
 }
 .path-picker-clear {

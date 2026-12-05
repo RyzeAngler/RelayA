@@ -1,6 +1,16 @@
 import { replaceEqualDeep } from "@tanstack/react-query";
 import type { Run, Turn, TurnStatus } from "../types/studioRuns";
 
+export function runStatus(run: Run) {
+  if (
+    run.turns.some((t) => ["pending", "queued", "running"].includes(t.status))
+  )
+    return "running";
+  if (run.turns.some((t) => t.status === "failed")) return "failed";
+  if (run.turns.some((t) => t.status === "cancelled")) return "cancelled";
+  return "completed";
+}
+
 export type RoomRuns = { runs: Run[] };
 const stage: Record<TurnStatus, number> = {
   pending: 0,

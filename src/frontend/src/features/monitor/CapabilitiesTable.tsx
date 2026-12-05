@@ -17,7 +17,7 @@ export function CapabilitiesTable({ agent }: { agent: StudioAgentType }) {
   const [kind, setKind] = useState<CapabilityKind | "all">("all");
   const items = useQuery(monitorQueries.capabilities(agent, kind));
   return (
-    <div className="card-25d">
+    <div className="surface-card">
       <div className="mon-table-heading">
         <span>Tools / MCPs / Skills / 规则调用明细</span>
         <div className="seg-pills" aria-label="调用类型">

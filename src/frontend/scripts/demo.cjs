@@ -1,4 +1,15 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain } = require("electron");
+const {
+  app,
+  BrowserWindow,
+  Menu,
+  dialog,
+  ipcMain,
+  Notification,
+} = require("electron");
+const {
+  nativeWindowOptions,
+  showRunNotification,
+} = require("../../../desktop/window-manager.cjs");
 const { randomBytes } = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -43,13 +54,16 @@ async function start() {
       diagnostics: "",
     },
   };
-  async function pickPath(event, kind, options = {}) {
+  function validateSender(event) {
     if (
       event.sender !== window?.webContents ||
       event.senderFrame !== window.webContents.mainFrame ||
       new URL(event.senderFrame.url).origin !== origin
     )
       throw new Error("invalid desktop IPC sender");
+  }
+  async function pickPath(event, kind, options = {}) {
+    validateSender(event);
     const properties = [kind === "directory" ? "openDirectory" : "openFile"];
     if (kind === "directory" && options.allowCreate === true)
       properties.push("createDirectory");
@@ -68,19 +82,25 @@ async function start() {
   ipcMain.handle("suxuan:select-file", (event, options) =>
     pickPath(event, "file", options),
   );
+  ipcMain.handle("suxuan:notify", (event, details) => {
+    validateSender(event);
+    return showRunNotification(Notification, window, details, () => {
+      if (window.isDestroyed()) return;
+      if (window.isMinimized()) window.restore();
+      window.show();
+      window.focus();
+    });
+  });
   ipcMain.handle("suxuan:open-adapter-directory", (event) => {
-    if (event.sender !== window?.webContents)
-      throw new Error("invalid desktop IPC sender");
+    validateSender(event);
     return path.join(sessionDirectory, "adapters");
   });
   ipcMain.handle("suxuan:services:get-state", (event) => {
-    if (event.sender !== window?.webContents)
-      throw new Error("invalid desktop IPC sender");
+    validateSender(event);
     return servicesState;
   });
   ipcMain.handle("suxuan:services:restart", (event, name) => {
-    if (event.sender !== window?.webContents)
-      throw new Error("invalid desktop IPC sender");
+    validateSender(event);
     if (name !== "hub" && name !== "studio")
       throw new Error("invalid service name");
     servicesState = {
@@ -101,8 +121,7 @@ async function start() {
     minWidth: 390,
     minHeight: 600,
     title: "Suxuan · 交互演示（模拟数据）",
-    ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" } : {}),
-    backgroundColor: "#e8e8e8",
+    ...nativeWindowOptions(),
     show: false,
     webPreferences: {
       preload: path.resolve(__dirname, "../../../desktop/preload.cjs"),
@@ -158,7 +177,7 @@ async function start() {
           },
           {
             label: "模拟收到新任务",
-            accelerator: "CmdOrCtrl+N",
+            accelerator: "CmdOrCtrl+Shift+N",
             click: () => {
               const task = structuredClone(createDemoData().tasks[1]);
               task.task_id = `DEMO-${String(nextTask++).padStart(3, "0")}`;

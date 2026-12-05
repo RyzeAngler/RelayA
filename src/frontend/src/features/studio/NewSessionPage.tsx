@@ -117,7 +117,7 @@ export function NewSessionPage({
             </button>
           )}
         </div>
-        <div className="card-25d">
+        <div className="surface-card">
           <div className="ns-grid">
             <div className="ns-field">
               <label htmlFor="nsProj">本地项目</label>
@@ -154,11 +154,11 @@ export function NewSessionPage({
             </button>
           )}
         </div>
-        <div className="card-25d">
+        <div className="surface-card">
           <div style={{ display: "flex", justifyContent: "space-between" }}>
             <strong>选择参与智能体</strong>
             <span
-              style={{ fontSize: 11, color: "var(--text-muted)" }}
+              style={{ fontSize: 12, color: "var(--text-muted)" }}
               aria-live="polite"
             >
               已选 {members.length} 位
@@ -183,7 +183,7 @@ export function NewSessionPage({
                   onClick={() => toggleMember(entry)}
                 >
                   <span
-                    style={{ display: "flex", alignItems: "center", gap: 9 }}
+                    style={{ display: "flex", alignItems: "center", gap: 8 }}
                   >
                     <AgentIcon type={entry.agent_type} size={22} />
                     <span>
@@ -192,7 +192,7 @@ export function NewSessionPage({
                         className="mono"
                         style={{
                           display: "block",
-                          fontSize: 10.5,
+                          fontSize: 12,
                           color: "var(--text-muted)",
                         }}
                       >

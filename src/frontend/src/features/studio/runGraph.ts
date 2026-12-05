@@ -10,19 +10,9 @@ export const turnLabels: Record<TurnStatus, string> = {
   cancelled: "已取消",
   skipped: "已跳过",
 };
-export function runStatus(run: Run) {
-  if (
-    run.turns.some((t) => ["pending", "queued", "running"].includes(t.status))
-  )
-    return "running";
-  if (run.turns.some((t) => t.status === "failed")) return "failed";
-  if (run.turns.some((t) => t.status === "cancelled")) return "cancelled";
-  return "completed";
-}
-
 export const cardWidth = 172,
-  cardHeight = 68,
-  columnGap = 48,
+  cardHeight = 68;
+const columnGap = 48,
   rowGap = 18;
 
 // Kahn layers group simultaneously runnable turns and keep peers in graph order.

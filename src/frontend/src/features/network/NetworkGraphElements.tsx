@@ -16,20 +16,6 @@ function RelationshipNode({ data }: NodeProps<NetworkNode>) {
       data-kind={data.kind}
     >
       <RelationshipHandles />
-      <div
-        className="aura"
-        style={{
-          background: data.task
-            ? data.task.status === "completed"
-              ? "var(--ok)"
-              : data.task.status === "running"
-                ? "var(--info)"
-                : "var(--warn)"
-            : data.local
-              ? "var(--info)"
-              : "var(--ok)",
-        }}
-      />
       <div className="mono hub-node-kind">
         {data.kind === "person" ? "MEMBER" : "TASK"}
       </div>

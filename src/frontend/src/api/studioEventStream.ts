@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   connectionFromState,
   fetchConnection,
@@ -7,11 +7,12 @@ import {
   subscribeServices,
 } from "./serviceClients";
 import { readSseFrames, waitForSseRetry } from "./sseClient";
-import { applyTurn, type RoomRuns } from "./runSnapshots";
+import { applyTurn, runStatus, type RoomRuns } from "./runSnapshots";
 import { studioQueries } from "./studioQueries";
 import { getDesktopBridge } from "../lib/desktopBridge";
 import type { RoomMessages } from "./roomMessageSnapshots";
 import type { RoomDetail, StudioEvent } from "../types/studio";
+import type { Run } from "../types/studioRuns";
 
 const RECONNECT_KEYS: readonly (readonly string[])[] = [
   ["studio", "projects"],
@@ -181,11 +182,48 @@ export function subscribeStudioEvents(
   };
 }
 
+async function notifyFinishedRun(
+  client: QueryClient,
+  event: StudioEvent,
+  cached: Run | undefined,
+  notified: Set<string>,
+) {
+  const { room_id: roomID, session_id: sessionID, turn } = event;
+  const bridge = getDesktopBridge();
+  if (!bridge || !turn || !roomID || notified.has(turn.run_id)) return;
+  if (!["completed", "failed", "skipped", "cancelled"].includes(turn.status))
+    return;
+  let run = cached;
+  // A run can finish in a room that has never been opened in this window.
+  if (!run && sessionID) {
+    const snapshot = await client.fetchQuery({
+      ...studioQueries.runs(roomID, sessionID),
+      staleTime: 0,
+    });
+    run = snapshot.runs.find(
+      (item) => item.id === turn.run_id && item.session_id === sessionID,
+    );
+  }
+  if (!run || run.turns.length < 2 || notified.has(run.id)) return;
+  const status = runStatus(run);
+  if (status !== "completed" && status !== "failed") return;
+  const room = client.getQueryData<RoomDetail>(["studio", "room", roomID]);
+  const title = room?.room.title.trim().slice(0, 160) || "协作会话";
+  notified.add(run.id);
+  try {
+    await bridge.notify({ status, title });
+  } catch (error) {
+    notified.delete(run.id);
+    throw error;
+  }
+}
+
 export function useStudioEventSync(): void {
   const client = useQueryClient();
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const pending = new Map<string, readonly string[]>();
+    const notified = new Set<string>();
     const flush = () => {
       timer = undefined;
       const keys = [...pending.values()];
@@ -226,14 +264,21 @@ export function useStudioEventSync(): void {
             event.turn
           ) {
             const turn = event.turn;
+            let updatedRun: Run | undefined;
             for (const [key, snapshot] of client.getQueriesData<RoomRuns>({
               queryKey: ["studio", "runs", event.room_id],
             })) {
               if (snapshot?.runs.some((run) => run.id === turn.run_id)) {
-                client.setQueryData(key, applyTurn(snapshot, turn));
+                const updated = applyTurn(snapshot, turn);
+                client.setQueryData(key, updated);
+                updatedRun = updated.runs.find((run) => run.id === turn.run_id);
                 applied = true;
               }
             }
+            void notifyFinishedRun(client, event, updatedRun, notified).catch(
+              (error: unknown) =>
+                console.error("Studio notification failed", error),
+            );
           }
           queue(applied ? keys.filter((key) => key[1] !== "runs") : keys);
           return;

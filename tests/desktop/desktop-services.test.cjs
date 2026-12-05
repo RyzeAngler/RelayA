@@ -15,8 +15,12 @@ function fakeElectron(services, showOpenDialog = async () => ({ filePaths: ["/pr
   const handlers = new Map();
   let current;
   class BrowserWindow extends EventEmitter {
-    constructor() {
+    constructor(options) {
       super(); current = this;
+      this.options = options;
+      this.focused = false;
+      this.visible = false;
+      this.minimized = false;
       this.webContents = new EventEmitter();
       this.webContents.mainFrame = { url: "" };
       this.webContents.setWindowOpenHandler = () => {};
@@ -25,9 +29,14 @@ function fakeElectron(services, showOpenDialog = async () => ({ filePaths: ["/pr
     }
     isDestroyed() { return false; }
     async loadURL(url) { this.webContents.mainFrame.url = url; this.emit("ready-to-show"); }
-    show() {}
+    show() { this.visible = true; }
+    hide() { this.visible = this.focused = false; }
+    focus() { this.focused = true; }
+    restore() { this.minimized = false; }
+    isMinimized() { return this.minimized; }
+    isFocused() { return this.focused; }
   }
-  const manager = createWindowManager({ BrowserWindow, services, ...directoryOptions,
+  const manager = createWindowManager({ BrowserWindow, services, isQuitting: () => false, ...directoryOptions,
     dialog: { showOpenDialog },
     ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, preloadPath: "/preload.cjs" });
   renderer.invoke = (channel, ...args) => Promise.resolve().then(() => handlers.get(channel)(
@@ -140,7 +149,7 @@ test("Desktop IPC rejects another sender, a subframe, changed origin and unknown
   await electron.manager.open({ url: "http://127.0.0.1:45000/" });
   const window = electron.current();
   const valid = { sender: window.webContents, senderFrame: window.webContents.mainFrame };
-  for (const channel of ["suxuan:services:get-state", "suxuan:services:restart", "suxuan:select-directory", "suxuan:select-file", "suxuan:open-adapter-directory"]) {
+  for (const channel of ["suxuan:services:get-state", "suxuan:services:restart", "suxuan:select-directory", "suxuan:select-file", "suxuan:open-adapter-directory", "suxuan:notify"]) {
     const handler = electron.handlers.get(channel);
     await assert.rejects(async () => handler({ ...valid, sender: {} }, "hub"), /invalid desktop IPC sender/);
     await assert.rejects(async () => handler({ ...valid, senderFrame: { url: "http://127.0.0.1:45000/frame" } }, "hub"), /invalid desktop IPC sender/);
@@ -151,6 +160,69 @@ test("Desktop IPC rejects another sender, a subframe, changed origin and unknown
   assert.throws(() => electron.handlers.get("suxuan:services:restart")(valid, "unknown"), /invalid service name/);
   assert.deepEqual(await electron.handlers.get("suxuan:services:get-state")(valid), services.getState());
   assert.equal(await electron.handlers.get("suxuan:select-directory")(valid), "/project");
+});
+
+test("window chrome retains renderer isolation on macOS and Windows", async () => {
+  for (const platform of ["darwin", "win32"]) {
+    const electron = fakeElectron({}, undefined, { platform });
+    const { options } = await electron.manager.open({ url: "http://127.0.0.1:45000/" });
+    assert.equal(options.backgroundColor, "#00000000");
+    assert.deepEqual(options.webPreferences, { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: "/preload.cjs" });
+    if (platform === "darwin") {
+      assert.equal(options.titleBarStyle, "hiddenInset");
+      assert.deepEqual(options.trafficLightPosition, { x: 14, y: 14 });
+      assert.equal(options.vibrancy, "under-window");
+      assert.equal(options.visualEffectState, "active");
+    } else {
+      assert.equal(options.titleBarStyle, "hidden");
+      assert.equal(options.backgroundMaterial, "mica");
+      assert.equal(options.titleBarOverlay.height, 36);
+    }
+  }
+});
+
+test("close hides the window while both services stay ready; notification click restores it", async (t) => {
+  const { origin, services } = await setup(t);
+  const shown = [];
+  let quitting = false;
+  class Notification extends EventEmitter {
+    static isSupported() { return true; }
+    constructor(options) { super(); this.options = options; }
+    show() { shown.push(this); }
+  }
+  const electron = fakeElectron(services, undefined, { Notification, isQuitting: () => quitting });
+  electron.manager.registerIpcHandlers();
+  const window = await electron.manager.open({ url: origin });
+  const bridge = await electron.preload();
+  await services.start(origin);
+  const before = services.getState();
+  window.focus();
+  assert.equal(await bridge.notify({ status: "completed", title: "设计评审" }), false);
+  let prevented = 0;
+  window.emit("close", { preventDefault() { prevented++; } });
+  assert.equal(prevented, 1);
+  assert.equal(window.visible, false);
+  const after = services.getState();
+  for (const name of ["hub", "studio"]) {
+    assert.equal(after[name].status, "ready");
+    assert.equal(after[name].pid, before[name].pid);
+    process.kill(after[name].pid, 0);
+  }
+  for (const payload of [undefined, { status: "running", title: "A" }, { status: "failed", title: " " }, { status: "failed", title: "a".repeat(161) }]) {
+    await assert.rejects(bridge.notify(payload), /invalid run notification/);
+  }
+  for (const [status, title] of [["completed", "任务已完成"], ["failed", "任务执行失败"]]) {
+    assert.equal(await bridge.notify({ status, title: "设计评审" }), true);
+    assert.deepEqual(shown.at(-1).options, { title, body: "设计评审" });
+  }
+  window.minimized = true;
+  shown.at(-1).emit("click");
+  assert.equal(window.visible, true);
+  assert.equal(window.focused, true);
+  assert.equal(window.minimized, false);
+  quitting = true;
+  window.emit("close", { preventDefault() { prevented++; } });
+  assert.equal(prevented, 1);
 });
 
 test("Path picker preload uses scoped single-selection native dialogs", async () => {

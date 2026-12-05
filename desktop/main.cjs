@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, shell, Menu, MenuItem } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, shell, Menu, MenuItem, nativeImage, Notification, powerSaveBlocker, Tray } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 const { buildProviderEnvironment, createProviderEnvironmentResolver } = require("./provider-environment.cjs");
@@ -13,6 +13,7 @@ const { createUiServer } = require("./ui-server.cjs");
 const { createWindowManager } = require("./window-manager.cjs");
 
 app.setName("Suxuan");
+if (process.platform === "win32") app.setAppUserModelId("com.suxuan.desktop");
 const userDataDirectory = app.commandLine.getSwitchValue("user-data-dir");
 if (userDataDirectory) {
   if (!path.isAbsolute(userDataDirectory)) throw new Error("--user-data-dir must be an absolute path");
@@ -26,6 +27,8 @@ if (!hasSingleInstance) {
 } else {
   let isQuitting = false;
   let isInstallingCodexPlugin = false;
+  let tray;
+  let powerBlockerID;
 
   function resourcePath(...parts) {
     const root = app.isPackaged
@@ -47,9 +50,11 @@ if (!hasSingleInstance) {
   const iconPath = resourcePath("icons", "icon.png");
   const windowManager = createWindowManager({
     BrowserWindow,
+    Notification,
     dialog,
     iconPath,
     ipcMain,
+    isQuitting: () => isQuitting,
     shell, userDataDir: app.getPath("userData"),
     preloadPath: path.join(__dirname, "preload.cjs"),
     services,
@@ -129,6 +134,36 @@ if (!hasSingleInstance) {
     if (!launchingWindow) launchingWindow = openWindow().finally(() => { launchingWindow = undefined; });
     return launchingWindow;
   }
+
+  function showWindow() {
+    if (isQuitting || !app.isReady()) return;
+    if (windowManager.getWindow()) windowManager.focus();
+    else launchWindow().catch((error) => console.error("Suxuan window open failed", error));
+  }
+
+  function releasePowerBlocker() {
+    if (powerBlockerID !== undefined) {
+      powerSaveBlocker.stop(powerBlockerID);
+      powerBlockerID = undefined;
+    }
+  }
+
+  function installTray() {
+    const image = nativeImage.createFromPath(iconPath);
+    if (image.isEmpty()) throw new Error("无法加载 Suxuan 托盘图标");
+    tray = new Tray(image.resize({ width: process.platform === "darwin" ? 18 : 24 }));
+    tray.setToolTip("Suxuan");
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: "打开 Suxuan", click: showWindow },
+      { label: "防休眠保活", type: "checkbox", checked: false, click(item) {
+        if (isQuitting) return;
+        if (!item.checked) releasePowerBlocker();
+        else if (powerBlockerID === undefined) powerBlockerID = powerSaveBlocker.start("prevent-app-suspension");
+      } },
+      { type: "separator" },
+      { label: "退出 Suxuan", click: () => app.quit() },
+    ]));
+  }
   async function openWindow() {
     if (isQuitting) return;
     const development = developmentAddress({ isPackaged: app.isPackaged });
@@ -145,14 +180,16 @@ if (!hasSingleInstance) {
 
   windowManager.registerIpcHandlers();
 
-  app.on("second-instance", () => windowManager.focus());
+  app.on("second-instance", showWindow);
 
   app.whenReady().then(async () => {
     try {
+      if (isQuitting) return;
       if (!app.isPackaged && process.platform === "darwin" && fs.existsSync(iconPath)) {
         app.dock?.setIcon(iconPath);
       }
       installApplicationMenu();
+      installTray();
       await launchWindow();
     } catch (error) {
       console.error(error);
@@ -167,13 +204,10 @@ if (!hasSingleInstance) {
     }
   });
 
-  installShutdownHandlers({ app, services, uiServer, onQuitting: () => { isQuitting = true; } });
-  app.on("window-all-closed", () => {
-    if (process.platform !== "darwin") app.quit();
-  });
-  app.on("activate", () => {
-    if (!isQuitting && BrowserWindow.getAllWindows().length === 0) {
-      launchWindow().catch(console.error);
-    }
-  });
+  installShutdownHandlers({ app, services, uiServer, onQuitting: () => {
+    isQuitting = true;
+    releasePowerBlocker();
+    tray?.destroy();
+  } });
+  app.on("activate", showWindow);
 }

@@ -33,6 +33,10 @@ export interface DirectoryPickerOptions extends FilePickerOptions {
 
 export interface SuxuanDesktopBridge {
   packaged: boolean;
+  notify: (run: {
+    status: "completed" | "failed";
+    title: string;
+  }) => Promise<boolean>;
   selectDirectory?: (
     options?: DirectoryPickerOptions,
   ) => Promise<string | null>;

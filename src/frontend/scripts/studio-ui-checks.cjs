@@ -1,6 +1,7 @@
 async function runStudioChecks(context) {
   const {
     win,
+    notifications,
     api,
     evaluate,
     until,
@@ -56,12 +57,10 @@ async function runStudioChecks(context) {
       await click(".command-results button");
     }
   };
-  const assertProjectListClosed = async () =>
-    assert.equal(
-      await evaluate(
-        'document.querySelector("#workspace-sidebar, .project-scrim, [aria-controls=workspace-sidebar]") === null',
-      ),
-      true,
+  const assertProjectListClosed = () =>
+    until(
+      'document.querySelector("#workspace-sidebar, .project-scrim, [aria-controls=workspace-sidebar]") === null',
+      "project sidebar and controls finish closing",
     );
   await openRoom();
 
@@ -69,6 +68,15 @@ async function runStudioChecks(context) {
     `document.querySelectorAll('.studio-message').length === 2`,
     "Studio fixture messages",
   );
+  if (process.platform === "darwin") {
+    assert.deepEqual(win.getWindowButtonPosition(), { x: 14, y: 14 });
+    assert.ok(
+      await evaluate(
+        "document.querySelector('.native-macos [aria-label=切换侧边栏]').getBoundingClientRect().left >= 72",
+      ),
+      "sidebar control clears native macOS traffic lights",
+    );
+  }
   assert.ok(
     await evaluate(
       `!document.querySelector('.no-edit-choice') && document.querySelectorAll('.desktop-frame > .top-frame').length === 1 && !!document.querySelector('.top-right [aria-label="运行窗口"]') && !!document.querySelector('.top-right [aria-label="会话配置"]') && !!document.querySelector('select[aria-label="设置主持人"]') && !document.querySelector('.v3-sidebar-tree').textContent.includes('feat/multi-agent-studio')`,
@@ -124,7 +132,8 @@ async function runStudioChecks(context) {
     ),
   );
   await captureThemes("tri-pane");
-  await input("#runSel", "room-agent-deepseek-harness");
+  await click("#runSel");
+  await click('[role="option"][data-value="room-agent-deepseek-harness"]');
   await until(
     "!!document.querySelector('.run-body.execution-log')",
     "streaming run window",
@@ -192,7 +201,8 @@ async function runStudioChecks(context) {
   inflight.seq = 5;
   api.publishStudio("message.updated", { room_id: roomID, message: inflight });
   api.publishStudio("agent.updated", { room_id: roomID });
-  await input("#runSel", "room-agent-codex");
+  await click("#runSel");
+  await click('[role="option"][data-value="room-agent-codex"]');
   await until(
     "document.querySelector('.v3-terminal-host')?.dataset.phase==='connected'",
     "native member reattached",
@@ -565,6 +575,25 @@ async function runStudioChecks(context) {
     "document.querySelector('.dependency-progress')?.textContent.includes('1/2') && !!document.querySelector('.dependency-turn[data-status=failed]')",
     "SSE refreshes this turn and aggregate progress",
   );
+  const before = notifications.length;
+  Object.assign(run.turns[1], { status: "completed" });
+  api.publishStudio("turn.updated", {
+    room_id: firstRoom.id,
+    session_id: firstRoom.active_session_id,
+    turn: run.turns[1],
+  });
+  await until(
+    "document.querySelector('.dependency-progress')?.textContent.includes('2/2')",
+    "all parallel turns settle",
+  );
+  assert.deepEqual(notifications.slice(before), [
+    { status: "failed", title: firstRoom.title },
+  ]);
+  api.publishStudio("turn.updated", {
+    room_id: firstRoom.id,
+    session_id: firstRoom.active_session_id,
+    turn: run.turns[1],
+  });
   await click(".dependency-toggle");
   passed(
     "run graph opens inline, navigates to a reply and tracks parallel progress (Electron/fixture)",
@@ -579,7 +608,24 @@ async function runStudioChecks(context) {
     "document.querySelector('.dependency-active')?.textContent.includes('Codex 执行中')",
     "serial run received",
   );
+  assert.equal(
+    notifications.length,
+    before + 1,
+    "replayed terminal update does not duplicate the notification",
+  );
   const serial = api.studio.runs.findLast((r) => r.room_id === firstRoom.id);
+  await clickLabel("选择运行");
+  await click(`[role="option"][data-value="${run.id}"]`);
+  await until(
+    "document.querySelector('.dependency-progress')?.textContent.includes('2/2')",
+    "run selector restores completed parallel work",
+  );
+  await clickLabel("选择运行");
+  await click(`[role="option"][data-value="${serial.id}"]`);
+  await until(
+    "document.querySelector('.dependency-active')?.textContent.includes('Codex 执行中')",
+    "run selector returns to the executing serial handoff",
+  );
   const [producer, reviewer] = serial.turns;
   assert.deepEqual(serial.edges, [
     { from_turn_id: producer.id, to_turn_id: reviewer.id },

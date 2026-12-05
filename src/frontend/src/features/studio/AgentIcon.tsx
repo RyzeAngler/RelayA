@@ -1,13 +1,6 @@
 import { useId } from "react";
 import "./agent-icon.css";
 
-const palette = {
-  codex: { color: "#3b82f6", glow: "rgba(59,130,246,0.32)" },
-  antigravity: { color: "#a855f7", glow: "rgba(168,85,247,0.32)" },
-  claude: { color: "#f59e0b", glow: "rgba(245,158,11,0.32)" },
-  generic: { color: "#10b981", glow: "rgba(16,185,129,0.32)" },
-} as const;
-
 function brandOf(type?: string) {
   switch (type) {
     case "codex":
@@ -17,10 +10,6 @@ function brandOf(type?: string) {
     default:
       return "generic";
   }
-}
-
-export function agentPalette(type: string) {
-  return palette[brandOf(type)];
 }
 
 export function AgentIcon({

@@ -1,0 +1,109 @@
+.glass-select-trigger {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 8px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+
+.glass-select-trigger:is(:hover, [data-popup-open]):not(:disabled) {
+  background: var(--bg-active);
+}
+
+.glass-select-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.glass-select-trigger:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.glass-select-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.glass-select-icon {
+  display: inline-flex;
+  color: var(--text-muted);
+}
+
+.glass-select-positioner {
+  z-index: 1000;
+}
+
+.glass-select-popup {
+  box-sizing: border-box;
+  width: max-content;
+  min-width: var(--anchor-width);
+  max-width: min(320px, var(--available-width));
+  max-height: min(320px, var(--available-height));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  background: var(--bg-glass-float);
+  backdrop-filter: var(--glass-blur);
+  color: var(--text-primary);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--r-md);
+  box-shadow:
+    var(--glass-rim),
+    0 5px 18px #00000020;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.glass-select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.glass-select-option[data-highlighted] {
+  background: var(--bg-active);
+}
+
+.glass-select-check {
+  display: inline-flex;
+  color: var(--accent);
+}
+
+.run-head .glass-select-trigger {
+  max-width: 160px;
+  color: #f4f4f5;
+  border-color: #ffffff24;
+  background: #ffffff10;
+}
+
+.run-head .glass-select-trigger:is(:hover, [data-popup-open]):not(:disabled) {
+  background: #ffffff20;
+}
+
+.run-head .glass-select-icon {
+  color: #c4c8d2;
+}
+
+.dependency-bar .glass-select-trigger {
+  max-width: 40%;
+}
