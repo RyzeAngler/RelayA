@@ -183,6 +183,9 @@ func loadRun(ctx context.Context, tx *sql.Tx, id string) (chatroom.Run, error) {
 	if err != nil {
 		return run, err
 	}
+	if err = loadReportedFiles(ctx, tx, &run); err != nil {
+		return run, err
+	}
 	rows, err := tx.QueryContext(ctx, "SELECT from_turn_id,to_turn_id FROM turn_edges WHERE run_id=? ORDER BY from_turn_id,to_turn_id", id)
 	if err != nil {
 		return run, err

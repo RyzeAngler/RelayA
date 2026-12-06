@@ -2,7 +2,7 @@
 doc_type: public
 title: "Suxuan Desktop REST API 接口清单"
 audience: api
-last_verified_at: 2026-12-04
+last_verified_at: 2026-12-06
 source_of_truth:
   - "src/backend/infrastructure/inbound/restapi/"
   - "src/backend/studio/infrastructure/inbound/restapi/"
@@ -1847,17 +1847,24 @@ JSON 成功响应为 `{"code":0,"message":"OK","data":...}`；错误为 `{"code"
 | --- | --- | --- |
 | 提交任务 | `POST /rooms/{id}/runs` | Run，含 `id`、`trigger_msg_id`、`turns`、`edges` |
 | 读取当前会话的运行记录 | `GET /rooms/{id}/runs` | `{runs: [...]}` |
-| 阅读产物 | `GET /rooms/{id}/runs/{run}/turns/{turn}/artifact`，可用查询参数 `path` 选择已交付文件 | `{content: "..."}` |
+| 阅读产物 | `GET /rooms/{id}/runs/{run}/turns/{turn}/artifact`。用 `path` 指定相对路径。省略时读取本轮首个已登记交付。 | `{content: "..."}` |
 | 设置主持人 | `PATCH /rooms/{id}/orchestration`，字段为 `host_agent_id`、`always_use_host` | 房间 |
 | 重置房间会话 | `POST /rooms/{id}/new-session`，传入当前 `session_id` | 绑定新会话的房间 |
 
 新会话的提交可带 `delivery_mode`（`auto`、`chat` 或 `files`）与 `outputs`。每个输出包含成员目录内的文件名 `path` 及 `format`（`stage-markdown`、`json` 或 `raw`）。成员按原生会话排队，不同成员可在同一项目中并行工作。
 
+完成的 Turn 用 `deliveries` 返回已登记文件的路径、摘要与字节数。普通聊天中新建并在最终回复明确报告的阶段 Markdown 或 JSON 可登记。若聊天中的可选文件核验失败，`reported_files` 返回这条路径及 `error`。历史回合中 `reported_files` 内没有 `error` 的路径可传给阅读产物接口，预览磁盘上的当前文件。已有交付记录的文件仍按摘要校验。
+
 | 会话文件与交互 | 请求 |
 | --- | --- |
-| 读取、追加共享记忆 | `GET/POST /rooms/{id}/sessions/{session}/memory`。追加传 `request_id`、`content`，保存已完成成员回复时加 `source_message_id`。 |
+| 读取共享记忆 | `GET /rooms/{id}/sessions/{session}/memory`。返回 `{entries: [...]}`，每项含 `id`、`version`、`timestamp`、`agent`、`content`。 |
+| 追加共享记忆 | `POST /rooms/{id}/sessions/{session}/memory`。传 `request_id`、`content`，保存已完成成员回复时加 `source_message_id`。返回条目。 |
+| 编辑共享记忆 | `PATCH /rooms/{id}/sessions/{session}/memory/{entry}`。传操作 UUID `request_id`、`expected_version`、`content`。 |
+| 删除共享记忆 | `DELETE /rooms/{id}/sessions/{session}/memory/{entry}`。传 JSON 请求体，字段为操作 UUID `request_id` 和 `expected_version`。 |
 | 查看原生待处理请求 | `GET /rooms/{id}/native-interactions` |
 | 答复指定请求 | `POST /rooms/{id}/native-interactions/{interaction}/answer`，按请求类型传 `outcome` 或 `answers`。 |
+
+编辑和删除返回 `{id,version,digest,status}`，其中 `status` 为 `edited` 或 `deleted`。以相同操作标识和请求内容重试可取回同一回执。版本过期或操作标识被不同请求复用时返回 HTTP 409。
 
 建图提交后，`run.created` 事件的 `run` 字段携带完整拓扑。随后 `turn.updated` 事件的 `turn` 字段携带轮次身份、状态、错误和起止时间。依赖边用 `from_turn_id`、`to_turn_id` 表示。失败或取消会将尚未开始的下游标为 `skipped`，`blocked_by` 指向引发跳过的轮次。重新连接时可读取会话的 Run 列表。
 

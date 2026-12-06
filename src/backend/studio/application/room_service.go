@@ -154,6 +154,9 @@ func (s *RoomService) ListRuns(ctx context.Context, roomID string) ([]chatroom.R
 	if err != nil {
 		return nil, err
 	}
+	if err := s.config.Runs.RestoreReportedFiles(ctx, roomID, room.ActiveSessionID); err != nil {
+		return nil, err
+	}
 	return s.config.Runs.ListRuns(ctx, roomID, room.ActiveSessionID)
 }
 func (s *RoomService) Recover(ctx context.Context) error {

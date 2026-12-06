@@ -28,14 +28,19 @@ func referenceSchema(ctx context.Context, ddl string) (_ map[string]string, err 
 }
 
 func validateSchema(ctx context.Context, actual map[string]string) error {
-	expected, err := referenceSchema(ctx, schema)
+	matches, err := matchesSchema(ctx, actual, schema)
 	if err != nil {
 		return err
 	}
-	if !maps.Equal(actual, expected) {
+	if !matches {
 		return ErrIncompatibleSchema
 	}
 	return nil
+}
+
+func matchesSchema(ctx context.Context, actual map[string]string, ddl string) (bool, error) {
+	expected, err := referenceSchema(ctx, ddl)
+	return maps.Equal(actual, expected), err
 }
 
 func schemaObjects(ctx context.Context, db interface {

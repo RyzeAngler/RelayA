@@ -2,7 +2,7 @@
 doc_type: public
 title: "故障排查"
 audience: user
-last_verified_at: 2026-12-04
+last_verified_at: 2026-12-06
 ---
 
 # 故障排查
@@ -25,7 +25,7 @@ last_verified_at: 2026-12-04
 
 ### 提示“Suxuan 服务提前退出”且包含`incompatible sqlite schema`或`incompatible studio sqlite schema`
 
-Hub 检查必需的表和列，Studio 还核对表的完整定义和索引。遇到已识别的 `9364bde` 旧结构时，Studio 会先归档数据库，再在启动时自动升级一次。项目、会话、聊天和用量在新版继续可用。暂停的旧执行保存在归档中。备份位于数据目录中的 `studio-upgrade-*/studio-before-upgrade.db`。
+Hub 检查必需的表和列，Studio 还核对表的完整定义和索引。遇到已支持的旧结构时，Studio 会先备份数据库，再在启动时自动升级一次。项目、会话、聊天和用量在新版继续可用。从共享记忆仅支持添加的上一版升级时，已有条目可以在会话配置中编辑和删除。从 `9364bde` 升级时，暂停的旧执行保存在备份中。备份位于数据目录中的 `studio-upgrade-*/studio-before-upgrade.db`。
 
 如果启动仍提示结构不兼容，先查看诊断里提到的数据结构、升级阶段或备份路径。
 

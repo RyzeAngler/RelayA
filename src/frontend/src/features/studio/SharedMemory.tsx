@@ -2,9 +2,10 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { formatErrorMessage } from "../../api/queries";
 import { memoryKey, studioMemory } from "../../api/studioMemory";
-import { useStudioMutation } from "../../api/studioQueries";
+import { studioQueries, useStudioMutation } from "../../api/studioQueries";
 import type { StudioRoom, RoomMessage } from "../../types/studio";
 import { QueryError } from "../../components/ui";
+import { SharedMemoryEntries } from "./SharedMemoryEntries";
 
 export function SaveMessageMemory({
   room,
@@ -14,12 +15,17 @@ export function SaveMessageMemory({
   message: RoomMessage;
 }) {
   const [requestID] = useState(() => crypto.randomUUID());
-  const save = useStudioMutation([memoryKey(room)], () =>
-    studioMemory.append(room, {
-      request_id: requestID,
-      content: message.content_markdown,
-      source_message_id: message.id,
-    }),
+  const save = useStudioMutation(
+    [
+      memoryKey(room),
+      studioQueries.runs(room.id, room.active_session_id).queryKey,
+    ],
+    () =>
+      studioMemory.append(room, {
+        request_id: requestID,
+        content: message.content_markdown,
+        source_message_id: message.id,
+      }),
   );
   return (
     <>
@@ -58,26 +64,19 @@ export function SharedMemory({ room }: { room: StudioRoom }) {
   return (
     <section className="shared-memory">
       <h3>共享记忆</h3>
-      {query.isError ? (
+      {query.isError && (
         <QueryError error={query.error} retry={() => void query.refetch()} />
-      ) : query.isPending ? (
-        <span role="status">正在读取…</span>
-      ) : query.data.entries.length ? (
-        <ol>
-          {query.data.entries.map((entry, i) => (
-            <li key={i}>
-              <small>
-                {entry.agent === "user" ? "我" : entry.agent} ·{" "}
-                <time dateTime={entry.timestamp}>
-                  {new Date(entry.timestamp).toLocaleString()}
-                </time>
-              </small>
-              <p>{entry.content}</p>
-            </li>
-          ))}
-        </ol>
-      ) : (
-        <p className="muted">此会话尚无共享记忆。</p>
+      )}
+      {query.isPending && <span role="status">正在读取…</span>}
+      {query.data && (
+        <SharedMemoryEntries
+          room={room}
+          entries={query.data.entries}
+          refresh={async () => {
+            const latest = await query.refetch();
+            return latest.isSuccess ? latest.data.entries : undefined;
+          }}
+        />
       )}
       <form
         onSubmit={(e) => {

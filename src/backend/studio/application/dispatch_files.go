@@ -26,7 +26,7 @@ func (s *TurnRunner) beginDelivery(job *roomJob, agent chatroom.RoomAgent) error
 	if err := s.verifyInputs(job.context, files, root, run, node); err != nil {
 		return err
 	}
-	before, err := files.SnapshotMember(root, run.SessionID, agent.ArtifactDir)
+	before, err := files.SnapshotMember(root, run.SessionID, agent.ArtifactDir, false)
 	job.before = before
 	return err
 }
@@ -73,9 +73,31 @@ func (s *TurnRunner) finishDelivery(ctx context.Context, job *roomJob, agent cha
 	if err := s.verifyInputs(ctx, files, root, run, node); err != nil {
 		return nil, err
 	}
+	if node.DeliveryMode == "chat" && len(node.Outputs) == 0 {
+		var refs []chatroom.DeliveryRef
+		for _, filename := range chatroom.ReportedPaths(job.finalText, run.SessionID, agent.ArtifactDir) {
+			format := chatroom.ReportedFormat(filename)
+			var ref chatroom.DeliveryRef
+			err := ctx.Err()
+			if err == nil {
+				switch {
+				case format == "":
+					err = errors.New("不支持的交付文件格式")
+				default:
+					ref, err = files.InspectReportedDelivery(root, run.SessionID, filename, format, job.before)
+				}
+			}
+			if err != nil {
+				job.turn.ReportedFiles = append(job.turn.ReportedFiles, chatroom.ReportedFile{Path: filename, Error: err.Error()})
+				continue
+			}
+			refs = append(refs, ref)
+		}
+		return refs, nil
+	}
 	specs := slices.Clone(node.Outputs)
 	if len(specs) == 0 && node.DeliveryMode != "chat" {
-		after, err := files.SnapshotMember(root, run.SessionID, agent.ArtifactDir)
+		after, err := files.SnapshotMember(root, run.SessionID, agent.ArtifactDir, true)
 		if err != nil {
 			return nil, err
 		}
@@ -141,19 +163,51 @@ func (s *RoomService) ArtifactAt(ctx context.Context, roomID, runID, turnID, fil
 		return "", chatroom.ErrNotFound
 	}
 	for _, turn := range run.Turns {
-		if turn.ID != turnID {
+		if turn.ID != turnID || turn.Status != chatroom.TurnCompleted {
 			continue
 		}
-		for _, ref := range turn.Deliveries {
-			if filename != "" && ref.Path != filename {
-				continue
-			}
-			project, err := s.config.Projects.GetProject(ctx, room.ProjectID)
-			if err != nil {
-				return "", err
-			}
-			return s.config.Files.ReadDelivery(project.RootPath, run.SessionID, ref)
+		project, err := s.config.Projects.GetProject(ctx, room.ProjectID)
+		if err != nil {
+			return "", err
 		}
+		for _, ref := range turn.Deliveries {
+			if filename == "" || ref.Path == filename {
+				return s.config.Files.ReadDelivery(project.RootPath, run.SessionID, ref)
+			}
+		}
+		if filename == "" {
+			break
+		}
+		// Hydrate old excerpts before authorizing a path supplied by the UI.
+		history, err := s.ListRuns(ctx, room.ID)
+		if err != nil {
+			return "", err
+		}
+		allowed := false
+		var published []chatroom.DeliveryRef
+		for _, graph := range history {
+			for _, node := range graph.Turns {
+				if graph.ID == run.ID && node.ID == turnID {
+					for _, file := range node.ReportedFiles {
+						if file.Path == filename && file.Error == "" {
+							allowed = true
+						}
+					}
+				}
+				published = append(published, node.Deliveries...)
+			}
+		}
+		if !allowed {
+			break
+		}
+		agent, err := s.config.Rooms.GetRoomAgent(ctx, turn.AgentID)
+		if err != nil {
+			return "", err
+		}
+		if agent.RoomID != room.ID || len(chatroom.ReportedPaths(filename, run.SessionID, agent.ArtifactDir)) != 1 || chatroom.ReportedFormat(filename) == "" {
+			break
+		}
+		return s.config.Files.ReadCurrentDelivery(project.RootPath, run.SessionID, filename, published)
 	}
 	return "", chatroom.ErrNotFound
 }

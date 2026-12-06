@@ -23,7 +23,7 @@ func (s *dispatchRuns) ClaimReadyTurns(context.Context, string) ([]chatroom.Turn
 	return []chatroom.Turn{s.turn}, nil
 }
 
-func (s *dispatchRuns) FinishTurn(_ context.Context, _ string, status chatroom.TurnStatus, detail string, _ []chatroom.DeliveryRef, _ *chatroom.RoomMessage) ([]chatroom.Turn, error) {
+func (s *dispatchRuns) FinishTurn(_ context.Context, _ string, status chatroom.TurnStatus, detail string, _ []chatroom.DeliveryRef, _ *chatroom.RoomMessage, _ ...chatroom.ReportedFile) ([]chatroom.Turn, error) {
 	s.turn.Status, s.turn.ErrorText = status, detail
 	return []chatroom.Turn{s.turn}, nil
 }

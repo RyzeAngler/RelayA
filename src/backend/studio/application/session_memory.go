@@ -8,11 +8,13 @@ import (
 	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
 )
 
-// MemoryEntry is exactly one line of the human-readable shared memory file.
+// MemoryEntry adds the storage identity and revision to the public JSONL fields.
 type MemoryEntry struct {
 	Timestamp string `json:"timestamp"`
 	Agent     string `json:"agent"`
 	Content   string `json:"content"`
+	ID        string `json:"id,omitempty"`
+	Version   int    `json:"version,omitempty"`
 }
 
 type MemoryRequest struct {
@@ -21,9 +23,23 @@ type MemoryRequest struct {
 	SourceMessageID string `json:"source_message_id,omitempty"`
 }
 
+type MemoryChangeRequest struct {
+	RequestID       string `json:"request_id"`
+	ExpectedVersion int    `json:"expected_version"`
+	Content         string `json:"content,omitempty"`
+}
+
+type MemoryChangeReceipt struct {
+	ID      string `json:"id"`
+	Version int    `json:"version"`
+	Digest  string `json:"digest"`
+	Status  string `json:"status"`
+}
+
 type MemoryFileStore interface {
 	ListMemory(context.Context, string, string, string) ([]MemoryEntry, error)
 	AppendMemory(context.Context, string, string, string, string, MemoryEntry) (MemoryEntry, error)
+	ChangeMemory(context.Context, string, string, string, string, string, MemoryChangeRequest) (MemoryChangeReceipt, error)
 }
 
 type MemoryAttribution interface {
@@ -77,4 +93,28 @@ func (s *SessionMemoryService) Append(ctx context.Context, room, session string,
 		}
 	}
 	return s.files.AppendMemory(ctx, root, room, session, request.RequestID, entry)
+}
+
+func (s *SessionMemoryService) Change(ctx context.Context, room, session, item, kind string, req MemoryChangeRequest) (MemoryChangeReceipt, error) {
+	var receipt MemoryChangeReceipt
+	root, err := s.root(ctx, room, session)
+	if err != nil {
+		return receipt, err
+	}
+	if !chatroom.IsFileSession(item) || !chatroom.IsFileSession(req.RequestID) || req.ExpectedVersion < 1 {
+		return receipt, fmt.Errorf("%w: 共享记忆需要有效的条目、操作凭据和预期版本", chatroom.ErrInvalidArgument)
+	}
+	switch kind {
+	case "edit":
+		if strings.TrimSpace(req.Content) == "" || len(req.Content) > 64<<10 {
+			return receipt, fmt.Errorf("%w: 共享记忆需要 1 到 65536 字节的内容", chatroom.ErrInvalidArgument)
+		}
+	case "delete":
+		if req.Content != "" {
+			return receipt, chatroom.ErrInvalidArgument
+		}
+	default:
+		return receipt, chatroom.ErrInvalidArgument
+	}
+	return s.files.ChangeMemory(ctx, root, room, session, item, kind, req)
 }

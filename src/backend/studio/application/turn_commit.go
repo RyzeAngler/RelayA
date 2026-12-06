@@ -13,7 +13,7 @@ func (o *TurnRunner) commitTurn(ctx context.Context, job *roomJob, status chatro
 	if cause != nil {
 		detail = cause.Error()
 	}
-	changed, err := o.config.Runs.FinishTurn(ctx, turn.ID, status, detail, deliveries, reply)
+	changed, err := o.config.Runs.FinishTurn(ctx, turn.ID, status, detail, deliveries, reply, turn.ReportedFiles...)
 	if errors.Is(err, chatroom.ErrConflict) {
 		// An unstarted turn may have been cancelled while the worker was admitted.
 		// Preserve that committed result when the worker observes the old claim.

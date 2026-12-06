@@ -15,7 +15,9 @@ import (
 	driver "modernc.org/sqlite"
 )
 
-func upgradeLegacyStudio(ctx context.Context, source url.URL, path string) (err error) {
+const studioSchemaVersion = 2
+
+func upgradeStudio(ctx context.Context, source url.URL, path string) (err error) {
 	// This pool lives only for the upgrade. Closing it also detaches the
 	// read-only backup before the normal Studio writer is opened.
 	writer := source
@@ -52,25 +54,90 @@ func upgradeLegacyStudio(ctx context.Context, source url.URL, path string) (err 
 	if state == schemaCurrent {
 		return nil
 	}
-	if state != schemaLegacy {
+	if state != schemaLegacy && state != schemaBeforeMemoryEditing {
 		return ErrIncompatibleSchema
 	}
 
-	archive, err := createLegacyBackup(ctx, source, filepath.Dir(path))
+	archive, err := createStudioBackup(ctx, source, filepath.Dir(path))
 	if err != nil {
 		return fmt.Errorf("back up studio database before upgrade: %w", err)
 	}
 	defer func() {
 		if err != nil {
-			err = fmt.Errorf("upgrade studio database from release 9364bde (backup %s): %w", archive, err)
+			err = fmt.Errorf("upgrade studio database (backup %s): %w", archive, err)
 		}
 	}()
-	if _, err = tx.ExecContext(ctx, "ATTACH DATABASE ? AS legacy", immutableBackupURI(archive)); err != nil {
+	if state == schemaLegacy {
+		err = migrateLegacyStudio(ctx, tx, archive)
+	} else {
+		err = migrateSessionContent(ctx, tx)
+	}
+	if err != nil {
+		return err
+	}
+	objects, err = schemaObjects(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if err = validateSchema(ctx, objects); err != nil {
+		return err
+	}
+	if err = verifyUpgradeData(ctx, tx); err != nil {
+		return err
+	}
+	if err = setSchemaVersion(ctx, tx); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	slog.InfoContext(ctx, "upgraded Studio database", "version", studioSchemaVersion, "backup", archive)
+	return nil
+}
+
+func migrateSessionContent(ctx context.Context, tx *sql.Tx) error {
+	if err := createTables(ctx, tx, sessionContentSchema); err != nil {
+		return err
+	}
+	// Keep the original append receipts, including an uncommitted tail. The
+	// session reader still recovers that tail against the on-disk bytes.
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO studio_memory_entries(session_id, request_id, revision, file_offset, byte_length, digest, deleted)
+		SELECT session_id, request_id, 1, file_offset, byte_length, digest, 0
+		FROM studio_memory_appends`)
+	if err != nil {
+		return fmt.Errorf("index existing shared memory: %w", err)
+	}
+	// Only Turns from the previous schema qualify for historical preview.
+	// Paths are recovered separately from a verified final reply.
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO studio_legacy_artifact_turns(turn_id)
+		SELECT t.id
+		FROM turns t JOIN room_messages m ON m.id=t.message_id
+		WHERE t.status='completed' AND m.status='completed' AND m.sender_kind='agent'
+		  AND m.live_body_digest<>'' AND t.delivery_mode IN ('chat','auto')
+		  AND json_array_length(t.outputs)=0 AND json_array_length(t.deliveries)=0`)
+	if err != nil {
+		return fmt.Errorf("identify historical artifact candidates: %w", err)
+	}
+	return nil
+}
+
+func setSchemaVersion(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA main.user_version = %d", studioSchemaVersion))
+	if err != nil {
+		return fmt.Errorf("record studio schema version: %w", err)
+	}
+	return nil
+}
+
+func migrateLegacyStudio(ctx context.Context, tx *sql.Tx, archive string) error {
+	if _, err := tx.ExecContext(ctx, "ATTACH DATABASE ? AS legacy", immutableBackupURI(archive)); err != nil {
 		return err
 	}
 	// The supported release has twelve tables. Remove children first while
 	// foreign key enforcement stays enabled throughout the transaction.
-	if _, err = tx.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 		DROP TABLE main.studio_plan_nodes;
 		DROP TABLE main.studio_execution_plans;
 		DROP TABLE main.agent_rollover_checkpoints;
@@ -85,39 +152,14 @@ func upgradeLegacyStudio(ctx context.Context, source url.URL, path string) (err 
 		DROP TABLE main.quota_snapshots;`); err != nil {
 		return err
 	}
-	if err = createTables(ctx, tx, schema); err != nil {
+	if err := createTables(ctx, tx, schema); err != nil {
 		return err
 	}
 	mapping, err := copyLegacyStudioData(ctx, tx)
 	if err != nil {
 		return err
 	}
-	objects, err = schemaObjects(ctx, tx)
-	if err != nil {
-		return err
-	}
-	if err = validateSchema(ctx, objects); err != nil {
-		return err
-	}
-	if err = verifyUpgradeData(ctx, tx); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, "PRAGMA main.user_version = 1"); err != nil {
-		return err
-	}
-	var rooms, messages int
-	if err = tx.QueryRowContext(ctx, "SELECT (SELECT count(*) FROM main.rooms), (SELECT count(*) FROM main.room_messages)").Scan(&rooms, &messages); err != nil {
-		return err
-	}
-	if err = writeSessionMapping(filepath.Dir(archive), mapping); err != nil {
-		return err
-	}
-	if err = tx.Commit(); err != nil {
-		return err
-	}
-	slog.InfoContext(ctx, "upgraded Studio database", "source_release", "9364bde", "version", 1,
-		"backup", archive, "rooms", rooms, "messages", messages)
-	return nil
+	return writeSessionMapping(filepath.Dir(archive), mapping)
 }
 
 func immutableBackupURI(path string) string {
@@ -128,7 +170,7 @@ func immutableBackupURI(path string) string {
 // BEGIN IMMEDIATE on the source remains held by the caller. A separate read
 // connection takes a consistent SQLite snapshot including all committed WAL
 // frames. No live database file or sidecar is moved.
-func createLegacyBackup(ctx context.Context, source url.URL, parent string) (_ string, err error) {
+func createStudioBackup(ctx context.Context, source url.URL, parent string) (_ string, err error) {
 	dir, err := os.MkdirTemp(parent, "studio-upgrade-")
 	if err != nil {
 		return "", err

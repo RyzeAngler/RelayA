@@ -198,7 +198,7 @@ type gatedTerminalStore struct {
 	gated   atomic.Bool
 }
 
-func (s *gatedTerminalStore) FinishTurn(ctx context.Context, id string, status chatroom.TurnStatus, reason string, refs []chatroom.DeliveryRef, message *chatroom.RoomMessage) ([]chatroom.Turn, error) {
+func (s *gatedTerminalStore) FinishTurn(ctx context.Context, id string, status chatroom.TurnStatus, reason string, refs []chatroom.DeliveryRef, message *chatroom.RoomMessage, reported ...chatroom.ReportedFile) ([]chatroom.Turn, error) {
 	if status == chatroom.TurnCompleted && s.gated.CompareAndSwap(false, true) {
 		close(s.entered)
 		select {
@@ -210,5 +210,5 @@ func (s *gatedTerminalStore) FinishTurn(ctx context.Context, id string, status c
 			return nil, s.failure
 		}
 	}
-	return s.RunStore.FinishTurn(ctx, id, status, reason, refs, message)
+	return s.RunStore.FinishTurn(ctx, id, status, reason, refs, message, reported...)
 }

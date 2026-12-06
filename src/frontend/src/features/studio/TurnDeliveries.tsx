@@ -1,6 +1,6 @@
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { studioRuns } from "../../api/studioRuns";
+import { DesktopApiError } from "../../api/httpClient";
 import type { Turn } from "../../types/studioRuns";
 import { Loading, QueryError } from "../../components/ui";
 import { MessageContent } from "./MessageContent";
@@ -9,12 +9,20 @@ import { WorkspaceDialog } from "./WorkspaceDialog";
 export function TurnDeliveries({
   roomID,
   turn,
+  reported,
+  selected,
+  select,
 }: {
   roomID: string;
   turn: Turn;
+  reported: NonNullable<Turn["reported_files"]>;
+  selected: string;
+  select: (path: string) => void;
 }) {
-  const [selected, setSelected] = useState("");
   const receipt = turn.deliveries?.find((file) => file.path === selected);
+  const historical = reported.some(
+    (file) => file.path === selected && !file.error,
+  );
   const result = useQuery({
     queryKey: [
       "studio",
@@ -27,10 +35,11 @@ export function TurnDeliveries({
     ],
     queryFn: ({ signal }) =>
       studioRuns.artifact(roomID, turn.run_id, turn.id, selected, signal),
-    enabled: Boolean(receipt),
+    enabled: Boolean(receipt || historical),
+    staleTime: 0,
+    gcTime: 0,
     retry: false,
   });
-  if (!turn.deliveries?.length) return null;
   const format = turn.outputs?.find(
     (o) => o.path === selected || selected.endsWith("/" + o.path),
   )?.format;
@@ -39,31 +48,58 @@ export function TurnDeliveries({
     : /\.md$/i.test(selected);
   const source = result.data?.content ?? "";
   return (
-    <div className="turn-files">
-      {turn.deliveries.map((file) => (
+    <div className="turn-files" role="group" aria-label="产出文件">
+      <span className="turn-files-label">产出文件</span>
+      {turn.deliveries?.map((file) => (
         <button
           key={file.path}
           className="chip-btn"
           type="button"
           title={file.path}
           data-artifact-path={file.path}
-          onClick={() => setSelected(file.path)}
+          onClick={() => select(file.path)}
         >
           {file.path.split("/").pop()}
         </button>
       ))}
-      {receipt && (
+      {reported.map((file) =>
+        file.error ? (
+          <span key={file.path} className="turn-file-error">
+            {file.path.split("/").pop()} · {file.error}
+          </span>
+        ) : (
+          <button
+            key={file.path}
+            className="chip-btn"
+            type="button"
+            title={file.path}
+            data-artifact-path={file.path}
+            onClick={() => select(file.path)}
+          >
+            预览当前文件 · {file.path.split("/").pop()}
+          </button>
+        ),
+      )}
+      {(receipt || historical) && (
         <WorkspaceDialog
           title={selected.split("/").pop()!}
-          onClose={() => setSelected("")}
+          onClose={() => select("")}
         >
           <div className="studio-artifact-body">
+            <p className="artifact-source">
+              {historical ? "正在预览磁盘上的当前版本。" : "交付时登记的文件"}
+            </p>
             {result.isError ? (
               <QueryError
-                error={result.error}
+                error={
+                  result.error instanceof DesktopApiError &&
+                  result.error.status === 404
+                    ? new Error("当前会话中找不到这个文件。")
+                    : result.error
+                }
                 retry={() => void result.refetch()}
               />
-            ) : result.isPending ? (
+            ) : result.isPending || result.isFetching ? (
               <Loading label="正在读取文件" />
             ) : markdown ? (
               <MessageContent

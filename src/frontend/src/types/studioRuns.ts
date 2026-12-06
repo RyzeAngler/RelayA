@@ -49,6 +49,7 @@ export interface Turn {
   finished_at?: string;
   outputs?: DeliverySpec[];
   deliveries?: DeliveryRef[];
+  reported_files?: { path: string; error?: string }[];
 }
 export interface TurnEdge {
   from_turn_id: string;

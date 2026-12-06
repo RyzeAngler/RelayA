@@ -89,6 +89,28 @@ async function checkFileSession(context, room, typeEditor, chatField) {
   );
   await screenshot("run-second-attachment");
   await clickLabel("关闭");
+
+  const historical = prefix + "历史项目概览.md";
+  api.studio.artifacts.set(
+    historical,
+    "# 历史项目概览\n\n这个版本来自当前磁盘。\n",
+  );
+  Object.assign(turn, {
+    deliveries: [],
+    reported_files: [{ path: historical }],
+  });
+  api.publishStudio("turn.updated", { room_id: room.id, turn });
+  await until(
+    `document.querySelector('button[data-artifact-path="${historical}"]')?.textContent.includes('预览当前文件')`,
+    "an already completed chat turn exposes the current file",
+  );
+  await click(`button[data-artifact-path="${historical}"]`);
+  await until(
+    `document.querySelector('.studio-artifact-body')?.textContent.includes('这个版本来自当前磁盘。') && document.querySelector('.artifact-source')?.textContent.includes('当前版本')`,
+    "open the historical Markdown file with its current-version notice",
+  );
+  await clickLabel("关闭");
+
   api.studio.interactions = [
     {
       room_id: room.id,
@@ -121,9 +143,41 @@ async function checkFileSession(context, room, typeEditor, chatField) {
     "memory survives drawer reopening",
   );
   await screenshot("session-shared-memory");
+  await clickText("编辑");
+  await input(".shared-memory li textarea", "保留已有订单编号。");
+  await clickText("保存");
+  await until(
+    "document.querySelector('.shared-memory li')?.textContent.includes('保留已有订单编号。')",
+    "edit persisted and replaced the original entry",
+  );
+  const edit = api.requests.findLast(
+    (r) => r.method === "PATCH" && r.route.includes("/memory/"),
+  );
+  assert.equal(edit.body.expected_version, 1);
+  assert.equal(edit.body.content, "保留已有订单编号。");
+
+  await clickText("删除");
+  await clickText("取消");
+  assert.ok(
+    !api.requests.some(
+      (r) => r.method === "DELETE" && r.route.includes("/memory/"),
+    ),
+    "cancel leaves the saved memory intact",
+  );
+  await clickText("删除");
+  await clickText("确认删除");
+  await until(
+    "document.querySelector('.shared-memory')?.textContent.includes('此会话尚无共享记忆。')",
+    "confirmed deletion removed the entry",
+  );
+  const removal = api.requests.findLast(
+    (r) => r.method === "DELETE" && r.route.includes("/memory/"),
+  );
+  assert.equal(removal.route, edit.route);
+  assert.equal(removal.body.expected_version, 2);
   await clickLabel("关闭");
   passed(
-    "UUID session: specified Markdown and JSON, opened second attachment, wrote shared memory and answered native approval (Electron/fixture)",
+    "UUID session: open verified JSON and historical Markdown, add/edit/delete shared memory, and answer native approval (Electron/fixture)",
   );
 }
 module.exports = { checkFileSession };

@@ -78,6 +78,9 @@ export function studioErrorMessage(message: string): string {
     (message.includes("conflict") || message.includes("already"))
   )
     return "后台服务名称已存在或状态冲突";
+  const conflictPrefix = "studio resource conflict: ";
+  if (message.startsWith(conflictPrefix))
+    return message.slice(conflictPrefix.length);
   if (message.includes("studio resource conflict"))
     return "数据已更新或重复，请刷新后重试";
   return message || "工作台请求失败";

@@ -16,7 +16,12 @@ import (
 )
 
 //go:embed schema.sql
-var schema string
+var preMemoryEditingSchema string
+
+//go:embed session_content.sql
+var sessionContentSchema string
+
+var schema = preMemoryEditingSchema + sessionContentSchema
 
 // ErrIncompatibleSchema rejects databases without a supported schema.
 var ErrIncompatibleSchema = errors.New("incompatible studio sqlite schema")
@@ -45,8 +50,8 @@ func Open(ctx context.Context, path string) (_ *sql.DB, err error) {
 		if err != nil {
 			return nil, err
 		}
-		if state == schemaLegacy {
-			if err := upgradeLegacyStudio(ctx, u, absolute); err != nil {
+		if state == schemaLegacy || state == schemaBeforeMemoryEditing {
+			if err := upgradeStudio(ctx, u, absolute); err != nil {
 				return nil, err
 			}
 		}
@@ -78,6 +83,7 @@ const (
 	schemaEmpty schemaState = iota
 	schemaCurrent
 	schemaLegacy
+	schemaBeforeMemoryEditing
 )
 
 func inspectExistingFile(ctx context.Context, uri url.URL) (_ schemaState, err error) {
@@ -105,7 +111,14 @@ func identifySchema(ctx context.Context, objects map[string]string) (schemaState
 	} else if !errors.Is(err, ErrIncompatibleSchema) {
 		return 0, err
 	}
-	matches, err := matchesLegacyStudioSchema(ctx, objects)
+	matches, err := matchesSchema(ctx, objects, preMemoryEditingSchema)
+	if err != nil {
+		return 0, err
+	}
+	if matches {
+		return schemaBeforeMemoryEditing, nil
+	}
+	matches, err = matchesLegacyStudioSchema(ctx, objects)
 	if err != nil {
 		return 0, err
 	}
@@ -167,6 +180,9 @@ func applySchema(ctx context.Context, db *sql.DB, ddl string) (err error) {
 	}()
 	// Journal mode is selected before the transaction, not inside schema DDL.
 	if err = createTables(ctx, tx, ddl); err != nil {
+		return err
+	}
+	if err = setSchemaVersion(ctx, tx); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {

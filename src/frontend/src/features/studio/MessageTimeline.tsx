@@ -1,5 +1,4 @@
 import { DependencyView } from "./DependencyView";
-import { TurnDeliveries } from "./TurnDeliveries";
 import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import type { RoomAgent, RoomMessage, StudioRoom } from "../../types/studio";
 import type { Run } from "../../types/studioRuns";
@@ -73,12 +72,6 @@ export function MessageTimeline({
               turn={turnsByMessage.get(message.id)}
               memoryRoom={room}
             />
-            {turnsByMessage.get(message.id)?.deliveries?.length ? (
-              <TurnDeliveries
-                roomID={room.id}
-                turn={turnsByMessage.get(message.id)!}
-              />
-            ) : null}
           </div>
         ))}
       </div>

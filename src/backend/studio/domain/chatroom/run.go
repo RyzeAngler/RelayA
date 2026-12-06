@@ -27,24 +27,30 @@ type TurnEdge struct {
 	ToTurnID   string `json:"to_turn_id"`
 }
 
+type ReportedFile struct {
+	Path  string `json:"path"`
+	Error string `json:"error,omitempty"`
+}
+
 type Turn struct {
-	ID           string         `json:"id"`
-	RunID        string         `json:"run_id"`
-	AgentID      string         `json:"agent_id"`
-	SubmissionID string         `json:"-"`
-	MessageID    string         `json:"message_id"`
-	Title        string         `json:"title"`
-	Task         string         `json:"task"`
-	InputFiles   []string       `json:"input_files,omitempty"`
-	OutputFile   string         `json:"output_file,omitempty"`
-	DeliveryMode string         `json:"delivery_mode,omitempty"`
-	Outputs      []DeliverySpec `json:"outputs,omitempty"`
-	Deliveries   []DeliveryRef  `json:"deliveries,omitempty"`
-	Status       TurnStatus     `json:"status"`
-	BlockedBy    string         `json:"blocked_by,omitempty"`
-	ErrorText    string         `json:"error_text,omitempty"`
-	StartedAt    *time.Time     `json:"started_at,omitempty"`
-	FinishedAt   *time.Time     `json:"finished_at,omitempty"`
+	ID            string         `json:"id"`
+	RunID         string         `json:"run_id"`
+	AgentID       string         `json:"agent_id"`
+	SubmissionID  string         `json:"-"`
+	MessageID     string         `json:"message_id"`
+	Title         string         `json:"title"`
+	Task          string         `json:"task"`
+	InputFiles    []string       `json:"input_files,omitempty"`
+	OutputFile    string         `json:"output_file,omitempty"`
+	DeliveryMode  string         `json:"delivery_mode,omitempty"`
+	Outputs       []DeliverySpec `json:"outputs,omitempty"`
+	ReportedFiles []ReportedFile `json:"reported_files,omitempty"`
+	Deliveries    []DeliveryRef  `json:"deliveries,omitempty"`
+	Status        TurnStatus     `json:"status"`
+	BlockedBy     string         `json:"blocked_by,omitempty"`
+	ErrorText     string         `json:"error_text,omitempty"`
+	StartedAt     *time.Time     `json:"started_at,omitempty"`
+	FinishedAt    *time.Time     `json:"finished_at,omitempty"`
 }
 
 type Run struct {

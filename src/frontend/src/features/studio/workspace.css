@@ -281,6 +281,44 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.shared-memory li + li {
+  margin-top: 12px;
+}
+.memory-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.memory-remove {
+  color: var(--err);
+}
+.message-file-link {
+  background: none;
+  border: 0;
+  color: var(--accent);
+  font: inherit;
+  padding: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.turn-files-label,
+.artifact-source,
+.turn-file-error {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.turn-files-label {
+  align-self: center;
+}
+.turn-file-error {
+  color: var(--err);
+  overflow-wrap: anywhere;
+}
+.artifact-source {
+  margin: 0 0 10px;
+}
 .v3-terminal-status {
   padding: 6px 12px;
   color: var(--term-text);

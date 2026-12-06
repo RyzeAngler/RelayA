@@ -186,3 +186,124 @@ func TestMemoryFileAndDispatchLockAreIndependent(t *testing.T) {
 		}
 	}
 }
+
+func TestReadCurrentDeliveryRejectsUnsafeFiles(t *testing.T) {
+	store := Store{}
+	root := t.TempDir()
+	id := uuid.NewString()
+	if err := store.EnsureMember(root, id, "author"); err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Join(root, "docs", ".suxuan", id, "author")
+	outside := filepath.Join(root, "outside.md")
+	if err := os.WriteFile(outside, []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, file string
+		create     func(string) error
+	}{
+		{"symlink", "link.md", func(target string) error { return os.Symlink(outside, target) }},
+		{"hardlink", "same.md", func(target string) error { return os.Link(outside, target) }},
+		{"invalid json", "bad.json", func(target string) error { return os.WriteFile(target, []byte("not JSON"), 0600) }},
+		{"binary markdown", "binary.md", func(target string) error { return os.WriteFile(target, []byte("bad\x00content"), 0600) }},
+		{"unsupported type", "script.sh", func(target string) error { return os.WriteFile(target, []byte("text"), 0600) }},
+		{"over size", "large.md", func(target string) error {
+			file, err := os.Create(target)
+			if err != nil {
+				return err
+			}
+			return errors.Join(file.Truncate(maxArtifactBytes+1), file.Close())
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.create(filepath.Join(folder, tc.file)); err != nil {
+				t.Fatal(err)
+			}
+			body, err := store.ReadCurrentDelivery(root, id, filepath.ToSlash(filepath.Join("docs", ".suxuan", id, "author", tc.file)), nil)
+			if err == nil || body != "" {
+				t.Fatalf("unexpected preview for %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestReportedDeliveryRequiresTheStoredFilename(t *testing.T) {
+	store := Store{}
+	root, id := t.TempDir(), uuid.NewString()
+	const member = "author"
+	if err := store.EnsureMember(root, id, member); err != nil {
+		t.Fatal(err)
+	}
+	prefix := path.Join("docs", ".suxuan", id, member)
+	actual := path.Join(prefix, "Report.json")
+	otherSpelling := path.Join(prefix, "report.json")
+	if err := os.WriteFile(filepath.Join(root, actual), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.InspectReportedDelivery(root, id, otherSpelling, "json", nil); err == nil {
+		t.Fatal("registered a filename that is not present in the directory")
+	}
+	if _, err := store.ReadCurrentDelivery(root, id, otherSpelling, nil); err == nil {
+		t.Fatal("previewed a filename that is not present in the directory")
+	}
+	if _, err := store.InspectReportedDelivery(root, id, actual, "json", nil); err != nil {
+		t.Fatalf("rejected the file's stored name: %v", err)
+	}
+}
+
+func TestHistoricalPreviewUsesReceiptsAfterCaseOnlyRename(t *testing.T) {
+	store := Store{}
+	root, id := t.TempDir(), uuid.NewString()
+	const member = "author"
+	if err := store.EnsureMember(root, id, member); err != nil {
+		t.Fatal(err)
+	}
+	prefix := path.Join("docs", ".suxuan", id, member)
+	original := path.Join(prefix, "Report.json")
+	current := path.Join(prefix, "report.json")
+	oldFile, newFile := filepath.Join(root, original), filepath.Join(root, current)
+	if err := os.WriteFile(oldFile, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ref := refFor(original, []byte("{}"))
+	// Use an intermediate name so the rename also changes the stored spelling
+	// on case-insensitive filesystems.
+	intermediate := filepath.Join(root, prefix, "intermediate.json")
+	if err := os.Rename(oldFile, intermediate); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(intermediate, newFile); err != nil {
+		t.Fatal(err)
+	}
+	published := []chatroom.DeliveryRef{ref}
+	if got, err := store.ReadCurrentDelivery(root, id, current, published); err != nil || got != "{}" {
+		t.Fatalf("expected verified bytes from the new spelling, got %q, %v", got, err)
+	}
+	if err := os.WriteFile(newFile, []byte("[]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ReadCurrentDelivery(root, id, current, published); !errors.Is(err, chatroom.ErrConflict) {
+		t.Fatalf("changed bytes after a case-only rename: %v", err)
+	}
+	if _, err := store.InspectReportedDelivery(root, id, current, "json", []string{original}); err == nil {
+		t.Fatal("registered the case-only rename of a preexisting file as new")
+	}
+	_, lookup := os.Stat(oldFile)
+	if lookup == nil {
+		return
+	}
+	if !errors.Is(lookup, os.ErrNotExist) {
+		t.Fatal(lookup)
+	}
+	// On a case-sensitive volume a distinct file may use the old spelling.
+	if err := os.WriteFile(oldFile, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.ReadCurrentDelivery(root, id, current, published); err != nil || got != "[]" {
+		t.Fatalf("a different file's receipt overrode the preview: %q, %v", got, err)
+	}
+	if _, err := store.InspectReportedDelivery(root, id, current, "json", []string{original}); err != nil {
+		t.Fatalf("rejected a distinct file that uses a different case: %v", err)
+	}
+}

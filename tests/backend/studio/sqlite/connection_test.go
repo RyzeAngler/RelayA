@@ -27,8 +27,8 @@ func TestOpenInitializesStudioSchemaWALAndForeignKeys(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`).Scan(&tables); err != nil {
 		t.Fatal(err)
 	}
-	if tables != 15 {
-		t.Fatalf("table count = %d, want all 15 approved tables", tables)
+	if tables != 19 {
+		t.Fatalf("table count = %d, want 19", tables)
 	}
 	for _, field := range []struct{ table, column string }{
 		{"room_messages", "no_file_edit_requested"}, {"runs", "status"},

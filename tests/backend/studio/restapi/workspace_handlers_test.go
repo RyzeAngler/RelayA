@@ -347,4 +347,26 @@ func TestSessionMemoryAndRunListRoutesAreScopedToCurrentConversation(t *testing.
 		t.Fatal(graph)
 	}
 	requestRuntime(t, h, "POST", "/rooms/"+r.ID+"/sessions/old/memory", input, 409)
+	item := base + "/memory/b8ee0b43-f1bd-4a48-83ab-55c512d1f287"
+	patch := `{"request_id":"ecb7e9c2-d186-4e37-9ae3-0edfc7f6ad72","expected_version":1,"content":"调整后的约束"}`
+	changed := dataOf[struct {
+		ID, Status, Digest string
+		Version            int
+	}](t, requestRuntime(t, h, "PATCH", item, patch, 200))
+	if changed.Version != 2 || changed.Status != "edited" || len(changed.Digest) != 64 {
+		t.Fatal(changed)
+	}
+	requestRuntime(t, h, "PATCH", item, strings.Replace(patch, "ecb7e9c2", "3cb7e9c2", 1), 409)
+	requestRuntime(t, h, "PATCH", item, strings.Replace(patch, "调整后的约束", " ", 1), 400)
+	remove := `{"request_id":"d98f50c1-993b-47b7-bc55-5857cbfc6f5b","expected_version":2}`
+	requestRuntime(t, h, "DELETE", item, remove, 200)
+	requestRuntime(t, h, "DELETE", item, remove, 200)
+	requestRuntime(t, h, "DELETE", item, strings.Replace(remove, "d98f50c1", "a98f50c1", 1), 404)
+	requestRuntime(t, h, "POST", base+"/memory", input, 409)
+	requestRuntime(t, h, "PATCH", item, patch, 200)
+	data, err = os.ReadFile(filepath.Join(root, "docs", ".suxuan", r.ActiveSessionID, "memory.jsonl"))
+	if err != nil || len(data) != 0 {
+		t.Fatalf("native file after delete: %q, %v", data, err)
+	}
+
 }

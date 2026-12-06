@@ -167,10 +167,10 @@ type terminalStoreGate struct {
 	once    sync.Once
 }
 
-func (s *terminalStoreGate) FinishTurn(ctx context.Context, id string, status chatroom.TurnStatus, reason string, refs []chatroom.DeliveryRef, message *chatroom.RoomMessage) ([]chatroom.Turn, error) {
+func (s *terminalStoreGate) FinishTurn(ctx context.Context, id string, status chatroom.TurnStatus, reason string, refs []chatroom.DeliveryRef, message *chatroom.RoomMessage, reported ...chatroom.ReportedFile) ([]chatroom.Turn, error) {
 	s.once.Do(func() { close(s.entered) })
 	<-s.release
-	return s.RunStore.FinishTurn(ctx, id, status, reason, refs, message)
+	return s.RunStore.FinishTurn(ctx, id, status, reason, refs, message, reported...)
 }
 func TestRoomShutdownDeadlineStillJoinsTerminalStoreBeforeReturning(t *testing.T) {
 	driver := &fakeDriver{kind: agentruntime.Codex, run: func(_ context.Context, _ agentruntime.TurnRequest, emit func(agentruntime.NormalizedStreamEvent) error) error {

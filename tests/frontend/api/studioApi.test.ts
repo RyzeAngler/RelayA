@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { studioRuns } from "../../../src/frontend/src/api/studioRuns";
-import { studioApi } from "../../../src/frontend/src/api/studioApi";
+import {
+  studioApi,
+  studioErrorMessage,
+} from "../../../src/frontend/src/api/studioApi";
 import { monitorApi } from "../../../src/frontend/src/api/monitorApi";
 import { formatErrorMessage } from "../../../src/frontend/src/api/queries";
 import { DesktopApiError } from "../../../src/frontend/src/api/httpClient";
@@ -35,6 +38,16 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 describe("Studio REST contracts", () => {
+  it("preserves specific artifact and memory conflict diagnostics", () => {
+    for (const detail of [
+      "已交付文件内容已变化：report.md",
+      "共享记忆版本已变化，请刷新",
+    ]) {
+      expect(studioErrorMessage("studio resource conflict: " + detail)).toBe(
+        detail,
+      );
+    }
+  });
   it("sends local project and room operations to Studio while Hub is unavailable", async () => {
     await studioApi.createProject({ name: "项目", root_path: "/work/project" });
     await studioApi.updateProject("p/1", {

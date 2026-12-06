@@ -53,7 +53,7 @@ func (r *RunsRepository) CancelUnstartedTurn(ctx context.Context, id string) ([]
 	return r.finish(ctx, id, chatroom.TurnCancelled, "", nil, nil, "status IN ('pending','queued')")
 }
 
-func (r *RunsRepository) FinishTurn(ctx context.Context, id string, status chatroom.TurnStatus, errorText string, deliveries []chatroom.DeliveryRef, reply *chatroom.RoomMessage) ([]chatroom.Turn, error) {
+func (r *RunsRepository) FinishTurn(ctx context.Context, id string, status chatroom.TurnStatus, errorText string, deliveries []chatroom.DeliveryRef, reply *chatroom.RoomMessage, reported ...chatroom.ReportedFile) ([]chatroom.Turn, error) {
 	var allowed string
 	switch status {
 	case chatroom.TurnCompleted:
@@ -65,10 +65,10 @@ func (r *RunsRepository) FinishTurn(ctx context.Context, id string, status chatr
 	default:
 		return nil, fmt.Errorf("%w: invalid terminal status %q", chatroom.ErrInvalidArgument, status)
 	}
-	return r.finish(ctx, id, status, errorText, deliveries, reply, allowed)
+	return r.finish(ctx, id, status, errorText, deliveries, reply, allowed, reported...)
 }
 
-func (r *RunsRepository) finish(ctx context.Context, id string, status chatroom.TurnStatus, errorText string, deliveries []chatroom.DeliveryRef, reply *chatroom.RoomMessage, allowed string) ([]chatroom.Turn, error) {
+func (r *RunsRepository) finish(ctx context.Context, id string, status chatroom.TurnStatus, errorText string, deliveries []chatroom.DeliveryRef, reply *chatroom.RoomMessage, allowed string, reported ...chatroom.ReportedFile) ([]chatroom.Turn, error) {
 	tx, err := r.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -77,6 +77,14 @@ func (r *RunsRepository) finish(ctx context.Context, id string, status chatroom.
 	changed, err := finishTurn(ctx, tx, id, status, errorText, deliveries, allowed)
 	if err != nil {
 		return nil, err
+	}
+	if status == chatroom.TurnCompleted {
+		for _, item := range reported {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO studio_reported_files(turn_id,path,error_text) VALUES(?,?,?)", id, item.Path, item.Error); err != nil {
+				return nil, err
+			}
+		}
+		changed[0].ReportedFiles = reported
 	}
 	var final chatroom.RoomMessage
 	var cache []chatroom.RoomMessage

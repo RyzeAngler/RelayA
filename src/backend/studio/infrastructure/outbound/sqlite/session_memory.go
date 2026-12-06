@@ -26,14 +26,17 @@ func NewMemoryRepository(db *sql.DB) *MemoryRepository {
 }
 
 type appendIntent struct {
-	request, timestamp, agent, digest string
-	aliases                           []string
-	offset, length                    int64
-	committed                         bool
+	request, timestamp, digest, originalDigest string
+	aliases                                    []string
+	offset, length                             int64
+	committed, deleted                         bool
+	revision                                   int
 }
 
 func (r *MemoryRepository) intents(ctx context.Context, room, session string) ([]appendIntent, error) {
-	rows, err := r.reader.QueryContext(ctx, `SELECT request_id,retry_ids,created_at,agent,digest,file_offset,byte_length,committed FROM studio_memory_appends WHERE room_id=? AND session_id=? ORDER BY file_offset`, room, session)
+	rows, err := r.reader.QueryContext(ctx, `SELECT a.request_id,a.retry_ids,a.created_at,a.digest,e.digest,e.file_offset,e.byte_length,a.committed,e.revision,e.deleted
+        FROM studio_memory_appends a LEFT JOIN studio_memory_entries e USING(session_id,request_id)
+        WHERE a.room_id=? AND a.session_id=? ORDER BY e.file_offset`, room, session)
 	if err != nil {
 		return nil, err
 	}
@@ -42,7 +45,7 @@ func (r *MemoryRepository) intents(ctx context.Context, room, session string) ([
 	for rows.Next() {
 		var row appendIntent
 		var aliases string
-		if err = rows.Scan(&row.request, &aliases, &row.timestamp, &row.agent, &row.digest, &row.offset, &row.length, &row.committed); err != nil {
+		if err = rows.Scan(&row.request, &aliases, &row.timestamp, &row.originalDigest, &row.digest, &row.offset, &row.length, &row.committed, &row.revision, &row.deleted); err != nil {
 			return nil, err
 		}
 		if err = json.Unmarshal([]byte(aliases), &row.aliases); err != nil {
@@ -54,6 +57,7 @@ func (r *MemoryRepository) intents(ctx context.Context, room, session string) ([
 }
 
 func memoryLine(e application.MemoryEntry) ([]byte, error) {
+	e.ID, e.Version = "", 0 // The public file always has exactly three fields.
 	data, err := json.Marshal(e)
 	return append(data, '\n'), err
 }
@@ -63,7 +67,7 @@ func lineHash(data []byte) string {
 }
 
 func (r *MemoryRepository) commit(ctx context.Context, room, session string, intent appendIntent) error {
-	result, err := r.db.ExecContext(ctx, `UPDATE studio_memory_appends SET committed=1 WHERE room_id=? AND session_id=? AND request_id=? AND digest=?`, room, session, intent.request, intent.digest)
+	result, err := r.db.ExecContext(ctx, `UPDATE studio_memory_appends SET committed=1 WHERE room_id=? AND session_id=? AND request_id=? AND digest=?`, room, session, intent.request, intent.originalDigest)
 	return requireCurrentRow(result, err)
 }
 
@@ -77,29 +81,56 @@ func (r *MemoryRepository) AppendMemory(ctx context.Context, root, room, session
 	return out, err
 }
 
-// The lock covers file validation, append intent, fsync and confirmation. A
-// second process can finish a durable append without receiving its body again.
-func (r *MemoryRepository) access(ctx context.Context, root, room, session, request string, entry application.MemoryEntry) (entries []application.MemoryEntry, out application.MemoryEntry, err error) {
+// withSession serializes file and index changes across Studio processes.
+func (r *MemoryRepository) withSession(ctx context.Context, root, room, session string, use func(*os.Root) error) (err error) {
 	unlock, err := (sessionfiles.Store{}).LockSession(root, session)
 	if err != nil {
-		return nil, out, err
+		return err
 	}
 	defer func() { err = errors.Join(err, unlock()) }()
+	var active string
+	if err = r.reader.QueryRowContext(ctx, "SELECT active_session_id FROM rooms WHERE id=?", room).Scan(&active); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return chatroom.ErrNotFound
+		}
+		return err
+	}
+	if active != session {
+		return chatroom.ErrConflict
+	}
 	dir, err := sessionfiles.OpenSessionDirectory(root, session, true)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, dir.Close()) }()
+	if err = r.recoverRewrite(ctx, dir, session); err != nil {
+		return err
+	}
+	return use(dir)
+}
+
+func (r *MemoryRepository) access(ctx context.Context, root, room, session, request string, entry application.MemoryEntry) (entries []application.MemoryEntry, out application.MemoryEntry, err error) {
+	err = r.withSession(ctx, root, room, session, func(dir *os.Root) error {
+		var readErr error
+		entries, out, readErr = r.readMemory(ctx, dir, room, session, request, entry, nil)
+		return readErr
+	})
+	return
+}
+
+// When visiting a rewrite, pass each verified physical line to the caller so
+// untouched entries are copied byte for byte.
+func (r *MemoryRepository) readMemory(ctx context.Context, dir *os.Root, room, session, request string, entry application.MemoryEntry, visit func([]byte, application.MemoryEntry) error) (entries []application.MemoryEntry, out application.MemoryEntry, err error) {
+	intents, err := r.intents(ctx, room, session)
 	if err != nil {
 		return nil, out, err
 	}
-	defer dir.Close()
-	file, err := sessionfiles.OpenMemoryFile(dir, true)
+	file, err := sessionfiles.OpenMemoryWriter(dir, len(intents) == 0)
 	if err != nil {
 		return nil, out, err
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
 	info, err := file.Stat()
-	if err != nil {
-		return nil, out, err
-	}
-	intents, err := r.intents(ctx, room, session)
 	if err != nil {
 		return nil, out, err
 	}
@@ -110,8 +141,15 @@ func (r *MemoryRepository) access(ctx context.Context, root, room, session, requ
 		if err = ctx.Err(); err != nil {
 			return nil, out, err
 		}
+		matches := request != "" && (request == in.request || slices.Contains(in.aliases, request))
+		if in.deleted {
+			if matches {
+				return nil, out, fmt.Errorf("%w: 共享记忆已删除", chatroom.ErrConflict)
+			}
+			continue
+		}
 		if in.offset != offset || in.length <= 0 || in.length > 512<<10 {
-			return nil, out, errors.New("共享记忆偏移无效，已保留原件")
+			return nil, out, fmt.Errorf("%w: 共享记忆偏移无效，已保留原件", chatroom.ErrConflict)
 		}
 		line := make([]byte, in.length)
 		n, readErr := file.ReadAt(line, offset)
@@ -136,6 +174,7 @@ func (r *MemoryRepository) access(ctx context.Context, root, room, session, requ
 						return nil, out, chatroom.ErrConflict
 					}
 				}
+				matches = true
 				in.aliases = append(in.aliases, request)
 				aliases, err := json.Marshal(in.aliases)
 				if err != nil {
@@ -151,7 +190,7 @@ func (r *MemoryRepository) access(ctx context.Context, root, room, session, requ
 			line = expected
 		}
 		if lineHash(line) != in.digest {
-			return nil, out, errors.New("共享记忆文件已变化，已保留原件")
+			return nil, out, fmt.Errorf("%w: 共享记忆文件已变化，已保留原件", chatroom.ErrConflict)
 		}
 		var record application.MemoryEntry
 		if err = json.Unmarshal(line, &record); err != nil {
@@ -165,20 +204,32 @@ func (r *MemoryRepository) access(ctx context.Context, root, room, session, requ
 				return nil, out, err
 			}
 		}
-		if request == in.request || slices.Contains(in.aliases, request) {
-			if entry.Agent != record.Agent || entry.Content != record.Content {
+		record.ID, record.Version = in.request, in.revision
+		if visit != nil {
+			if err = visit(line, record); err != nil {
+				return nil, out, err
+			}
+		}
+		if matches {
+			original := entry
+			original.Timestamp = in.timestamp
+			candidate, err := memoryLine(original)
+			if err != nil {
+				return nil, out, err
+			}
+			if lineHash(candidate) != in.originalDigest {
 				return nil, out, chatroom.ErrConflict
 			}
 			replay = true
 			out = record
 		}
-		if request == "" {
+		if request == "" && visit == nil {
 			entries = append(entries, record)
 		}
 		offset += in.length
 	}
 	if offset < info.Size() {
-		return nil, out, errors.New("共享记忆含来源未知的尾段，已保留原件")
+		return nil, out, fmt.Errorf("%w: 共享记忆含来源未知的尾段，已保留原件", chatroom.ErrConflict)
 	}
 	if replay || request == "" {
 		return entries, out, nil
@@ -188,10 +239,20 @@ func (r *MemoryRepository) access(ctx context.Context, root, room, session, requ
 	if err != nil {
 		return nil, out, err
 	}
-	intent := appendIntent{request: request, timestamp: entry.Timestamp, agent: entry.Agent, digest: lineHash(line), offset: offset, length: int64(len(line))}
-	result, err := r.db.ExecContext(ctx, `INSERT INTO studio_memory_appends(room_id,session_id,request_id,created_at,agent,file_offset,byte_length,digest)
-	SELECT id,active_session_id,?,?,?,?,?,? FROM rooms WHERE id=? AND active_session_id=?`, request, entry.Timestamp, entry.Agent, offset, len(line), intent.digest, room, session)
+	intent := appendIntent{request: request, timestamp: entry.Timestamp, originalDigest: lineHash(line), offset: offset, length: int64(len(line))}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, out, err
+	}
+	result, err := tx.ExecContext(ctx, `INSERT INTO studio_memory_appends(room_id,session_id,request_id,created_at,agent,file_offset,byte_length,digest)
+	SELECT id,active_session_id,?,?,?,?,?,? FROM rooms WHERE id=? AND active_session_id=?`, request, entry.Timestamp, entry.Agent, offset, len(line), intent.originalDigest, room, session)
 	if err = requireCurrentRow(result, err); err != nil {
+		return nil, out, rollbackError(tx, err)
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO studio_memory_entries(session_id,request_id,revision,file_offset,byte_length,digest,deleted) VALUES(?,?,1,?,?,?,0)`, session, request, offset, len(line), intent.originalDigest); err != nil {
+		return nil, out, rollbackError(tx, err)
+	}
+	if err = tx.Commit(); err != nil {
 		return nil, out, err
 	}
 	if err = writeMemoryLine(file, line, offset); err != nil {
@@ -200,6 +261,7 @@ func (r *MemoryRepository) access(ctx context.Context, root, room, session, requ
 	if err = r.commit(ctx, room, session, intent); err != nil {
 		return nil, out, err
 	}
+	entry.ID, entry.Version = request, 1
 	return entries, entry, nil
 }
 func writeMemoryLine(file *os.File, line []byte, offset int64) error {

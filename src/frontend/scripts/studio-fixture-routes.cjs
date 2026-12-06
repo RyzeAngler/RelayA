@@ -1,4 +1,4 @@
-const { randomUUID } = require("node:crypto");
+const { createHash, randomUUID } = require("node:crypto");
 function studioFixtureRoutes({
   studio,
   route,
@@ -147,7 +147,7 @@ function studioFixtureRoutes({
       return send(null);
     }
   }
-  if (parts[0] === "rooms" && parts[2] === "sessions" && parts.length === 5) {
+  if (parts[0] === "rooms" && parts[2] === "sessions" && parts.length >= 5) {
     const room = studio.rooms.find(
       (r) => r.id === parts[1] && r.active_session_id === parts[3],
     );
@@ -156,8 +156,9 @@ function studioFixtureRoutes({
       const ledger = (studio.memory ??= new Map());
       if (!ledger.has(parts[3])) ledger.set(parts[3], new Map());
       const records = ledger.get(parts[3]);
-      if (method === "GET") return send({ entries: [...records.values()] });
-      if (method === "POST") {
+      if (parts.length === 5 && method === "GET")
+        return send({ entries: [...records.values()] });
+      if (parts.length === 5 && method === "POST") {
         const agent = studio.agents.find((agent) =>
           studio.messages.some(
             (m) =>
@@ -165,12 +166,39 @@ function studioFixtureRoutes({
           ),
         );
         const value = records.get(body.request_id) ?? {
+          id: body.request_id,
+          version: 1,
           agent: agent?.artifact_dir ?? agent?.agent_type ?? "user",
           timestamp: new Date().toISOString(),
           content: body.content,
         };
         records.set(body.request_id, value);
         return send(value);
+      }
+      if (parts.length === 6 && (method === "PATCH" || method === "DELETE")) {
+        const id = parts[5];
+        const entry = records.get(id);
+        if (!entry) return send(null, 404, "共享记忆不存在");
+        if (entry.version !== body.expected_version)
+          return send(null, 409, "这条共享记忆已修改");
+        if (method === "PATCH") {
+          records.set(id, {
+            ...entry,
+            version: entry.version + 1,
+            content: body.content,
+            agent: "user",
+          });
+        } else {
+          records.delete(id);
+        }
+        return send({
+          id,
+          version: entry.version + 1,
+          digest: createHash("sha256")
+            .update(body.content ?? "")
+            .digest("hex"),
+          status: method === "PATCH" ? "edited" : "deleted",
+        });
       }
     }
   }
@@ -265,8 +293,10 @@ function studioFixtureRoutes({
         .find((r) => r.id === parts[3])
         ?.turns.find((t) => t.id === parts[5]);
       const path = query.get("path");
+      const delivered = turn?.deliveries?.some((f) => f.path === path);
+      const reported = turn?.reported_files?.find((f) => f.path === path);
       const content =
-        turn?.deliveries?.some((f) => f.path === path) &&
+        (delivered || (reported && !reported.error)) &&
         studio.artifacts.get(path);
       return typeof content === "string"
         ? send({ content })

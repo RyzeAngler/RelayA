@@ -145,28 +145,41 @@ func TestDriverSummaryUsesExistingReadOnlySessionAndRejectsPartialOrEditingResul
 	}
 }
 
-func TestQueuePublicationFailureDoesNotLeaveStreamingPlaceholderOrInvokeDriver(t *testing.T) {
+func TestQueuePublicationFailureStillExecutesClaimedTurn(t *testing.T) {
 	var calls atomic.Int32
-	driver := &fakeDriver{kind: agentruntime.Codex, run: func(context.Context, agentruntime.TurnRequest, func(agentruntime.NormalizedStreamEvent) error) error {
-		calls.Add(1)
-		return nil
-	}}
-	f := prepare(t, driver)
-	f.events.mu.Lock()
-	f.events.failType = "turn.updated"
-	f.events.mu.Unlock()
-	if _, err := f.o.PostMessage(context.Background(), f.room.ID, application.PostMessageRequest{ContentMarkdown: "cannot enqueue", MentionAll: true}); err == nil {
-		t.Fatal("queue event failure was hidden")
-	}
-	messages, err := f.messages.MessagesAfter(context.Background(), f.room.ID, 0)
+	f := prepare(t, completedCommitDriver(&calls))
+	// Hold the worker until only the queued publication has failed. Running
+	// and terminal publications should still succeed.
+	release, err := f.gate.Acquire(t.Context(), f.agents[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(messages) != 2 || messages[0].SenderKind != "user" || messages[1].Status != "failed" {
-		t.Fatalf("rejected queue remained streaming: %+v", messages)
+	t.Cleanup(release)
+	f.events.mu.Lock()
+	f.events.failType = "turn.updated"
+	f.events.mu.Unlock()
+	run, err := f.o.SubmitRun(t.Context(), f.room.ID, application.PostMessageRequest{ContentMarkdown: "complete despite queue notice", MentionAll: true})
+	f.events.mu.Lock()
+	f.events.failType = ""
+	f.events.mu.Unlock()
+	if err != nil {
+		t.Fatalf("queue notice failure rejected submission: %v", err)
 	}
-	if calls.Load() != 0 {
-		t.Fatal("unannounced queued request invoked native driver")
+	queued, err := f.runs.GetRun(t.Context(), run.ID)
+	if err != nil || len(queued.Turns) != 1 || queued.Turns[0].Status != chatroom.TurnQueued {
+		t.Fatalf("claimed turn was not queued: %+v, %v", queued.Turns, err)
+	}
+	release()
+	messages := f.finished(t, 1)
+	if len(messages) != 2 || messages[1].SenderKind != "agent" || messages[1].Status != "completed" {
+		t.Fatalf("agent reply did not complete: %+v", messages)
+	}
+	finished, err := f.runs.GetRun(t.Context(), run.ID)
+	if err != nil || len(finished.Turns) != 1 || finished.Turns[0].Status != chatroom.TurnCompleted {
+		t.Fatalf("durable turn did not complete: %+v, %v", finished.Turns, err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("native driver calls = %d, want 1", got)
 	}
 }
 
