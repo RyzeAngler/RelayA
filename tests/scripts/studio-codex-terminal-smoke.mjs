@@ -248,13 +248,13 @@ requires_openai_auth = false
   const messages = async () =>
     (await api(`/rooms/${room.id}/messages`)).messages;
   currentMessages = messages;
-  const submitPlan = (task, submissionID) => api(`/rooms/${room.id}/plans/draft`, "POST", {
-    room_id: room.id,
+  const submitRun = (task, submissionID) => api(`/rooms/${room.id}/runs`, "POST", {
     session_id: room.active_session_id,
-    encoded_text: `@{${member.id}:${member.display_name}} ${task}`,
+    content_markdown: `@{${member.id}:${member.display_name}} ${task}`,
+    delivery_mode: "chat",
     client_submission_id: submissionID,
   });
-  await submitPlan(chatInput, "chat-input");
+  await submitRun(chatInput, "chat-input");
   await until(
     async () =>
       (await messages()).some(
@@ -342,7 +342,7 @@ requires_openai_auth = false
   );
   assert.equal((await detail()).agents[0].provider_session_id, nativeID);
   assert.equal(calls, 2);
-  await submitPlan(approvalInput, "approval-test");
+  const approvalRun = await submitRun(approvalInput, "approval-test");
   await until(
     async () =>
       (await messages()).some((m) =>
@@ -376,10 +376,15 @@ requires_openai_auth = false
     finalMessages.filter((m) => m.sender_kind === "agent").length,
     3,
   );
-  assert.ok(
-    denialObserved || finalMessages.some((m) => m.status === "cancelled"),
-    "actual denial receipt or provider turn interrupt",
-  );
+  const approvalReply = finalMessages.find(message => message.id === approvalRun.turns[0].message_id);
+  assert.ok(approvalReply, "approval reply belongs to the submitted Run");
+  const providerInterrupted = approvalReply.trace_steps?.some(step => step.type === "interrupted");
+  if (!denialObserved && approvalReply.status !== "cancelled") {
+    assert.ok(approvalReply.status === "failed" && providerInterrupted,
+      "expected an interruption receipt from the provider after Esc");
+    await until(() => /canceled the request to run pwd/i.test(screen.replace(/\x1b\[[0-9;?><:]*[A-Za-z]/g, "")),
+      "native denial displayed for this fixture command");
+  }
   const owned = descendants(child.pid);
   assert.ok(
     owned.length >= 2,

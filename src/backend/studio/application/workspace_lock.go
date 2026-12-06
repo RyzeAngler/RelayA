@@ -24,14 +24,9 @@ func NewWorkspaceLock() *WorkspaceLock {
 	return &WorkspaceLock{projects: make(map[string]*workspaceLease)}
 }
 
-// AcquireChat admits ordinary chat turns together while excluding plan execution.
+// AcquireChat admits ordinary chat turns together.
 func (lock *WorkspaceLock) AcquireChat(ctx context.Context, projectRoot string) (func(), error) {
 	return lock.acquire(ctx, projectRoot, 1)
-}
-
-// AcquirePlan reserves the project for a single plan turn and its artifact commit.
-func (lock *WorkspaceLock) AcquirePlan(ctx context.Context, projectRoot string) (func(), error) {
-	return lock.acquire(ctx, projectRoot, math.MaxInt64)
 }
 
 func (lock *WorkspaceLock) acquire(ctx context.Context, projectRoot string, weight int64) (func(), error) {

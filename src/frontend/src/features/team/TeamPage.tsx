@@ -64,17 +64,11 @@ export function TeamPage({
               return (
                 <button
                   type="button"
-                  className="card-25d hub-member"
+                  className="surface-card hub-member"
                   key={member.person_id}
                   aria-label={`查看 ${member.display_name} 的详情`}
                   onClick={() => setSelected(member.person_id)}
                 >
-                  <span
-                    className="aura"
-                    style={{
-                      background: online ? "var(--ok)" : "var(--text-muted)",
-                    }}
-                  />
                   <span className="hub-between">
                     <b>{member.display_name || member.person_id}</b>
                     <span className={`badge ${online ? "ok" : ""}`}>

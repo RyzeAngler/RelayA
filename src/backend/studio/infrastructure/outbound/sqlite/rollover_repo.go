@@ -11,7 +11,7 @@ import (
 
 	"github.com/suxuan/suxuan/src/backend/studio/application"
 	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
-	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/planfiles"
+	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/sessionfiles"
 )
 
 type checkpointFile struct {
@@ -19,18 +19,18 @@ type checkpointFile struct {
 	Ref     chatroom.DeliveryRef `json:"file"`
 }
 
-type RolloverRepository struct{ db *sql.DB }
+type RolloverRepository struct{ repositoryDB }
 
 func NewRolloverRepository(db *sql.DB) (*RolloverRepository, error) {
 	if db == nil {
 		return nil, errors.New("studio rollover database is required")
 	}
-	return &RolloverRepository{db: db}, nil
+	return &RolloverRepository{repositoryDB: repositoryDB{db: db, reader: db}}, nil
 }
 
 func (r *RolloverRepository) SnapshotRollover(ctx context.Context, agentID string) (_ chatroom.RolloverSnapshot, err error) {
 	var snapshot chatroom.RolloverSnapshot
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return snapshot, err
 	}
@@ -43,8 +43,8 @@ func (r *RolloverRepository) SnapshotRollover(ctx context.Context, agentID strin
 	if err != nil {
 		return snapshot, err
 	}
-	if snapshot.Agent.TurnStatus == "running" || snapshot.Agent.TurnStatus == "stopping" {
-		return snapshot, chatroom.ErrAgentBusy
+	if err = checkIdle(ctx, tx, "t.agent_id", agentID); err != nil {
+		return snapshot, err
 	}
 	snapshot.Room, err = scanRoom(tx.QueryRowContext(ctx, "SELECT "+roomColumns+" FROM rooms WHERE id=?", snapshot.Agent.RoomID))
 	if err != nil {
@@ -75,10 +75,13 @@ func (r *RolloverRepository) CommitRollover(ctx context.Context, snapshot chatro
 			err = rollbackError(tx, err)
 		}
 	}()
+	if err = checkIdle(ctx, tx, "t.agent_id", snapshot.Agent.ID); err != nil {
+		return err
+	}
 	result, err := tx.ExecContext(ctx, `UPDATE room_agents SET provider_session_id='',protocol_session_id='',active_checkpoint_id=?,last_synced_seq=?,
-last_cumulative_input_tokens=0,last_cumulative_output_tokens=0,turn_status='idle',active_pid=0,last_context_tokens=0,
+last_cumulative_input_tokens=0,last_cumulative_output_tokens=0,active_pid=0,last_context_tokens=0,
 context_occupancy_status='unknown',last_error='',updated_at=? WHERE id=? AND room_id=? AND provider_session_id=? AND last_synced_seq=?
-AND COALESCE(active_checkpoint_id,'')=? AND updated_at=? AND turn_status NOT IN ('running','stopping')`, checkpoint.ID, snapshot.CutoffSeq, chatTime(checkpoint.CreatedAt),
+AND COALESCE(active_checkpoint_id,'')=? AND updated_at=?`, checkpoint.ID, snapshot.CutoffSeq, chatTime(checkpoint.CreatedAt),
 		snapshot.Agent.ID, snapshot.Room.ID, snapshot.Agent.ProviderSessionID, snapshot.Agent.LastSyncedSeq, snapshot.Agent.ActiveCheckpointID, chatTime(snapshot.Agent.UpdatedAt))
 	if err != nil {
 		return err
@@ -90,32 +93,28 @@ AND COALESCE(active_checkpoint_id,'')=? AND updated_at=? AND turn_status NOT IN 
 	if count != 1 {
 		return chatroom.ErrRolloverConflict
 	}
-	summary := checkpoint.SummaryMarkdown
-	fileSession := chatroom.IsFileSession(snapshot.Room.ActiveSessionID)
-	if fileSession {
-		summary = ""
+	if !chatroom.IsFileSession(snapshot.Room.ActiveSessionID) {
+		return fmt.Errorf("%w: invalid room session ID", chatroom.ErrInvalidArgument)
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO agent_rollover_checkpoints(id,room_agent_id,previous_session_id,covered_through_seq,summary_markdown,created_at)
-VALUES(?,?,?,?,?,?)`, checkpoint.ID, checkpoint.RoomAgentID, checkpoint.PreviousSessionID, checkpoint.CoveredThroughSeq, summary, chatTime(checkpoint.CreatedAt))
+	_, err = tx.ExecContext(ctx, `INSERT INTO agent_rollover_checkpoints(id,room_agent_id,previous_session_id,covered_through_seq,summary_file,created_at)
+VALUES(?,?,?,?,'',?)`, checkpoint.ID, checkpoint.RoomAgentID, checkpoint.PreviousSessionID, checkpoint.CoveredThroughSeq, chatTime(checkpoint.CreatedAt))
 	if err != nil {
 		return chatWriteError(err)
 	}
-	if fileSession {
-		var root string
-		if err = tx.QueryRowContext(ctx, "SELECT root_path FROM projects WHERE id=?", snapshot.Room.ProjectID).Scan(&root); err != nil {
-			return err
-		}
-		ref, err := (planfiles.Store{}).WriteCheckpoint(root, snapshot.Room.ActiveSessionID, snapshot.Agent.ArtifactDir, checkpoint.SummaryMarkdown, checkpoint.CreatedAt)
-		if err != nil {
-			return err
-		}
-		raw, err := json.Marshal(checkpointFile{snapshot.Room.ActiveSessionID, ref})
-		if err != nil {
-			return err
-		}
-		if _, err = tx.ExecContext(ctx, "UPDATE agent_rollover_checkpoints SET summary_file=? WHERE id=?", string(raw), checkpoint.ID); err != nil {
-			return err
-		}
+	var root string
+	if err = tx.QueryRowContext(ctx, "SELECT root_path FROM projects WHERE id=?", snapshot.Room.ProjectID).Scan(&root); err != nil {
+		return err
+	}
+	ref, err := (sessionfiles.Store{}).WriteCheckpoint(root, snapshot.Room.ActiveSessionID, snapshot.Agent.ArtifactDir, checkpoint.SummaryMarkdown, checkpoint.CreatedAt)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(checkpointFile{snapshot.Room.ActiveSessionID, ref})
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE agent_rollover_checkpoints SET summary_file=? WHERE id=?", string(raw), checkpoint.ID); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
@@ -123,21 +122,19 @@ VALUES(?,?,?,?,?,?)`, checkpoint.ID, checkpoint.RoomAgentID, checkpoint.Previous
 func (r *RolloverRepository) GetCheckpoint(ctx context.Context, id string) (chatroom.RolloverCheckpoint, error) {
 	var v chatroom.RolloverCheckpoint
 	var created, file, root string
-	err := r.db.QueryRowContext(ctx, `SELECT c.id,c.room_agent_id,c.previous_session_id,c.covered_through_seq,c.summary_markdown,c.created_at,c.summary_file,p.root_path FROM agent_rollover_checkpoints c JOIN room_agents a ON a.id=c.room_agent_id JOIN rooms r ON r.id=a.room_id JOIN projects p ON p.id=r.project_id WHERE c.id=?`, id).
-		Scan(&v.ID, &v.RoomAgentID, &v.PreviousSessionID, &v.CoveredThroughSeq, &v.SummaryMarkdown, &created, &file, &root)
+	err := r.reader.QueryRowContext(ctx, `SELECT c.id,c.room_agent_id,c.previous_session_id,c.covered_through_seq,c.created_at,c.summary_file,p.root_path FROM agent_rollover_checkpoints c JOIN room_agents a ON a.id=c.room_agent_id JOIN rooms r ON r.id=a.room_id JOIN projects p ON p.id=r.project_id WHERE c.id=?`, id).
+		Scan(&v.ID, &v.RoomAgentID, &v.PreviousSessionID, &v.CoveredThroughSeq, &created, &file, &root)
 	if err != nil {
 		return v, chatReadError(err)
 	}
-	if file != "" {
-		var ref checkpointFile
-		if err = json.Unmarshal([]byte(file), &ref); err != nil {
-			return v, err
-		}
-		v.SummaryFile = ref.Ref.Path
-		v.SummaryMarkdown, err = (planfiles.Store{}).ReadDelivery(root, ref.Session, ref.Ref)
-		if err != nil {
-			return v, err
-		}
+	var ref checkpointFile
+	if err = json.Unmarshal([]byte(file), &ref); err != nil {
+		return v, err
+	}
+	v.SummaryFile = ref.Ref.Path
+	v.SummaryMarkdown, err = (sessionfiles.Store{}).ReadDelivery(root, ref.Session, ref.Ref)
+	if err != nil {
+		return v, err
 	}
 	v.CreatedAt, err = time.Parse(time.RFC3339Nano, created)
 	return v, err

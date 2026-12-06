@@ -1,7 +1,6 @@
 package main
 
 import (
-	"database/sql"
 	"log/slog"
 	"os"
 
@@ -11,11 +10,7 @@ import (
 	servicesqlite "github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/sqlite"
 )
 
-func (s *runtimeServices) buildUsage(db *sql.DB, logger *slog.Logger) error {
-	store, err := servicesqlite.NewUsageRepository(db)
-	if err != nil {
-		return err
-	}
+func (s *runtimeServices) buildUsage(store *servicesqlite.UsageRepository, logger *slog.Logger) error {
 	observer, err := quota.NewFileObserver(os.Getenv("SUXUAN_STUDIO_QUOTA_FILE"))
 	if err != nil {
 		return err

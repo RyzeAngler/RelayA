@@ -14,19 +14,19 @@ import (
 	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
 )
 
-type RoomsRepository struct{ db *sql.DB }
+type RoomsRepository struct{ repositoryDB }
 
 func NewRoomsRepository(db *sql.DB) (*RoomsRepository, error) {
 	if db == nil {
 		return nil, errors.New("studio rooms database is required")
 	}
-	return &RoomsRepository{db: db}, nil
+	return &RoomsRepository{repositoryDB: repositoryDB{db: db, reader: db}}, nil
 }
 
-const roomColumns = `id,project_id,title,max_handoff_hops,next_seq,created_at,updated_at,active_session_id,host_agent_id,host_provider_session_id,always_use_host`
+const roomColumns = `id,project_id,title,next_seq,created_at,updated_at,active_session_id,host_agent_id,host_provider_session_id,always_use_host`
 
 func (r *RoomsRepository) ListRooms(ctx context.Context, projectID string) (_ []chatroom.RoomSummary, err error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT `+roomColumns+`,
+	rows, err := r.reader.QueryContext(ctx, `SELECT `+roomColumns+`,
 		(SELECT json_group_array(agent_type ORDER BY display_order,id) FROM room_agents WHERE room_id=rooms.id)
 		FROM rooms WHERE project_id=? ORDER BY updated_at DESC,id`, projectID)
 	if err != nil {
@@ -50,7 +50,7 @@ func (r *RoomsRepository) ListRooms(ctx context.Context, projectID string) (_ []
 }
 
 func (r *RoomsRepository) GetRoom(ctx context.Context, id string) (chatroom.Room, error) {
-	return scanRoom(r.db.QueryRowContext(ctx, "SELECT "+roomColumns+" FROM rooms WHERE id=?", id))
+	return scanRoom(r.reader.QueryRowContext(ctx, "SELECT "+roomColumns+" FROM rooms WHERE id=?", id))
 }
 
 func (r *RoomsRepository) CreateRoom(ctx context.Context, v chatroom.Room) (chatroom.Room, error) {
@@ -89,8 +89,8 @@ func (r *RoomsRepository) RenameRoom(ctx context.Context, id, title string) (cha
 }
 
 func insertRoom(ctx context.Context, writer roomWriter, v chatroom.Room) (chatroom.Room, error) {
-	if v.ProjectID == "" || v.MaxHandoffHops < 0 {
-		return v, fmt.Errorf("%w: room requires project and nonnegative handoff limit", chatroom.ErrInvalidArgument)
+	if v.ProjectID == "" {
+		return v, fmt.Errorf("%w: room requires project", chatroom.ErrInvalidArgument)
 	}
 	v.Title = strings.TrimSpace(v.Title)
 	if v.ID == "" {
@@ -99,20 +99,19 @@ func insertRoom(ctx context.Context, writer roomWriter, v chatroom.Room) (chatro
 	v.ActiveSessionID = newRoomSessionID()
 	v.NextSeq = 1
 	v.CreatedAt, v.UpdatedAt = time.Now().UTC(), time.Now().UTC()
-	_, err := writer.ExecContext(ctx, "INSERT INTO rooms ("+roomColumns+") VALUES (?,?,?,?,?,?,?,?,?,?,?)", v.ID, v.ProjectID, v.Title, v.MaxHandoffHops, v.NextSeq, chatTime(v.CreatedAt), chatTime(v.UpdatedAt), v.ActiveSessionID, v.HostAgentID, v.HostProviderSessionID, v.AlwaysUseHost)
+	_, err := writer.ExecContext(ctx, "INSERT INTO rooms ("+roomColumns+") VALUES (?,?,?,?,?,?,?,?,?,?)", v.ID, v.ProjectID, v.Title, v.NextSeq, chatTime(v.CreatedAt), chatTime(v.UpdatedAt), v.ActiveSessionID, v.HostAgentID, v.HostProviderSessionID, v.AlwaysUseHost)
 	v.Title = chatroom.DisplayRoomTitle(v.Title)
 	return v, chatWriteError(err)
 }
 
 func (r *RoomsRepository) DeleteRoom(ctx context.Context, id string) error {
-	result, err := r.db.ExecContext(ctx, "DELETE FROM rooms WHERE id=?", id)
-	return chatAffected(result, err)
+	return deleteIdle(ctx, r.db, "rooms", "rooms.id", id)
 }
 
 func scanRoom(row rowScanner, extra ...any) (chatroom.Room, error) {
 	var v chatroom.Room
 	var created, updated string
-	columns := []any{&v.ID, &v.ProjectID, &v.Title, &v.MaxHandoffHops, &v.NextSeq, &created, &updated, &v.ActiveSessionID, &v.HostAgentID, &v.HostProviderSessionID, &v.AlwaysUseHost}
+	columns := []any{&v.ID, &v.ProjectID, &v.Title, &v.NextSeq, &created, &updated, &v.ActiveSessionID, &v.HostAgentID, &v.HostProviderSessionID, &v.AlwaysUseHost}
 	if err := row.Scan(append(columns, extra...)...); err != nil {
 		return v, chatReadError(err)
 	}

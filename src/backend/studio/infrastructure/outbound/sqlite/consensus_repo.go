@@ -13,19 +13,19 @@ import (
 	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
 )
 
-type ConsensusRepository struct{ db *sql.DB }
+type ConsensusRepository struct{ repositoryDB }
 
 func NewConsensusRepository(db *sql.DB) (*ConsensusRepository, error) {
 	if db == nil {
 		return nil, errors.New("studio consensus database is required")
 	}
-	return &ConsensusRepository{db: db}, nil
+	return &ConsensusRepository{repositoryDB: repositoryDB{db: db, reader: db}}, nil
 }
 
 const consensusColumns = `id,project_id,category,title,content,COALESCE(source_message_id,''),pinned,revision,updated_at`
 
 func (r *ConsensusRepository) ListConsensus(ctx context.Context, projectID string) (_ []chatroom.ConsensusItem, err error) {
-	rows, err := r.db.QueryContext(ctx, "SELECT "+consensusColumns+" FROM project_consensus_items WHERE project_id=? ORDER BY pinned DESC,updated_at DESC,id", projectID)
+	rows, err := r.reader.QueryContext(ctx, "SELECT "+consensusColumns+" FROM project_consensus_items WHERE project_id=? ORDER BY pinned DESC,updated_at DESC,id", projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -42,7 +42,7 @@ func (r *ConsensusRepository) ListConsensus(ctx context.Context, projectID strin
 }
 
 func (r *ConsensusRepository) GetConsensus(ctx context.Context, id string) (chatroom.ConsensusItem, error) {
-	return scanConsensus(r.db.QueryRowContext(ctx, "SELECT "+consensusColumns+" FROM project_consensus_items WHERE id=?", id))
+	return scanConsensus(r.reader.QueryRowContext(ctx, "SELECT "+consensusColumns+" FROM project_consensus_items WHERE id=?", id))
 }
 
 func (r *ConsensusRepository) SaveConsensus(ctx context.Context, v chatroom.ConsensusItem) (chatroom.ConsensusItem, error) {

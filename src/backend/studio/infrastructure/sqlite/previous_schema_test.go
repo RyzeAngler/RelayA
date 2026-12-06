@@ -11,11 +11,7 @@ import (
 )
 
 func TestOpenPreservesPreviousWorkspaceAndPendingWAL(t *testing.T) {
-	// Restore the two previous DDL columns at their original positions.
-	previous := strings.NewReplacer(
-		"    content_markdown TEXT", "    no_file_edit_requested INTEGER NOT NULL DEFAULT 0,\n    content_markdown TEXT",
-		"    role TEXT NOT NULL,", "    role TEXT NOT NULL,\n    mode TEXT NOT NULL CHECK (mode IN ('read_only','write_shared')),",
-	).Replace(schema)
+	previous := strings.Replace(schema, "    content_markdown TEXT", "    no_file_edit_requested INTEGER NOT NULL DEFAULT 0,\n    content_markdown TEXT", 1)
 	source := filepath.Join(t.TempDir(), "studio.db")
 	db, err := sql.Open("sqlite", source)
 	if err != nil {
@@ -65,39 +61,5 @@ INSERT INTO room_messages(id,room_id,seq,sender_kind,no_file_edit_requested,cont
 	err = raw.QueryRowContext(t.Context(), "SELECT content_markdown,no_file_edit_requested FROM room_messages WHERE id='m'").Scan(&body, &flag)
 	if err != nil || !flag || body != "previous message" {
 		t.Fatalf("original record = %q, %t, %v", body, flag, err)
-	}
-}
-
-func TestFileSessionMigrationPreservesOldMessagesAndReservesMemberFolders(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "studio.db")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = db.ExecContext(t.Context(), schema+`
-	INSERT INTO projects(id,name,root_path,created_at,updated_at) VALUES('p','Project','/project','now','now');
-	INSERT INTO rooms(id,project_id,title,active_session_id,created_at,updated_at) VALUES('r','p','Room','sess_fixture','now','now');
-	INSERT INTO room_agents(id,room_id,agent_type,display_name,display_order,updated_at) VALUES('a','r','codex','A',0,'now'),('b','r','codex','B',1,'now'),('c','r','antigravity','C',2,'now');
-	INSERT INTO room_messages(id,room_id,seq,sender_kind,sender_agent_id,content_markdown,created_at) VALUES('m','r',1,'agent','a','historical response','now');`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	upgraded, err := Open(t.Context(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer upgraded.Close()
-	for id, want := range map[string]string{"a": "codex", "b": "codex-2", "c": "agy"} {
-		var dir string
-		if err = upgraded.QueryRow("SELECT directory FROM studio_member_directories WHERE member_id=?", id).Scan(&dir); err != nil || dir != want {
-			t.Fatalf("folder for %s = %q: %v", id, dir, err)
-		}
-	}
-	var session, content string
-	if err = upgraded.QueryRow("SELECT active_session_id,content_markdown FROM rooms JOIN room_messages ON rooms.id=room_messages.room_id WHERE room_messages.id='m'").Scan(&session, &content); err != nil || session != "sess_fixture" || content != "historical response" {
-		t.Fatalf("lost historical session or message: %v", err)
 	}
 }

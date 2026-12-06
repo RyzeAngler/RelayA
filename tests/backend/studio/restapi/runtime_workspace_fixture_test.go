@@ -3,7 +3,6 @@ package restapi_test
 import (
 	"context"
 	"database/sql"
-	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/planfiles"
 	"io"
 	"log/slog"
 	"os"
@@ -17,6 +16,7 @@ import (
 	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/gitinspect"
 	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/projectregister"
 	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/quota"
+	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/sessionfiles"
 	repo "github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/sqlite"
 	"github.com/suxuan/suxuan/src/backend/studio/platform/eventbus"
 )
@@ -70,14 +70,18 @@ func completeRuntimeFixture(t *testing.T, db *sql.DB, runtime restapi.Runtime, r
 		t.Fatal(err)
 	}
 
-	composer, err := application.NewPlanContextComposer(consensus, rollover)
+	composer, err := application.NewTurnContextComposer(consensus, rollover)
 	if err != nil {
 		t.Fatal(err)
 	}
 	gate := application.NewRoomAgentGate()
 	git := gitinspect.New()
 	registrar := projectregister.NewWithConfigPath(filepath.Join(directory, "codex", "config.toml"))
-	turns, err := application.NewRoomOrchestrator(application.RoomOrchestratorConfig{PlanContext: composer, WorkspaceLock: application.NewWorkspaceLock(), Projects: projects, Rooms: rooms, Messages: messages, Gate: gate, Drivers: registry, Git: git, Registrar: registrar, Events: events, Observer: monitor, Clock: realClock{}, Logger: logger})
+	runs, err := repo.NewRunsRepository(db, db, messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turns, err := application.NewRoomService(application.RoomServiceConfig{Runs: runs, Files: sessionfiles.Store{}, Context: composer, WorkspaceLock: application.NewWorkspaceLock(), Projects: projects, Rooms: rooms, Messages: messages, Gate: gate, Drivers: registry, Git: git, Registrar: registrar, Events: events, Observer: monitor, Clock: realClock{}, Logger: logger})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,14 +108,8 @@ func completeRuntimeFixture(t *testing.T, db *sql.DB, runtime restapi.Runtime, r
 	if err != nil {
 		t.Fatal(err)
 	}
-	planRepo, err := repo.NewPlansRepository(db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	scheduler := application.NewPlanScheduler(planRepo, turns, planfiles.Store{})
 	runtime.Memory = application.NewSessionMemoryService(rooms, projects, messages, repo.NewMemoryRepository(db))
-	runtime.Planning = application.NewPlanService(planRepo, rooms, projects, messages, registry, events, scheduler)
-	runtime.Scheduler = scheduler
+	runtime.Runs = turns
 	runtime.Workspace, runtime.Usage, runtime.Diffs = workspace, monitor, git
 	return runtime, gate
 }

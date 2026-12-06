@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ExecutionPlan } from "../../../src/frontend/src/types/studioPlans";
-import { studioPlans } from "../../../src/frontend/src/api/studioPlans";
-import { studioApi } from "../../../src/frontend/src/api/studioApi";
+import { studioRuns } from "../../../src/frontend/src/api/studioRuns";
+import {
+  studioApi,
+  studioErrorMessage,
+} from "../../../src/frontend/src/api/studioApi";
 import { monitorApi } from "../../../src/frontend/src/api/monitorApi";
 import { formatErrorMessage } from "../../../src/frontend/src/api/queries";
 import { DesktopApiError } from "../../../src/frontend/src/api/httpClient";
@@ -36,6 +38,16 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 describe("Studio REST contracts", () => {
+  it("preserves specific artifact and memory conflict diagnostics", () => {
+    for (const detail of [
+      "已交付文件内容已变化：report.md",
+      "共享记忆版本已变化，请刷新",
+    ]) {
+      expect(studioErrorMessage("studio resource conflict: " + detail)).toBe(
+        detail,
+      );
+    }
+  });
   it("sends local project and room operations to Studio while Hub is unavailable", async () => {
     await studioApi.createProject({ name: "项目", root_path: "/work/project" });
     await studioApi.updateProject("p/1", {
@@ -60,42 +72,29 @@ describe("Studio REST contracts", () => {
         "Bearer studio-token",
       );
   });
-  it("posts room-scoped plan drafts with their stable submission ID", async () => {
+  it("creates room-scoped runs with their stable submission ID", async () => {
     const input = {
       room_id: "room/1",
       session_id: "sess",
-      always_use_host: true,
-      encoded_text: "复核",
+
+      content_markdown: "复核",
       mentions: [],
       client_submission_id: "request",
     };
-    await studioPlans.draft(input);
+    await studioRuns.create(input);
     expect(fetchMock.mock.calls[0][0]).toBe(
-      "http://127.0.0.1:44002/api/studio/v1/rooms/room%2F1/plans/draft",
-    );
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual(input);
-  });
-  it("confirms the revision displayed for the selected plan", async () => {
-    const saved: ExecutionPlan = {
-      session_id: "session",
-      plan_seq: 1,
-      source_msg_id: "source",
-      created_by_host: true,
-      summary: "检查",
-      status: "draft",
-      updated_at: "2026-12-03T01:00:00Z",
-      id: "plan",
-      room_id: "room",
-      revision: 8,
-      nodes: [],
-    };
-    await studioPlans.action(saved, "confirm");
-    expect(fetchMock.mock.calls[0][0]).toBe(
-      "http://127.0.0.1:44002/api/studio/v1/rooms/room/plans/plan/confirm",
+      "http://127.0.0.1:44002/api/studio/v1/rooms/room%2F1/runs",
     );
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
-      revision: 8,
+      ...input,
+      room_id: undefined,
     });
+  });
+  it("reads the selected delivery from its owning turn", async () => {
+    await studioRuns.artifact("r/1", "run", "turn/2", "docs/A B.md");
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "http://127.0.0.1:44002/api/studio/v1/rooms/r%2F1/runs/run/turns/turn%2F2/artifact?path=docs%2FA%20B.md",
+    );
   });
   it("uses native stop-turn and new-session endpoints and propagates failed summaries", async () => {
     await studioApi.stopAgent("room-1", "agent/1");

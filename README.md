@@ -48,9 +48,9 @@ The Organization view shows discovered members and devices. Use the S icon to sw
 
 Open a room in the sidebar and choose from the Studio-capable agents discovered on your computer—including the 4 built-in adapters (`codex`, `antigravity`, `deepseek-harness`, `claude`) and any verified local external plugin implementing `suxuan.adapter.v1`. The right pane follows each member's current turn (and supports splitting vertically for two agents). You can keep sending messages from chat while it is open. On supported Codex installations the pane attaches to the running native TUI.
 
-The plan canvas shows each member’s task, dependencies, and delivered files. Review the draft, then use the plan bar to confirm or cancel it, even with the canvas collapsed. A verifier’s final reply determines whether the next step can start.
+Each submission creates a run. Open **运行依赖** above the chat to follow the turns and their dependencies. Select a turn to jump to its reply and delivered files. If a turn fails or is cancelled, its dependent turns are skipped and independent branches can finish.
 
-In chat, open the collaboration canvas to follow file handoffs and read each member’s delivered documents. Studio stores session artifacts and shared memory under `docs/.suxuan/<session UUID>/` in the project.
+Studio stores delivered documents and shared memory under `docs/.suxuan/<session UUID>/` in the project.
 
 **智能体** displays the name, version, executable path and status of locally detected CLIs. Each card includes a release check. **用量** shows Token usage, TTFT, TPS and tool, MCP, skill and rule calls for the selected agent. Electron hosts the UI independently and manages separate `suxuan-hub` and `suxuan-studio` backends, so a Hub failure does not close the local workspace.
 

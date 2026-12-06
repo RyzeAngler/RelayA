@@ -1,0 +1,484 @@
+{
+  "checks": [
+    "Hub rail, workspace switch and 36px/48px L-shaped shell",
+    "task search, empty results, mailbox and lifecycle filters",
+    "task draft survives task switching",
+    "accept action and selected agent pill reflect the local execution draft",
+    "real directed edges, task hover, selection, scope and backdrop focus",
+    "network back control appears only for actual center history and hides when exhausted",
+    "relationship graph list returns to the expanded task",
+    "task graph shows real related tasks, double-click opens the task and secondary controls are collapsed by default",
+    "completed task artifact downloads with authenticated request",
+    "one request accepts and executes with the chosen directory and current revision",
+    "cancel stays pending until execution endpoint confirms",
+    "reject confirmation and pagination remain consistent after SSE updates",
+    "personal graph filters tasks in the list view",
+    "team member details show real devices",
+    "real directory picker selections saved through settings endpoint",
+    "dirty settings survive refresh, conflict and navigation guards",
+    "network key generation and write-only persistence",
+    "390px settings and task layout do not overflow",
+    "reduced motion disables animated card entrances",
+    "task request failure keeps cached tasks and local health",
+    "Studio shortcuts, command search, chat and member run selection (fixture WebSocket)",
+    "Studio explicit recipient input and confirmed consensus persist through separate Studio API",
+    "Studio CLI cards reflect discovery and isolate refresh from release checks (fixture only)",
+    "Monitor agent and capability filters, three observed metrics and no process controls",
+    "Hub failure is isolated from all three Studio pages and retry hot-recovers (fixture IPC)",
+    "Studio configuration closes with Escape, 1080/390 layouts avoid page overflow, reduced motion stays still",
+    "new session and initial member are submitted together (fixture only)",
+    "UUID session: specified Markdown and JSON, opened second attachment, wrote shared memory and answered native approval (Electron/fixture)",
+    "empty untitled room focuses chat; first-message address uses the assigned member ID and preserves literal body mentions",
+    "run graph opens inline, navigates to a reply and tracks parallel progress (Electron/fixture)",
+    "serial handoff renders a directed edge from the producer to the later column; downstream click focuses its exact reply (Electron/fixture)",
+    "add project selects a non-Git directory via the desktop bridge (fixture)",
+    "no renderer console errors"
+  ],
+  "consoleErrors": [],
+  "captures": [
+    {
+      "name": "tasks-light",
+      "width": 2880,
+      "height": 2048
+    },
+    {
+      "name": "tasks-dark",
+      "width": 2880,
+      "height": 2048
+    },
+    {
+      "name": "workbench-desktop",
+      "width": 2880,
+      "height": 2048
+    },
+    {
+      "name": "network-light",
+      "width": 2880,
+      "height": 2048
+    },
+    {
+      "name": "network-dark",
+      "width": 2880,
+      "height": 2048
+    },
+    {
+      "name": "team-light",
+      "width": 2880,
+      "height": 2048
+    },
+    {
+      "name": "team-dark",
+      "width": 2880,
+      "height": 2048
+    },
+    {
+      "name": "settings-light",
+      "width": 2880,
+      "height": 2048
+    },
+    {
+      "name": "settings-dark",
+      "width": 2880,
+      "height": 2048
+    },
+    {
+      "name": "settings-mobile",
+      "width": 780,
+      "height": 1688
+    },
+    {
+      "name": "workbench-mobile",
+      "width": 780,
+      "height": 1688
+    },
+    {
+      "name": "config-drawer",
+      "width": 2880,
+      "height": 1920
+    },
+    {
+      "name": "tri-pane-light",
+      "width": 2880,
+      "height": 1920
+    },
+    {
+      "name": "tri-pane-dark",
+      "width": 2880,
+      "height": 1920
+    },
+    {
+      "name": "live-execution",
+      "width": 2880,
+      "height": 1920
+    },
+    {
+      "name": "studio-desktop",
+      "width": 2880,
+      "height": 1920
+    },
+    {
+      "name": "agents-light",
+      "width": 2880,
+      "height": 1920
+    },
+    {
+      "name": "agents-dark",
+      "width": 2880,
+      "height": 1920
+    },
+    {
+      "name": "usage-light",
+      "width": 2880,
+      "height": 1920
+    },
+    {
+      "name": "usage-dark",
+      "width": 2880,
+      "height": 1920
+    },
+    {
+      "name": "studio-compact",
+      "width": 2160,
+      "height": 1600
+    },
+    {
+      "name": "run-second-attachment",
+      "width": 2880,
+      "height": 1920
+    },
+    {
+      "name": "session-shared-memory",
+      "width": 2880,
+      "height": 1920
+    },
+    {
+      "name": "new-session-light",
+      "width": 2880,
+      "height": 1920
+    },
+    {
+      "name": "new-session-dark",
+      "width": 2880,
+      "height": 1920
+    },
+    {
+      "name": "new-session-narrow",
+      "width": 780,
+      "height": 1688
+    },
+    {
+      "name": "run-dependencies",
+      "width": 2880,
+      "height": 1920
+    }
+  ],
+  "requests": [
+    {
+      "method": "POST",
+      "route": "/api/v1/tasks/RA-044/accept-and-execute",
+      "revision": "\"2\"",
+      "body": {
+        "agent_id": "a_codex",
+        "local_project_path": "/work/Suxuan"
+      }
+    },
+    {
+      "method": "POST",
+      "route": "/api/v1/tasks/RA-043/cancel",
+      "body": null
+    },
+    {
+      "method": "PATCH",
+      "route": "/api/v1/tasks/RA-099",
+      "revision": "\"2\"",
+      "body": {
+        "status": "rejected"
+      }
+    },
+    {
+      "method": "PATCH",
+      "route": "/api/v1/settings",
+      "revision": "\"3\"",
+      "body": {
+        "storage": {
+          "data_directory": "/work/SuxuanData",
+          "file_directory": "/work/SuxuanFiles"
+        }
+      }
+    },
+    {
+      "method": "PATCH",
+      "route": "/api/v1/settings",
+      "revision": "\"4\"",
+      "body": {
+        "profile": {
+          "display_name": "王宁的工作台"
+        }
+      }
+    },
+    {
+      "method": "PATCH",
+      "route": "/api/v1/settings",
+      "revision": "\"5\"",
+      "body": {
+        "profile": {
+          "display_name": "王宁的工作台"
+        }
+      }
+    },
+    {
+      "method": "PATCH",
+      "route": "/api/v1/connection",
+      "body": {
+        "keyLength": 64
+      }
+    },
+    {
+      "method": "POST",
+      "route": "/api/studio/v1/room-agents/room-agent-codex/terminal",
+      "body": null
+    },
+    {
+      "method": "POST",
+      "route": "/api/studio/v1/rooms/room-studio/runs",
+      "body": {
+        "session_id": "a1739810-4a21-4177-9cda-8fc34409f310",
+        "content_markdown": "@{room-agent-codex:Codex} 回归检查消息",
+        "delivery_mode": "auto",
+        "mentions": [
+          {
+            "agent_id": "room-agent-codex",
+            "display_name": "Codex",
+            "start": 0,
+            "end": 25,
+            "in_leading_prefix": true
+          }
+        ],
+        "client_submission_id": "3162df86-a62d-42c1-b3f1-dda0641b7cbd"
+      }
+    },
+    {
+      "method": "POST",
+      "route": "/api/studio/v1/room-agents/room-agent-codex/terminal",
+      "body": null
+    },
+    {
+      "method": "POST",
+      "route": "/api/studio/v1/projects/project-studio/consensus",
+      "body": {
+        "title": "已验证的共识",
+        "content": "通过项目设置录入。",
+        "category": "decision"
+      }
+    },
+    {
+      "method": "POST",
+      "route": "/api/studio/v1/agents/catalog/refresh",
+      "body": null
+    },
+    {
+      "method": "POST",
+      "route": "/api/v1/agent-detections",
+      "body": {
+        "agent_types": []
+      }
+    },
+    {
+      "method": "POST",
+      "route": "/api/studio/v1/agents/catalog/refresh",
+      "body": null
+    },
+    {
+      "method": "POST",
+      "route": "/api/studio/v1/projects/project-studio/rooms",
+      "body": {
+        "title": "会话创建验收",
+        "agents": [
+          {
+            "agent_type": "codex",
+            "display_name": "Codex",
+            "model_name": ""
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "route": "/api/studio/v1/rooms/26b4aa94-064b-4994-b97a-618fb1052699/sessions/e1a4db7c-a901-453d-a4dd-627cdd69e429/memory",
+      "body": {
+        "request_id": "a5afe7cf-5567-47e7-af8b-456b358b508a",
+        "content": "订单字段保持兼容。"
+      }
+    },
+    {
+      "method": "POST",
+      "route": "/api/studio/v1/rooms/26b4aa94-064b-4994-b97a-618fb1052699/runs",
+      "body": {
+        "session_id": "e1a4db7c-a901-453d-a4dd-627cdd69e429",
+        "content_markdown": "@{02c52f4c-12fe-49ce-b8f2-548adad0825d:Codex} 生成订单文档和契约",
+        "delivery_mode": "files",
+        "outputs": [
+          {
+            "path": "接口方案.md",
+            "format": "stage-markdown"
+          },
+          {
+            "path": "订单契约.json",
+            "format": "json"
+          }
+        ],
+        "mentions": [
+          {
+            "agent_id": "02c52f4c-12fe-49ce-b8f2-548adad0825d",
+            "display_name": "Codex",
+            "start": 0,
+            "end": 45,
+            "in_leading_prefix": true
+          }
+        ],
+        "client_submission_id": "3457f30d-3e1a-458e-91d8-1892b07df403"
+      }
+    },
+    {
+      "method": "POST",
+      "route": "/api/studio/v1/rooms/26b4aa94-064b-4994-b97a-618fb1052699/native-interactions/fixture-permission/answer",
+      "body": {
+        "outcome": "allowed-once"
+      }
+    },
+    {
+      "method": "POST",
+      "route": "/api/studio/v1/projects/project-studio/rooms",
+      "body": {
+        "title": "",
+        "agents": [
+          {
+            "agent_type": "codex",
+            "display_name": "Codex",
+            "model_name": ""
+          },
+          {
+            "agent_type": "antigravity",
+            "display_name": "Antigravity",
+            "model_name": ""
+          }
+        ],
+        "host_agent_type": "codex"
+      }
+    },
+    {
+      "method": "POST",
+      "route": "/api/studio/v1/rooms/b7ca2e4f-d735-4893-b9de-823e8dc0c630/runs",
+      "body": {
+        "session_id": "d3bc37e9-1aeb-444c-a108-12c89ec56e2f",
+        "content_markdown": "@{6ec9ae76-accf-4a00-9362-faff87fbcc6c:Codex} 仅给当前成员，保留正文里的 @Antigravity。",
+        "delivery_mode": "auto",
+        "mentions": [
+          {
+            "agent_id": "6ec9ae76-accf-4a00-9362-faff87fbcc6c",
+            "display_name": "Codex",
+            "start": 0,
+            "end": 45,
+            "in_leading_prefix": true
+          }
+        ],
+        "client_submission_id": "7feac9d3-8188-4543-986d-4648e8830f18"
+      }
+    },
+    {
+      "method": "POST",
+      "route": "/api/studio/v1/rooms/b7ca2e4f-d735-4893-b9de-823e8dc0c630/runs",
+      "body": {
+        "session_id": "d3bc37e9-1aeb-444c-a108-12c89ec56e2f",
+        "content_markdown": "@{6ec9ae76-accf-4a00-9362-faff87fbcc6c:Codex}  @{ef26b114-955c-49a0-89ba-e8542a5f2ce8:Antigravity} 并行复核",
+        "delivery_mode": "auto",
+        "mentions": [
+          {
+            "agent_id": "6ec9ae76-accf-4a00-9362-faff87fbcc6c",
+            "display_name": "Codex",
+            "start": 0,
+            "end": 45,
+            "in_leading_prefix": true
+          },
+          {
+            "agent_id": "ef26b114-955c-49a0-89ba-e8542a5f2ce8",
+            "display_name": "Antigravity",
+            "start": 47,
+            "end": 98,
+            "in_leading_prefix": true
+          }
+        ],
+        "client_submission_id": "efd00af5-8c31-419f-86c3-55386d156043"
+      }
+    },
+    {
+      "method": "POST",
+      "route": "/api/studio/v1/rooms/b7ca2e4f-d735-4893-b9de-823e8dc0c630/runs",
+      "body": {
+        "session_id": "d3bc37e9-1aeb-444c-a108-12c89ec56e2f",
+        "content_markdown": "@{6ec9ae76-accf-4a00-9362-faff87fbcc6c:Codex} 梳理订单字段，再交给 @{ef26b114-955c-49a0-89ba-e8542a5f2ce8:Antigravity} 复核字段定义",
+        "delivery_mode": "auto",
+        "mentions": [
+          {
+            "agent_id": "6ec9ae76-accf-4a00-9362-faff87fbcc6c",
+            "display_name": "Codex",
+            "start": 0,
+            "end": 45,
+            "in_leading_prefix": true
+          },
+          {
+            "agent_id": "ef26b114-955c-49a0-89ba-e8542a5f2ce8",
+            "display_name": "Antigravity",
+            "start": 57,
+            "end": 108,
+            "in_leading_prefix": false
+          }
+        ],
+        "client_submission_id": "fd443759-42f2-49e2-881a-6a700672e5c8"
+      }
+    },
+    {
+      "method": "POST",
+      "route": "/api/studio/v1/projects",
+      "body": {
+        "name": "PlainProject",
+        "root_path": "/work/PlainProject"
+      }
+    }
+  ],
+  "viewport": {
+    "width": 1440,
+    "height": 1024
+  },
+  "engine": {
+    "node": "22.22.1",
+    "acorn": "8.15.0",
+    "ada": "2.9.2",
+    "amaro": "1.1.5",
+    "ares": "1.34.6",
+    "brotli": "1.0.9",
+    "cjs_module_lexer": "2.2.0",
+    "cldr": "44.1",
+    "icu": "74.2",
+    "llhttp": "9.3.0",
+    "modules": "140",
+    "napi": "10",
+    "nbytes": "0.1.1",
+    "ncrypto": "0.0.1",
+    "nghttp2": "1.64.0",
+    "openssl": "0.0.0",
+    "simdjson": "4.2.4",
+    "simdutf": "7.3.3",
+    "sqlite": "3.51.2",
+    "tz": "2025b",
+    "undici": "6.23.0",
+    "unicode": "15.1",
+    "uv": "1.51.0",
+    "uvwasi": "0.0.23",
+    "v8": "14.2.231.22-electron.0",
+    "zlib": "1.3.1",
+    "zstd": "1.5.8",
+    "electron": "39.8.10",
+    "chrome": "142.0.7444.265"
+  }
+}

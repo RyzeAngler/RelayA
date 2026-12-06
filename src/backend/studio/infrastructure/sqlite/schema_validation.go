@@ -27,28 +27,26 @@ func referenceSchema(ctx context.Context, ddl string) (_ map[string]string, err 
 	return expected, nil
 }
 
-var errSessionMigration = errors.New("studio file-session metadata migration required")
-
 func validateSchema(ctx context.Context, actual map[string]string) error {
-	expected, err := referenceSchema(ctx, schema+sessionFilesSchema)
+	matches, err := matchesSchema(ctx, actual, schema)
 	if err != nil {
 		return err
 	}
-	if !maps.Equal(actual, expected) {
-		old, err := referenceSchema(ctx, schema)
-		if err != nil {
-			return err
-		}
-		if maps.Equal(actual, old) {
-			return errSessionMigration
-		}
+	if !matches {
 		return ErrIncompatibleSchema
 	}
 	return nil
 }
 
-func schemaObjects(ctx context.Context, db *sql.DB) (_ map[string]string, err error) {
-	rows, err := db.QueryContext(ctx, `SELECT type, name, sql FROM sqlite_master WHERE name NOT GLOB 'sqlite_*' ORDER BY type, name`)
+func matchesSchema(ctx context.Context, actual map[string]string, ddl string) (bool, error) {
+	expected, err := referenceSchema(ctx, ddl)
+	return maps.Equal(actual, expected), err
+}
+
+func schemaObjects(ctx context.Context, db interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}) (_ map[string]string, err error) {
+	rows, err := db.QueryContext(ctx, `SELECT type, name, sql FROM main.sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type, name`)
 	if err != nil {
 		return nil, err
 	}

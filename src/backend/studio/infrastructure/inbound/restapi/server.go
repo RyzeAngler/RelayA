@@ -38,7 +38,7 @@ type Server struct {
 func New(config Config, health application.HealthChecker, runtime Runtime) (*Server, error) {
 	if health == nil || config.Logger == nil || config.Token == "" ||
 		runtime.Catalog == nil || runtime.Services == nil || runtime.Events == nil ||
-		runtime.Memory == nil || runtime.Workspace == nil || runtime.Usage == nil || runtime.Diffs == nil || runtime.Planning == nil || runtime.Scheduler == nil {
+		runtime.Memory == nil || runtime.Workspace == nil || runtime.Usage == nil || runtime.Diffs == nil || runtime.Runs == nil {
 		return nil, errors.New("studio health checker, runtime dependencies, logger and API token are required")
 	}
 	host, portText, err := net.SplitHostPort(config.Address)
@@ -59,7 +59,7 @@ func New(config Config, health application.HealthChecker, runtime Runtime) (*Ser
 	mux.HandleFunc("GET /api/studio/v1/events", s.eventsHandler)
 	s.registerRuntimeRoutes(mux)
 	s.registerWorkspaceRoutes(mux)
-	s.registerPlanRoutes(mux)
+	s.registerRunRoutes(mux)
 	s.registerNativeInteractionRoutes(mux)
 	s.registerMemoryRoutes(mux)
 	s.registerUsageRoutes(mux)

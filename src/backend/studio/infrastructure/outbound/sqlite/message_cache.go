@@ -2,7 +2,6 @@ package sqlite
 
 import (
 	"container/list"
-	"context"
 	"database/sql"
 	"encoding/json"
 	"sync"
@@ -18,6 +17,7 @@ type liveMessages struct {
 	entries map[string]*list.Element
 	queue   list.List
 	size    int
+	pending map[string]chan struct{}
 }
 
 type liveMessage struct {
@@ -26,8 +26,8 @@ type liveMessage struct {
 	data []byte
 }
 
-// Readers may see the new row as soon as Commit returns. Hold the cache lock
-// across that boundary so they also see its live body before returning it.
+// Readers of the affected messages wait for publication across the SQLite
+// commit boundary. Other readers continue without holding a lock across I/O.
 func (c *liveMessages) commit(tx *sql.Tx, messages []chatroom.RoomMessage) error {
 	if len(messages) == 0 {
 		return tx.Commit()
@@ -40,17 +40,33 @@ func (c *liveMessages) commit(tx *sql.Tx, messages []chatroom.RoomMessage) error
 		}
 		entries = append(entries, liveMessage{m.ID, m.Seq, data})
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := tx.Commit(); err != nil {
-		return err
-	}
+	done := make(chan struct{})
 	for _, entry := range entries {
-		c.putLocked(entry)
+		c.mu.Lock()
+		for c.pending[entry.id] != nil {
+			previous := c.pending[entry.id]
+			c.mu.Unlock()
+			<-previous
+			c.mu.Lock()
+		}
+		if c.pending == nil {
+			c.pending = make(map[string]chan struct{})
+		}
+		c.pending[entry.id] = done
+		c.mu.Unlock()
 	}
-	return nil
+	err := tx.Commit()
+	c.mu.Lock()
+	for _, entry := range entries {
+		if err == nil {
+			c.putLocked(entry)
+		}
+		delete(c.pending, entry.id)
+	}
+	close(done)
+	c.mu.Unlock()
+	return err
 }
-
 func (c *liveMessages) putLocked(entry liveMessage) {
 	const maxBytes = 32 << 20
 	if c.entries == nil {
@@ -83,6 +99,12 @@ func (c *liveMessages) restore(m *chatroom.RoomMessage) {
 		return
 	}
 	c.mu.Lock()
+	for c.pending[m.ID] != nil {
+		done := c.pending[m.ID]
+		c.mu.Unlock()
+		<-done
+		c.mu.Lock()
+	}
 	el := c.entries[m.ID]
 	var data []byte
 	if el != nil {
@@ -95,16 +117,9 @@ func (c *liveMessages) restore(m *chatroom.RoomMessage) {
 	}
 }
 
-func messageForDisk(ctx context.Context, tx *sql.Tx, v chatroom.RoomMessage) (chatroom.RoomMessage, bool, error) {
+func messageForDisk(v chatroom.RoomMessage) (chatroom.RoomMessage, bool) {
 	if v.SenderKind != "agent" {
-		return v, false, nil
-	}
-	var session string
-	if err := tx.QueryRowContext(ctx, "SELECT active_session_id FROM rooms WHERE id=?", v.RoomID).Scan(&session); err != nil {
-		return v, false, err
-	}
-	if !chatroom.IsFileSession(session) {
-		return v, false, nil
+		return v, false
 	}
 	v.ContentMarkdown = ""
 	v.GitDiffStat = ""
@@ -116,5 +131,5 @@ func messageForDisk(ctx context.Context, tx *sql.Tx, v chatroom.RoomMessage) (ch
 		events = append(events, agentruntime.NormalizedStreamEvent{Type: e.Type, ProviderSessionID: e.ProviderSessionID, CapabilityKind: e.CapabilityKind, UsageKind: e.UsageKind, TouchedFiles: e.TouchedFiles})
 	}
 	v.TraceSteps = events
-	return v, true, nil
+	return v, true
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -88,10 +89,10 @@ func (s *WorkspaceService) ResetRoomSession(ctx context.Context, roomID, session
 	if err != nil {
 		return room, err
 	}
-	if !lock.TryLock() {
+	if !lock.TryAcquire(math.MaxInt64) {
 		return room, chatroom.ErrAgentBusy
 	}
-	defer lock.Unlock()
+	defer lock.Release(math.MaxInt64)
 	members, err := s.ListRoomAgents(ctx, roomID)
 	if err != nil {
 		return room, err

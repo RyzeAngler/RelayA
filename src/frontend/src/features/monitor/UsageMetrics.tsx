@@ -30,7 +30,7 @@ export function UsageMetrics({ summary }: { summary: AgentUsageSummary }) {
   return (
     <div className="mon-kpis-3">
       {metrics.map(({ label, value, detail }) => (
-        <div key={label} className="card-25d monitor-kpi">
+        <div key={label} className="surface-card monitor-kpi">
           <span className="mon-metric-label">{label}</span>
           <span className="mono mon-metric-value">{value}</span>
           {detail && <span className="mon-metric-detail">{detail}</span>}

@@ -29,6 +29,10 @@
   4. [发布与安装包](public/release.md)
 - **接口参考**：[Desktop REST API](public/desktop-rest-api.md)
 
+#### 设计与阶段记录归档 (`docs/designs/` & `docs/steps/`)
+
+- Studio 不可变依赖图与原子调度：[已批准的架构审核稿](designs/2026-12-04-studio-run-graph.md) · [重构与验收记录](steps/2026-12-04-studio-run-graph-step-01.md)。
+
 ---
 
 ## 2. 文档生命周期与审批门禁

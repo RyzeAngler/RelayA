@@ -1,11 +1,11 @@
-import { useState, type CSSProperties } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { monitorApi, monitorQueries } from "../../api/monitorApi";
 import { useStudioMutation } from "../../api/studioQueries";
 import { Loading, QueryError } from "../../components/ui";
 import type { StudioAgentType } from "../../types/studio";
 import { UsageMetrics, tokenCount } from "./UsageMetrics";
-import { AgentIcon, agentPalette } from "../studio/AgentIcon";
+import { AgentIcon } from "../studio/AgentIcon";
 import "../agents/catalog.css";
 import { CapabilitiesTable } from "./CapabilitiesTable";
 
@@ -58,28 +58,17 @@ export function MonitorPage() {
           <div className="mon-agents" aria-label="选择监控智能体">
             {items.map((item) => {
               const type = item.agent_type;
-              const { color, glow } = agentPalette(type);
               const active = agent === type;
               return (
                 <button
                   type="button"
                   key={type}
                   className={`mon-agent-card monitor-agent-card${active ? " active" : ""}`}
-                  style={
-                    {
-                      "--active-clr": color,
-                      "--active-glow": glow,
-                    } as CSSProperties
-                  }
                   data-mon-sel={type}
                   aria-pressed={active}
                   title={item.installed === false ? "历史用量" : undefined}
                   onClick={() => setAgent(type)}
                 >
-                  <div
-                    className="aura"
-                    style={{ background: color, opacity: active ? 0.28 : 0.1 }}
-                  />
                   <div className="mon-agent-name">
                     <AgentIcon type={type} size={20} />
                     <span>{item.display_name || type}</span>

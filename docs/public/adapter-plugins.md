@@ -85,7 +85,7 @@ Suxuan 只扫描受信任目录下的直接一级子目录，**不会**递归扫
 | `capabilities` | 是 | 声明支持的能力开关（`studio_chat`、`read_only`、`native_tui`、`hub_task`、`project_register`、`list_models`） |
 | `cli` | 是 | CLI 探测提示、`env_override`、`native_storage_hint` 与 `visibility_boundary` 说明 |
 
-插件能在原生 CLI 层限制文件写入时，可在 manifest 和探测结果中声明 `read_only: true`。Studio 主持人在独立规划轮次请求该能力。原生会话轮换时，Studio 按当前驱动声明的能力请求交接摘要。新计划的普通成员使用适配器的常规执行权限。
+插件能在原生 CLI 层限制文件写入时，可在 manifest 和探测结果中声明 `read_only: true`。Studio 主持人在独立的路由会话中请求该能力。原生会话轮换时，Studio 按当前驱动声明的能力请求交接摘要。Run 中执行任务的成员使用适配器的常规执行权限。
 
 ## 4. `suxuan.adapter.v1` 协议说明
 

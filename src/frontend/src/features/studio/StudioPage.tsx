@@ -1,7 +1,9 @@
 import "./workspace.css";
-import { lazy, Suspense, useEffect } from "react";
+import { AnimatePresence } from "motion/react";
+import { lazy, Suspense, useEffect, useState, type CSSProperties } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { studioQueries } from "../../api/studioQueries";
+import { SplitDivider } from "../../components/SplitDivider";
 import { Loading, QueryError } from "../../components/ui";
 import { useStudioWorkspace } from "../../state/studioWorkspace";
 import { NewSessionPage } from "./NewSessionPage";
@@ -75,25 +77,46 @@ function ActiveSession({ detail }: { detail: RoomDetail }) {
   const config = useStudioWorkspace((state) => state.configOpen);
   const setConfig = useStudioWorkspace((state) => state.setConfigOpen);
   const setMode = useStudioWorkspace((state) => state.setMode);
+  const [chatSplit, setChatSplit] = useState(65);
   return (
-    <div className="studio-session-layout" data-terminal={mode === "terminal"}>
+    <div
+      className="studio-session-layout"
+      data-terminal={mode === "terminal"}
+      style={
+        mode === "terminal"
+          ? ({ "--run-col-width": `${100 - chatSplit}%` } as CSSProperties)
+          : undefined
+      }
+    >
       <SessionChat detail={detail} />
       {mode === "terminal" && (
-        <Suspense fallback={<Loading />}>
-          <TerminalWorkspace
-            key={detail.room.active_session_id}
-            sessionID={detail.room.active_session_id}
-            agents={detail.agents}
-            onClose={() => {
-              setMode("chat");
-              document.getElementById("studio-terminal-toggle")?.focus();
-            }}
-          />
-        </Suspense>
+        <SplitDivider
+          orientation="vertical"
+          value={chatSplit}
+          onChange={(next) => setChatSplit(Math.min(76, Math.max(45, next)))}
+          label="调整运行窗口宽度"
+        />
       )}
-      {config && (
-        <SessionConfigDrawer detail={detail} close={() => setConfig(false)} />
-      )}
+      <AnimatePresence initial={false}>
+        {mode === "terminal" && (
+          <Suspense fallback={<Loading />}>
+            <TerminalWorkspace
+              key={detail.room.active_session_id}
+              sessionID={detail.room.active_session_id}
+              agents={detail.agents}
+              onClose={() => {
+                setMode("chat");
+                document.getElementById("studio-terminal-toggle")?.focus();
+              }}
+            />
+          </Suspense>
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {config && (
+          <SessionConfigDrawer detail={detail} close={() => setConfig(false)} />
+        )}
+      </AnimatePresence>
     </div>
   );
 }

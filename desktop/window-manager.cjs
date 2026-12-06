@@ -29,7 +29,35 @@ function pickerOptions(kind, options = {}) {
   return { title: title || (kind === "directory" ? "选择目录" : "选择文件"), ...(defaultPath === undefined ? {} : { defaultPath }), properties };
 }
 
-function createWindowManager({ BrowserWindow, dialog, iconPath, ipcMain, preloadPath, services, shell, userDataDir }) {
+function nativeWindowOptions(platform = process.platform) {
+  if (platform === "darwin") return {
+    backgroundColor: "#00000000", titleBarStyle: "hiddenInset",
+    trafficLightPosition: { x: 14, y: 14 }, vibrancy: "under-window", visualEffectState: "active",
+  };
+  if (platform === "win32") return {
+    backgroundColor: "#00000000", backgroundMaterial: "mica", titleBarStyle: "hidden",
+    titleBarOverlay: { color: "#00000000", height: 36 },
+  };
+  return {};
+}
+
+function showRunNotification(Notification, window, details, onClick) {
+  if (!details || !["completed", "failed"].includes(details.status)
+    || typeof details.title !== "string" || !details.title.trim() || details.title.length > 160) {
+    throw new TypeError("invalid run notification");
+  }
+  if (window.isFocused() || !Notification.isSupported()) return false;
+  const notification = new Notification({
+    title: details.status === "completed" ? "任务已完成" : "任务执行失败",
+    body: details.title.trim(),
+  });
+  notification.once("click", onClick);
+  notification.on("failed", (_event, error) => console.error("Suxuan notification failed", error));
+  notification.show();
+  return true;
+}
+
+function createWindowManager({ BrowserWindow, Notification, dialog, iconPath, ipcMain, isQuitting, platform = process.platform, preloadPath, services, shell, userDataDir }) {
   let mainWindow;
   let uiOrigin;
 
@@ -46,6 +74,10 @@ function createWindowManager({ BrowserWindow, dialog, iconPath, ipcMain, preload
     return result.canceled || result.filePaths.length !== 1 ? null : result.filePaths[0];
   }
   function registerIpcHandlers() {
+    ipcMain.handle("suxuan:notify", (event, details) => {
+      validateSender(event);
+      return !isQuitting() && showRunNotification(Notification, mainWindow, details, focus);
+    });
     ipcMain.handle("suxuan:open-adapter-directory", async (event, ...args) => {
       validateSender(event);
       if (args.length) throw new Error("adapter directory does not accept arguments");
@@ -80,7 +112,7 @@ function createWindowManager({ BrowserWindow, dialog, iconPath, ipcMain, preload
     mainWindow = new BrowserWindow({
       width: 1440, height: 960, minWidth: 1100, minHeight: 700, show: false,
       ...(iconPath && fsSync.existsSync(iconPath) ? { icon: iconPath } : {}),
-      ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 12, y: 12 } } : {}),
+      ...nativeWindowOptions(platform),
       webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: preloadPath },
     });
     mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -89,16 +121,22 @@ function createWindowManager({ BrowserWindow, dialog, iconPath, ipcMain, preload
     };
     mainWindow.webContents.on("will-navigate", guardNavigation);
     mainWindow.webContents.on("will-redirect", guardNavigation);
+    mainWindow.on("close", (event) => {
+      if (isQuitting()) return;
+      event.preventDefault();
+      mainWindow.hide();
+    });
     mainWindow.once("ready-to-show", () => { if (!mainWindow.isDestroyed()) mainWindow.show(); });
     await mainWindow.loadURL(url);
     return mainWindow;
   }
   function focus() {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (isQuitting() || !mainWindow || mainWindow.isDestroyed()) return;
     if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
     mainWindow.focus();
   }
   return { focus, getWindow: () => mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined, open, registerIpcHandlers };
 }
 
-module.exports = { createWindowManager, selectDirectoryChannel, selectFileChannel, serviceChannels };
+module.exports = { createWindowManager, nativeWindowOptions, showRunNotification };

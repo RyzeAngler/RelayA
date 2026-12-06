@@ -162,7 +162,7 @@ func TestSameAgentQueuesThreeTurnsWithFixedSessionAndVerbatimInputs(t *testing.T
 		if request.NoFileEditHint {
 			t.Fatal("worker turn unexpectedly restricted")
 		}
-		if request.Prompt != inputs[index] {
+		if index == 0 && !hasInitialPrompt(request.Prompt, inputs[index]) || index != 0 && request.Prompt != inputs[index] {
 			t.Fatalf("queued turn %d: got %q, want %q", index, request.Prompt, inputs[index])
 		}
 	}

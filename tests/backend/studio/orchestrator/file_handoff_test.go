@@ -11,14 +11,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/suxuan/suxuan/src/backend/studio/application"
 	"github.com/suxuan/suxuan/src/backend/studio/domain/agentruntime"
 	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
-	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/planfiles"
 )
 
 type deliveredTurn struct {
@@ -84,10 +82,6 @@ func TestSessionFileHandoffAcrossMembersAndNativeTurns(t *testing.T) {
 	a := fileHandoffDriver(agentruntime.Codex, false, results)
 	b := fileHandoffDriver(agentruntime.Claude, true, results)
 	f := prepare(t, a, b)
-	scheduler := application.NewPlanScheduler(f.plans, f.o, planfiles.Store{})
-	registry := fakeRegistry{drivers: map[agentruntime.AgentType]application.StudioDriver{a.kind: a, b.kind: b}}
-	service := application.NewPlanService(f.plans, f.rooms, f.projects, f.messages, registry, f.events, scheduler)
-
 	session := f.room.ActiveSessionID
 	id, err := uuid.Parse(session)
 	if err != nil || id.String() != session {
@@ -98,34 +92,25 @@ func TestSessionFileHandoffAcrossMembersAndNativeTurns(t *testing.T) {
 	for round := 1; round <= 2; round++ {
 		source := fmt.Sprintf("@{%s:%s} 写第%d版订单字段文档，再交给 @{%s:%s} 写第%d版客户端字段对照",
 			f.agents[0].ID, f.agents[0].DisplayName, round, f.agents[1].ID, f.agents[1].DisplayName, round)
-		plan, err := service.Draft(t.Context(), f.room.ID, application.DraftPlanRequest{
-			RoomID: f.room.ID, SessionID: session, EncodedText: source, ClientSubmissionID: uuid.NewString(),
+		run, err := f.o.SubmitRun(t.Context(), f.room.ID, application.PostMessageRequest{
+			SessionID: session, ContentMarkdown: source, ClientSubmissionID: uuid.NewString(),
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if plan.Status == chatroom.PlanStatusDraft {
-			if _, err = scheduler.Confirm(t.Context(), f.room.ID, plan.ID); err != nil {
-				t.Fatal(err)
-			}
+		run = awaitRun(t, f, run.ID, "completed")
+		if len(run.Turns) != 2 || !slices.Equal(run.Turns[1].InputFiles, []string{run.Turns[0].OutputFile}) {
+			t.Fatalf("expected one file dependency: %+v", run.Turns)
 		}
-		plan = awaitPlan(t, f, plan.ID, chatroom.PlanStatusCompleted)
-		if len(plan.Nodes) != 2 || !slices.Equal(plan.Nodes[1].InputFiles, []string{plan.Nodes[0].OutputFile}) {
-			t.Fatalf("expected one file dependency: %+v", plan.Nodes)
-		}
-		if path.Dir(plan.Nodes[0].OutputFile) == path.Dir(plan.Nodes[1].OutputFile) {
+		if path.Dir(run.Turns[0].OutputFile) == path.Dir(run.Turns[1].OutputFile) {
 			t.Fatal("agents share an artifact directory")
 		}
-		canvas, err := scheduler.ReadSessionCanvas(t.Context(), f.room.ID, session)
-		if err != nil {
-			t.Fatal(err)
-		}
-		wantEdge := chatroom.CanvasEdge{From: plan.ID + "/" + plan.Nodes[0].ID, To: plan.ID + "/" + plan.Nodes[1].ID, Path: plan.Nodes[0].OutputFile}
-		if len(canvas.Edges) != round || !slices.Contains(canvas.Edges, wantEdge) || canvas.Revisions[plan.ID] != plan.Revision {
-			t.Fatalf("canvas delivery evidence: got %+v, want %+v", canvas, wantEdge)
+		want := chatroom.TurnEdge{FromTurnID: run.Turns[0].ID, ToTurnID: run.Turns[1].ID}
+		if len(run.Edges) != 1 || run.Edges[0] != want {
+			t.Fatalf("unexpected dependencies: %v", run.Edges)
 		}
 		var producedValue string
-		for i, node := range plan.Nodes {
+		for i, node := range run.Turns {
 			select {
 			case turn := <-results:
 				member := f.agents[i]
@@ -141,7 +126,7 @@ func TestSessionFileHandoffAcrossMembersAndNativeTurns(t *testing.T) {
 				prompt := turn.request.Prompt
 				t.Logf("MEMBER_PROMPT round=%d member=%s\n%s\nEND_MEMBER_PROMPT", round, member.ArtifactDir, prompt)
 				t.Logf("DELIVERY_FILE %s\n%sEND_DELIVERY_FILE", turn.path, turn.document)
-				for _, internal := range []string{f.room.ID, f.project.ID, member.ID, plan.ID, plan.SourceMsgID, plan.ClientSubmissionID, "session_id", "node_id", "plan_seq", "verdict:", "YAML"} {
+				for _, internal := range []string{f.room.ID, f.project.ID, member.ID, run.ID, run.TriggerMsgID, "session_id", "node_id", "plan_seq", "verdict:", "YAML"} {
 					if strings.Contains(prompt, internal) {
 						t.Fatalf("internal detail %q in prompt: %s", internal, prompt)
 					}
@@ -163,7 +148,7 @@ func TestSessionFileHandoffAcrossMembersAndNativeTurns(t *testing.T) {
 				} else if prompt != card || turn.request.ProviderSessionID != "native-"+string(member.AgentType) {
 					t.Fatalf("unexpected continuation: prompt=%q native=%q", prompt, turn.request.ProviderSessionID)
 				}
-				restored, err := service.Artifact(t.Context(), f.room.ID, plan.ID, node.ID)
+				restored, err := f.o.ArtifactAt(t.Context(), f.room.ID, run.ID, node.ID, "")
 				if err != nil || restored != turn.document {
 					t.Fatalf("artifact readback changed: %q err=%v", restored, err)
 				}
@@ -176,7 +161,7 @@ func TestSessionFileHandoffAcrossMembersAndNativeTurns(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"dag.json", "memory.jsonl"} {
+	for _, name := range []string{"memory.jsonl"} {
 		content, err := os.ReadFile(filepath.Join(f.root, base, name))
 		if err != nil {
 			t.Fatal(err)
@@ -193,44 +178,6 @@ func TestSessionFileHandoffAcrossMembersAndNativeTurns(t *testing.T) {
 				t.Fatalf("artifact content persisted in %s", filepath.Base(filename))
 			}
 		}
-	}
-}
-
-func TestRepairDeliveryWithoutRepeatingNativeTurn(t *testing.T) {
-	var runs atomic.Int32
-	driver := &fakeDriver{kind: agentruntime.Codex, run: func(_ context.Context, r agentruntime.TurnRequest, emit func(agentruntime.NormalizedStreamEvent) error) error {
-		runs.Add(1)
-		_, name, ok := strings.Cut(r.Prompt, "\n\n交付文件：\n- ")
-		if !ok {
-			return fmt.Errorf("missing delivery path")
-		}
-		if err := os.WriteFile(filepath.Join(r.WorkingDir, name), []byte("# 尚缺依据\n"), 0600); err != nil {
-			return err
-		}
-		return emitAll(emit, agentruntime.NormalizedStreamEvent{Type: agentruntime.SessionStarted, ProviderSessionID: "native"}, agentruntime.NormalizedStreamEvent{Type: agentruntime.Completed})
-	}}
-	f := prepare(t, driver)
-	scheduler := application.NewPlanScheduler(f.plans, f.o, planfiles.Store{})
-	service := application.NewPlanService(f.plans, f.rooms, f.projects, f.messages, fakeRegistry{drivers: map[agentruntime.AgentType]application.StudioDriver{driver.kind: driver}}, f.events, scheduler)
-	plan, err := service.Draft(t.Context(), f.room.ID, application.DraftPlanRequest{RoomID: f.room.ID, SessionID: f.room.ActiveSessionID, ClientSubmissionID: "repair", EncodedText: "核对字段", DeliveryMode: "files", Outputs: []chatroom.DeliverySpec{{Path: "字段说明.md", Format: "stage-markdown"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan = awaitPlan(t, f, plan.ID, chatroom.PlanStatusPaused)
-	node := plan.Nodes[0]
-	if !node.NativeCompleted || len(node.Deliveries) != 0 || !strings.Contains(node.ErrorText, "行") {
-		t.Fatalf("missing native or file validation state: %+v", node)
-	}
-	body := "# 字段说明\n\n## 交付内容\n\n字段与说明一致。\n\n## 依据与验证\n\n已与响应样例逐项核对。\n"
-	if err = os.WriteFile(filepath.Join(f.root, node.OutputFile), []byte(body), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = scheduler.Recheck(t.Context(), f.room.ID, plan.ID, node.ID, nil); err != nil {
-		t.Fatal(err)
-	}
-	plan = awaitPlan(t, f, plan.ID, chatroom.PlanStatusCompleted)
-	if runs.Load() != 1 || len(plan.Nodes[0].Deliveries) != 1 {
-		t.Fatalf("recheck reran native work or lost delivery: %+v", plan.Nodes[0])
 	}
 }
 
@@ -254,7 +201,7 @@ func TestFinalReplySelectsNamedFileFromDirectSubmission(t *testing.T) {
 		return emitAll(emit, agentruntime.NormalizedStreamEvent{Type: agentruntime.SessionStarted, ProviderSessionID: "native"}, agentruntime.NormalizedStreamEvent{Type: agentruntime.TextDelta, Text: "草稿路径\n" + draft}, agentruntime.NormalizedStreamEvent{Type: agentruntime.Completed, FinalText: "[字段样例](" + strings.ReplaceAll(name, " ", "%20") + ")"})
 	}}
 	f := prepare(t, driver)
-	application.NewPlanScheduler(f.plans, f.o, planfiles.Store{})
+
 	input := application.PostMessageRequest{ContentMarkdown: "提供字段样例", ClientSubmissionID: "example", MentionAll: true}
 	message, err := f.o.PostMessage(t.Context(), f.room.ID, input)
 	if err != nil {
@@ -264,12 +211,29 @@ func TestFinalReplySelectsNamedFileFromDirectSubmission(t *testing.T) {
 	if err != nil || again.ID != message.ID {
 		t.Fatalf("duplicate submission: %v", err)
 	}
-	plan, err := f.plans.PlanBySubmission(t.Context(), f.room.ID, f.room.ActiveSessionID, "example")
-	if err != nil {
-		t.Fatal(err)
+	history, err := f.runs.ListRuns(t.Context(), f.room.ID, f.room.ActiveSessionID)
+	if err != nil || len(history) != 1 || history[0].TriggerMsgID != message.ID {
+		t.Fatalf("submission history: %v, %v", history, err)
 	}
-	plan = awaitPlan(t, f, plan.ID, chatroom.PlanStatusCompleted)
-	if d := plan.Nodes[0].Deliveries; len(d) != 1 || path.Base(d[0].Path) != "字段 样例.json" {
+	run := awaitRun(t, f, history[0].ID, "completed")
+	if d := run.Turns[0].Deliveries; len(d) != 1 || path.Base(d[0].Path) != "字段 样例.json" {
 		t.Fatalf("unexpected deliveries %+v", d)
 	}
+}
+
+func awaitRun(t *testing.T, f *fixture, id, status string) chatroom.Run {
+	t.Helper()
+	var run chatroom.Run
+	eventually(t, func() bool {
+		var err error
+		run, err = f.runs.GetRun(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := run.DerivedStatus(); got != "running" && got != status {
+			t.Fatalf("unexpected run outcome %+v", run)
+		}
+		return run.DerivedStatus() == status
+	})
+	return run
 }

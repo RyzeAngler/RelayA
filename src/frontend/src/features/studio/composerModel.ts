@@ -1,5 +1,5 @@
 import type { RoomAgent } from "../../types/studio";
-import type { MentionToken } from "../../types/studioPlans";
+import type { MentionToken } from "../../types/studioRuns";
 
 export type MentionMember = Pick<
   RoomAgent,
@@ -61,13 +61,15 @@ export function mentionCompletion(prefix: string) {
   return match ? match[1] : null;
 }
 
-export function displayMentions(content: string): string {
+export function displayMentions(
+  content: string,
+  escapeMarkdown = true,
+): string {
   let result = content;
   for (const mention of scanMentions(content).reverse()) {
-    const label = mention.display_name.replace(
-      /[^\p{Letter}\p{Number}\s]/gu,
-      "\\$&",
-    );
+    const label = escapeMarkdown
+      ? mention.display_name.replace(/[^\p{Letter}\p{Number}\s]/gu, "\\$&")
+      : mention.display_name;
     result =
       result.slice(0, mention.start) + "@" + label + result.slice(mention.end);
   }

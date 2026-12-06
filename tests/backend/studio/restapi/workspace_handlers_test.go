@@ -82,9 +82,6 @@ func TestStudioRESTWorkspaceCRUDConsensusCASAndReadOnlyGitDiff(t *testing.T) {
 		t.Fatalf("project list: %+v", projects)
 	}
 	room := httpRoom(t, handler, project.ID)
-	if room.MaxHandoffHops != 2 {
-		t.Fatalf("default handoff limit: %+v", room)
-	}
 	requestRuntime(t, handler, "GET", "/projects/"+project.ID+"/rooms", "", 200)
 	agent := dataOf[chatroom.RoomAgent](t, requestRuntime(t, handler, "POST", "/rooms/"+room.ID+"/agents", `{"agent_type":"codex","display_name":"Agent","model_name":"fixture-model"}`, 201))
 	if agent.ID == "" || agent.ContextOccupancyStatus != "unknown" {
@@ -160,7 +157,7 @@ func TestStudioRESTMissingNativeCLIProducesFailedMessageAndPreservesCursor(t *te
 	project, _ := httpProject(t, handler)
 	room := httpRoom(t, handler, project.ID)
 	agent := dataOf[chatroom.RoomAgent](t, requestRuntime(t, handler, "POST", "/rooms/"+room.ID+"/agents", `{"agent_type":"codex","display_name":"Unavailable"}`, 201))
-	requestRuntime(t, handler, "POST", "/rooms/"+room.ID+"/plans/draft", directDraftBody(t, room, agent, "execute missing native CLI"), 200)
+	requestRuntime(t, handler, "POST", "/rooms/"+room.ID+"/runs", directRunBody(t, room, agent, "execute missing native CLI"), 200)
 	deadline := time.Now().Add(3 * time.Second)
 	found := false
 	for time.Now().Before(deadline) {
@@ -262,7 +259,7 @@ func TestStudioRESTBusyWorkspaceRemovalReturnsConflictWithoutDroppingQueuedTurn(
 		t.Fatal(err)
 	}
 	defer release()
-	requestRuntime(t, handler, "POST", "/rooms/"+room.ID+"/plans/draft", directDraftBody(t, room, agent, "wait behind gate"), 200)
+	requestRuntime(t, handler, "POST", "/rooms/"+room.ID+"/runs", directRunBody(t, room, agent, "wait behind gate"), 200)
 	for _, path := range []string{"/room-agents/" + agent.ID, "/rooms/" + room.ID, "/projects/" + project.ID} {
 		requestRuntime(t, handler, "DELETE", path, "", 409)
 	}
@@ -322,7 +319,7 @@ func TestStudioRESTInvalidProjectDirectoryReturnsUsefulValidationReason(t *testi
 	}
 }
 
-func TestSessionMemoryAndEmptyCanvasRoutesAreScopedToCurrentConversation(t *testing.T) {
+func TestSessionMemoryAndRunListRoutesAreScopedToCurrentConversation(t *testing.T) {
 	runtime := runtimeFixture(t)
 	server, err := restapi.New(restapi.Config{Address: "127.0.0.1:19199", Token: "secret", Logger: slog.Default()}, healthChecker{}, runtime)
 	if err != nil {
@@ -345,9 +342,31 @@ func TestSessionMemoryAndEmptyCanvasRoutesAreScopedToCurrentConversation(t *test
 	if err != nil || !strings.Contains(string(data), memory.Entries[0].Timestamp) {
 		t.Fatalf("missing file entry: %v", err)
 	}
-	graph := dataOf[chatroom.Canvas](t, requestRuntime(t, h, "GET", base+"/canvas", "", 200))
-	if graph.SessionID != r.ActiveSessionID || graph.Nodes == nil || len(graph.Nodes) != 0 {
+	graph := dataOf[struct{ Runs []chatroom.Run }](t, requestRuntime(t, h, "GET", "/rooms/"+r.ID+"/runs", "", 200))
+	if graph.Runs == nil || len(graph.Runs) != 0 {
 		t.Fatal(graph)
 	}
 	requestRuntime(t, h, "POST", "/rooms/"+r.ID+"/sessions/old/memory", input, 409)
+	item := base + "/memory/b8ee0b43-f1bd-4a48-83ab-55c512d1f287"
+	patch := `{"request_id":"ecb7e9c2-d186-4e37-9ae3-0edfc7f6ad72","expected_version":1,"content":"调整后的约束"}`
+	changed := dataOf[struct {
+		ID, Status, Digest string
+		Version            int
+	}](t, requestRuntime(t, h, "PATCH", item, patch, 200))
+	if changed.Version != 2 || changed.Status != "edited" || len(changed.Digest) != 64 {
+		t.Fatal(changed)
+	}
+	requestRuntime(t, h, "PATCH", item, strings.Replace(patch, "ecb7e9c2", "3cb7e9c2", 1), 409)
+	requestRuntime(t, h, "PATCH", item, strings.Replace(patch, "调整后的约束", " ", 1), 400)
+	remove := `{"request_id":"d98f50c1-993b-47b7-bc55-5857cbfc6f5b","expected_version":2}`
+	requestRuntime(t, h, "DELETE", item, remove, 200)
+	requestRuntime(t, h, "DELETE", item, remove, 200)
+	requestRuntime(t, h, "DELETE", item, strings.Replace(remove, "d98f50c1", "a98f50c1", 1), 404)
+	requestRuntime(t, h, "POST", base+"/memory", input, 409)
+	requestRuntime(t, h, "PATCH", item, patch, 200)
+	data, err = os.ReadFile(filepath.Join(root, "docs", ".suxuan", r.ActiveSessionID, "memory.jsonl"))
+	if err != nil || len(data) != 0 {
+		t.Fatalf("native file after delete: %q, %v", data, err)
+	}
+
 }

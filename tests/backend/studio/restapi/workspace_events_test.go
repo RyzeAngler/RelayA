@@ -45,6 +45,10 @@ func TestStudioSSERoomMessagePayloadCarriesProjectRoomAndCommittedMessage(t *tes
 		ID  string `json:"id"`
 		Seq int64  `json:"seq"`
 	}](t, requestRuntime(t, handler, "POST", "/rooms/"+room.ID+"/messages", `{"content_markdown":"SSE room message"}`, 201))
+	runBlock := readSSEBlock(t, reader)
+	if !strings.Contains(runBlock, "event: run.created\n") || !strings.Contains(runBlock, `"trigger_msg_id":"`+message.ID+`"`) {
+		t.Fatalf("missing run for message: %s", runBlock)
+	}
 	block := readSSEBlock(t, reader)
 	if !strings.Contains(block, "event: message.created\n") {
 		t.Fatalf("wrong event: %s", block)

@@ -5,16 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
 )
 
 type frame struct {
@@ -78,17 +77,17 @@ func submitText(t *testing.T, server *daemon, ch room, prompt string) message {
 			NextSeq   int64  `json:"next_seq"`
 		}
 	}](t, server, "GET", roomPath, nil, 200).Room
-	plan := api[struct {
-		Source string `json:"source_msg_id"`
-	}](t, server, "POST", roomPath+"/plans/draft", obj{"room_id": ch.id, "session_id": current.SessionID, "encoded_text": "@{" + ch.member + ":Offline member} " + prompt, "client_submission_id": unique()}, 200)
+	run := api[struct {
+		Source string `json:"trigger_msg_id"`
+	}](t, server, "POST", roomPath+"/runs", obj{"session_id": current.SessionID, "content_markdown": "@{" + ch.member + ":Offline member} " + prompt, "client_submission_id": unique()}, 200)
 	// Use the persisted sequence of the submitted user message as the SSE cursor.
 	page := api[struct{ Messages []message }](t, server, "GET", fmt.Sprintf("%s/messages?after_seq=%d", roomPath, max(0, current.NextSeq-1)), nil, 200)
 	for _, msg := range page.Messages {
-		if msg.ID == plan.Source && msg.Seq > 0 {
+		if msg.ID == run.Source && msg.Seq > 0 {
 			return msg
 		}
 	}
-	t.Fatalf("plan missing source message %q", plan.Source)
+	t.Fatalf("run missing source message %q", run.Source)
 	return message{}
 }
 func result(t *testing.T, server *daemon, ch room, after int64, want string) message {
@@ -344,42 +343,19 @@ func TestReferenceRoomRESTSSEAndResume(t *testing.T) {
 		if index == 0 {
 			previous = saved
 			session = wire.Session
-			logical := api[struct {
-				Room struct {
-					Session string `json:"active_session_id"`
-				}
-			}](t, server, "GET", "/rooms/"+ch.id, nil, 200).Room.Session
-			canvasPath := "/rooms/" + ch.id + "/sessions/" + logical + "/canvas"
-			var before chatroom.Canvas
-			eventually(t, "final public canvas", 5*time.Second, func() bool {
-				plans := api[struct{ Plans []chatroom.ExecutionPlan }](t, server, "GET", "/rooms/"+ch.id+"/plans", nil, 200).Plans
-				if len(plans) != 1 || plans[0].Status != chatroom.PlanStatusCompleted {
-					return false
-				}
-				before = api[chatroom.Canvas](t, server, "GET", canvasPath, nil, 200)
-				return before.Revisions[plans[0].ID] == plans[0].Revision && len(before.Nodes) == 1 && before.Nodes[0].Status == chatroom.NodeStatusCompleted
+			readRuns := func() []chatroom.Run {
+				return api[struct{ Runs []chatroom.Run }](t, server, "GET", "/rooms/"+ch.id+"/runs", nil, 200).Runs
+			}
+			var before []chatroom.Run
+			eventually(t, "completed public run", 5*time.Second, func() bool {
+				before = readRuns()
+				return len(before) == 1 && len(before[0].Turns) == 1 && before[0].Turns[0].Status == chatroom.TurnCompleted
 			})
 			server.stop(t)
-			// A durable SQL transition may precede the atomic file replacement.
-			// Restore a stale projection to exercise that crash window in a fresh process.
-			stale := chatroom.Canvas{SessionID: logical, Nodes: []chatroom.CanvasNode{}, Edges: []chatroom.CanvasEdge{}, Revisions: map[string]int64{}}
-			data, err := json.Marshal(stale)
-			check(t, err)
-			file := filepath.Join(lab.project, "docs", ".suxuan", logical, "dag.json")
-			check(t, os.WriteFile(file, data, 0600))
 			server = lab.start(t)
-			repaired := api[chatroom.Canvas](t, server, "GET", canvasPath, nil, 200)
-			if !reflect.DeepEqual(before, repaired) {
-				t.Fatalf("restart restored a different canvas: %+v", repaired)
+			if after := readRuns(); !reflect.DeepEqual(before, after) {
+				t.Fatalf("restart lost committed run: %+v", after)
 			}
-			disk, err := os.ReadFile(file)
-			check(t, err)
-			var graph chatroom.Canvas
-			check(t, json.Unmarshal(disk, &graph))
-			if !reflect.DeepEqual(before, graph) {
-				t.Fatal("stale dag.json persisted after recovery")
-			}
-
 			reread := result(t, server, ch, user.Seq, "completed")
 			if reread.ID != saved.ID || reread.Seq != saved.Seq || reread.Sender != saved.Sender || reread.Body != "" || !reread.BodyUnavailable || memberState(t, server, ch, "idle").Session != session {
 				t.Fatal("restart lost the execution identity, native binding or live-only status")

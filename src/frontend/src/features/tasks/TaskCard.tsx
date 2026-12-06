@@ -137,11 +137,8 @@ function TaskContent({ detail }: { detail: TaskDetail }) {
   const canReject = detail.permissions.can_reject && mustAccept;
   return (
     <>
-      <TaskRequestDetails
-        detail={detail}
-        agentType={assignedAgent?.agent_type}
-      />
-      <section className="card-25d hub-execution">
+      <TaskRequestDetails detail={detail} />
+      <section className="surface-card hub-execution">
         <strong>
           {canExecute
             ? mustAccept

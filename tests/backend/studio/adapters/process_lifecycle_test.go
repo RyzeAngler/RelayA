@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
 )
 
 func gone(t *testing.T, pid int) bool {
@@ -153,4 +155,56 @@ func TestProbeTimeoutIsIsolated(t *testing.T) {
 	ch := addMember(t, server, newRoom(t, server), "healthy-channel")
 	user := submit(t, server, ch)
 	result(t, server, ch, user.Seq, "completed")
+}
+
+// Interrupt Studio while an offline adapter holds the upstream turn. A second
+// submission to the same member is claimed and waiting for its worker.
+func TestStudioCrashReconcilesRunAndSkipsOnlyItsDependents(t *testing.T) {
+	lab := newLab(t)
+	path := install(t, lab.root, channelID, "gate", "1.0.0")
+	server := lab.start(t)
+	t.Cleanup(func() { mark(t, path, "teardown") })
+	ch := addMember(t, server, newRoom(t, server), channelID)
+	second := addMember(t, server, ch, channelID)
+	base := "/rooms/" + ch.id
+	source := "@{" + ch.member + ":Offline member} 写摘要，再交给 @{" + second.member + ":Offline member} 检查文件"
+	chain := api[chatroom.Run](t, server, "POST", base+"/runs", obj{"content_markdown": source, "client_submission_id": "chain"}, 200)
+	markerPID(t, path, "turn.ready")
+	queued := api[chatroom.Run](t, server, "POST", base+"/runs", obj{"content_markdown": "排队", "agent_ids": []string{ch.member}, "client_submission_id": "queued"}, 200)
+	history := func() map[string]chatroom.Run {
+		runs := api[struct{ Runs []chatroom.Run }](t, server, "GET", base+"/runs", nil, 200).Runs
+		result := make(map[string]chatroom.Run)
+		for _, run := range runs {
+			result[run.ID] = run
+		}
+		return result
+	}
+	before := history()
+	if before[chain.ID].Turns[0].Status != chatroom.TurnRunning || before[chain.ID].Turns[1].Status != chatroom.TurnPending || before[queued.ID].Turns[0].Status != chatroom.TurnQueued {
+		t.Fatalf("unexpected states before crash: %+v", before)
+	}
+	check(t, server.cmd.Process.Kill())
+	select {
+	case <-server.done:
+		server.stopped = true
+	case <-time.After(5 * time.Second):
+		t.Fatal("owned Studio daemon failed to exit")
+	}
+	mark(t, path, "teardown")
+	server = lab.start(t)
+	after := history()
+	a, b, c := after[chain.ID].Turns[0], after[chain.ID].Turns[1], after[queued.ID].Turns[0]
+	if a.Status != chatroom.TurnFailed || a.ErrorText != "studio process restarted" || b.Status != chatroom.TurnSkipped || b.BlockedBy != a.ID || b.StartedAt != nil || c.Status != chatroom.TurnFailed || c.ErrorText != "studio process restarted" {
+		t.Fatalf("incorrect recovery: %+v", after)
+	}
+	replies := api[struct{ Messages []message }](t, server, "GET", base+"/messages", nil, 200).Messages
+	statuses := map[string]string{}
+	for _, m := range replies {
+		statuses[m.ID] = m.Status
+	}
+	for _, turn := range []chatroom.Turn{a, b, c} {
+		if statuses[turn.MessageID] != string(turn.Status) {
+			t.Fatalf("reply did not converge for turn %+v", turn)
+		}
+	}
 }

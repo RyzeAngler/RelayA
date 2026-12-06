@@ -7,7 +7,7 @@ import { Loading, QueryError } from "../../components/ui";
 import { useStudioWorkspace } from "../../state/studioWorkspace";
 import {
   supportsStudio,
-  planningAgentTypes,
+  hostAgentTypes,
   type AgentCatalogEntry,
   type RoomAgentInput,
   type StudioProject,
@@ -34,11 +34,9 @@ export function NewSessionPage({
     (member) => !availableTypes.has(member.agent_type),
   );
   const selectedTypes = new Set(members.map((member) => member.agent_type));
-  const plannerTypes = planningAgentTypes(candidates);
-  const planners = members.filter((member) =>
-    plannerTypes.has(member.agent_type),
-  );
-  const host = members.length > 1 ? planners[0] : undefined;
+  const hostTypes = hostAgentTypes(candidates);
+  const hosts = members.filter((member) => hostTypes.has(member.agent_type));
+  const host = members.length > 1 ? hosts[0] : undefined;
   const currentRoom = useStudioWorkspace((state) => state.roomID);
   const client = useQueryClient();
   const create = useMutation({
@@ -93,7 +91,7 @@ export function NewSessionPage({
     <div className="page-scroll v3-new-session">
       <form
         className="page-full"
-        style={{ maxWidth: 740 }}
+        style={{ maxWidth: 720, marginInline: "auto" }}
         onSubmit={(event) => {
           event.preventDefault();
           if (canCreate) create.mutate();
@@ -119,7 +117,7 @@ export function NewSessionPage({
             </button>
           )}
         </div>
-        <div className="card-25d">
+        <div className="surface-card">
           <div className="ns-grid">
             <div className="ns-field">
               <label htmlFor="nsProj">本地项目</label>
@@ -156,11 +154,11 @@ export function NewSessionPage({
             </button>
           )}
         </div>
-        <div className="card-25d">
+        <div className="surface-card">
           <div style={{ display: "flex", justifyContent: "space-between" }}>
             <strong>选择参与智能体</strong>
             <span
-              style={{ fontSize: 11, color: "var(--text-muted)" }}
+              style={{ fontSize: 12, color: "var(--text-muted)" }}
               aria-live="polite"
             >
               已选 {members.length} 位
@@ -185,7 +183,7 @@ export function NewSessionPage({
                   onClick={() => toggleMember(entry)}
                 >
                   <span
-                    style={{ display: "flex", alignItems: "center", gap: 9 }}
+                    style={{ display: "flex", alignItems: "center", gap: 8 }}
                   >
                     <AgentIcon type={entry.agent_type} size={22} />
                     <span>
@@ -194,7 +192,7 @@ export function NewSessionPage({
                         className="mono"
                         style={{
                           display: "block",
-                          fontSize: 10.5,
+                          fontSize: 12,
                           color: "var(--text-muted)",
                         }}
                       >

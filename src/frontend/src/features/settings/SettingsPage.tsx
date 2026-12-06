@@ -61,7 +61,7 @@ export function SettingsPage({
         <div className="settings-inner">
           <h2>{panes.find(([value]) => value === pane)?.[2]}</h2>
           {pane === "storage" && (
-            <section className="card-25d" aria-label="数据库文件位置">
+            <section className="surface-card" aria-label="数据库文件位置">
               <strong>数据库文件位置</strong>
               <dl>
                 {(["hub", "studio"] as const).map((service) => (
@@ -79,7 +79,7 @@ export function SettingsPage({
           {pane === "services" ? (
             <LocalServiceSettings services={services} />
           ) : pane === "appearance" ? (
-            <div className="card-25d">
+            <div className="surface-card">
               <AppearanceSetting />
               {ready && settings.data && (
                 <NotificationSettings settings={settings.data} />
@@ -169,7 +169,7 @@ function SettingsForm({
   }, [edit, setDirty]);
   return (
     <form
-      className={`card-25d ${pane}-settings`}
+      className={`surface-card ${pane}-settings`}
       onSubmit={(event) => {
         event.preventDefault();
         if (save.isPending) return;

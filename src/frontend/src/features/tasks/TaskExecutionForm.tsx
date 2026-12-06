@@ -46,36 +46,38 @@ export function TaskExecutionForm({
     }
   }
   return (
-    <>
-      <label className="hub-field">
-        <span>1. 选择本地执行项目</span>
-        <select
-          className="select"
-          aria-label="已打开项目"
-          value={directory}
-          disabled={isActionPending || choosing}
-          onChange={(event) => void chooseProject(event.target.value)}
-        >
-          <option value="" disabled>
-            选择本地项目
-          </option>
-          {registered.map((project) => (
-            <option key={project.id} value={project.root_path}>
-              {project.name} — {project.root_path}
+    <div className="hub-exec-grid">
+      <div className="hub-exec-col">
+        <label className="hub-field">
+          <span>1. 选择本地执行项目</span>
+          <select
+            className="select"
+            aria-label="已打开项目"
+            value={directory}
+            disabled={isActionPending || choosing}
+            onChange={(event) => void chooseProject(event.target.value)}
+          >
+            <option value="" disabled>
+              选择本地项目
             </option>
-          ))}
-          {directory &&
-            !registered.some((project) => project.root_path === directory) && (
-              <option value={directory}>{directory}</option>
+            {registered.map((project) => (
+              <option key={project.id} value={project.root_path}>
+                {project.name} — {project.root_path}
+              </option>
+            ))}
+            {directory &&
+              !registered.some(
+                (project) => project.root_path === directory,
+              ) && <option value={directory}>{directory}</option>}
+            {selectDirectory && (
+              <option value="@pick-directory">选择其他目录…</option>
             )}
-          {selectDirectory && (
-            <option value="@pick-directory">选择其他目录…</option>
-          )}
-        </select>
-      </label>
-      {(error || projects.isError) && (
-        <small role="alert">{error || "无法读取已打开项目"}</small>
-      )}
+          </select>
+        </label>
+        {(error || projects.isError) && (
+          <small role="alert">{error || "无法读取已打开项目"}</small>
+        )}
+      </div>
       <fieldset className="hub-agent-field" disabled={isActionPending}>
         <legend>
           <span>2. 选择执行的智能体</span>
@@ -101,6 +103,6 @@ export function TaskExecutionForm({
           )}
         </div>
       </fieldset>
-    </>
+    </div>
   );
 }

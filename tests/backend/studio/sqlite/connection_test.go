@@ -27,11 +27,11 @@ func TestOpenInitializesStudioSchemaWALAndForeignKeys(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`).Scan(&tables); err != nil {
 		t.Fatal(err)
 	}
-	if tables != 14 {
-		t.Fatalf("table count = %d, want all 14 approved tables", tables)
+	if tables != 19 {
+		t.Fatalf("table count = %d, want 19", tables)
 	}
 	for _, field := range []struct{ table, column string }{
-		{"room_messages", "no_file_edit_requested"}, {"studio_plan_nodes", "mode"},
+		{"room_messages", "no_file_edit_requested"}, {"runs", "status"},
 	} {
 		var count int
 		err := db.QueryRowContext(ctx, "SELECT count(*) FROM pragma_table_info(?) WHERE name=?", field.table, field.column).Scan(&count)
@@ -96,7 +96,7 @@ func TestOpenRejectsIncompleteOrWeakenedCurrentSchema(t *testing.T) {
 		{"missing column", `ALTER TABLE rooms DROP COLUMN next_seq`},
 		{"extra table", `CREATE TABLE legacy_records(id TEXT PRIMARY KEY)`},
 		{"extra object resembling a SQLite table", `CREATE TABLE sqliteXrecords(id TEXT PRIMARY KEY)`},
-		{"missing constraint", `PRAGMA writable_schema=ON; UPDATE sqlite_master SET sql=replace(sql, 'CHECK (status IN (''queued'',''streaming'',''completed'',''failed'',''cancelled''))', 'CHECK(1)') WHERE name='room_messages'; PRAGMA writable_schema=OFF;`},
+		{"missing constraint", `PRAGMA writable_schema=ON; UPDATE sqlite_master SET sql=replace(sql, 'CHECK (status IN (''queued'',''streaming'',''completed'',''failed'',''cancelled'',''skipped''))', 'CHECK(1)') WHERE name='room_messages'; PRAGMA writable_schema=OFF;`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -173,4 +173,37 @@ func readFile(t *testing.T, path string) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+func TestReaderPoolRetainsWALSnapshotDuringImmediateWrite(t *testing.T) {
+	p, err := studiosqlite.OpenPools(t.Context(), filepath.Join(t.TempDir(), "studio.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	if p.WriterDB.Stats().MaxOpenConnections != 1 || p.ReaderDB.Stats().MaxOpenConnections < 2 {
+		t.Fatal("invalid pool sizes")
+	}
+	assertPragma(t, p.WriterDB, "synchronous", "1")
+	w, err := p.WriterDB.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Rollback()
+	if _, err = w.Exec(`INSERT INTO projects(id,name,root_path,created_at,updated_at) VALUES('p','project','/p','now','now')`); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err = p.ReaderDB.QueryRow("SELECT count(*) FROM projects").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("uncommitted read: %d %v", count, err)
+	}
+	if err = w.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err = p.ReaderDB.QueryRow("SELECT count(*) FROM projects").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("committed read: %d %v", count, err)
+	}
+	if _, err = p.ReaderDB.Exec("DELETE FROM projects"); err == nil {
+		t.Fatal("reader accepted write")
+	}
 }

@@ -79,6 +79,9 @@ export function CommandPalette({
                   onClick={() => execute(command)}
                 >
                   <span className="room-title">{command.label}</span>
+                  {command.hint && (
+                    <span className="hub-meta">{command.hint}</span>
+                  )}
                 </button>
               ))}
               {!matches.length && <p className="muted">没有匹配结果</p>}

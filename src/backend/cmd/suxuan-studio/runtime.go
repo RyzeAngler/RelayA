@@ -25,17 +25,15 @@ type runtimeServices struct {
 	registry   *drivers.DiscoveredDriverRegistry
 	events     *eventbus.Bus
 	workspace  *application.WorkspaceService
-	turns      *application.RoomOrchestrator
+	turns      *application.RoomService
 	terminals  *application.TerminalSessionManager
-	planning   *application.PlanService
-	scheduler  *application.PlanScheduler
 	usage      *application.UsageService
 	poller     *application.QuotaPoller
 }
 
-func buildRuntime(ctx context.Context, db *sql.DB, logger *slog.Logger, cfg config) (runtimeServices, error) {
+func buildRuntime(ctx context.Context, db, reader *sql.DB, logger *slog.Logger, cfg config) (runtimeServices, error) {
 	services := runtimeServices{}
-	store, err := servicesqlite.NewServicesRepository(db)
+	store, err := servicesqlite.NewStudioStore(db, reader)
 	if err != nil {
 		return services, err
 	}
@@ -51,7 +49,7 @@ func buildRuntime(ctx context.Context, db *sql.DB, logger *slog.Logger, cfg conf
 	if err != nil {
 		return services, err
 	}
-	services.supervisor, err = application.NewDaemonSupervisor(store, runner, scanner, services.events, wallClock{}, logger)
+	services.supervisor, err = application.NewDaemonSupervisor(store.Services, runner, scanner, services.events, wallClock{}, logger)
 	if err != nil {
 		return services, err
 	}
@@ -59,9 +57,9 @@ func buildRuntime(ctx context.Context, db *sql.DB, logger *slog.Logger, cfg conf
 	if err != nil {
 		return services, err
 	}
-	if err = services.buildUsage(db, logger); err != nil {
+	if err = services.buildUsage(store.Usage, logger); err != nil {
 		return services, err
 	}
-	err = services.buildWorkspace(ctx, db, logger)
+	err = services.buildWorkspace(store, logger)
 	return services, err
 }

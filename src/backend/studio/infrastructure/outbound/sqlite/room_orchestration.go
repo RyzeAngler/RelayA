@@ -13,15 +13,15 @@ import (
 
 func newRoomSessionID() string { return uuid.NewString() }
 
-func (r *RoomsRepository) UpdateOrchestration(ctx context.Context, roomID, hostAgentID string, alwaysUseHost bool, maxHandoffHops int) (chatroom.Room, error) {
-	if maxHandoffHops < 0 || (alwaysUseHost && hostAgentID == "") {
-		return chatroom.Room{}, fmt.Errorf("%w: invalid host or handoff limit", chatroom.ErrInvalidArgument)
+func (r *RoomsRepository) UpdateOrchestration(ctx context.Context, roomID, hostAgentID string, alwaysUseHost bool) (chatroom.Room, error) {
+	if alwaysUseHost && hostAgentID == "" {
+		return chatroom.Room{}, fmt.Errorf("%w: always_use_host requires a host member", chatroom.ErrInvalidArgument)
 	}
 	room, err := scanRoom(r.db.QueryRowContext(ctx, `UPDATE rooms SET
 host_provider_session_id=CASE WHEN host_agent_id=? THEN host_provider_session_id ELSE '' END,
-host_agent_id=?,always_use_host=?,max_handoff_hops=?,updated_at=?
+host_agent_id=?,always_use_host=?,updated_at=?
 WHERE id=? AND (?='' OR EXISTS(SELECT 1 FROM room_agents WHERE room_id=? AND id=?)) RETURNING `+roomColumns,
-		hostAgentID, hostAgentID, alwaysUseHost, maxHandoffHops, chatTime(time.Now()), roomID, hostAgentID, roomID, hostAgentID))
+		hostAgentID, hostAgentID, alwaysUseHost, chatTime(time.Now()), roomID, hostAgentID, roomID, hostAgentID))
 	return room, err
 }
 
@@ -49,10 +49,10 @@ func (r *RoomsRepository) ResetRoomSession(ctx context.Context, roomID, sessionI
 	}()
 	now := chatTime(time.Now())
 	room, err := scanRoom(tx.QueryRowContext(ctx, `UPDATE rooms SET active_session_id=?,session_start_seq=next_seq-1,host_provider_session_id='',updated_at=?
-WHERE id=? AND active_session_id=? AND NOT EXISTS(SELECT 1 FROM room_agents WHERE room_id=? AND turn_status NOT IN ('idle','error'))
+WHERE id=? AND active_session_id=?
 AND NOT EXISTS(SELECT 1 FROM room_messages WHERE room_id=? AND status IN ('queued','streaming'))
-AND NOT EXISTS(SELECT 1 FROM studio_execution_plans WHERE room_id=? AND status='running') RETURNING `+roomColumns,
-		newRoomSessionID(), now, roomID, sessionID, roomID, roomID, roomID))
+AND NOT EXISTS(SELECT 1 FROM runs JOIN turns ON turns.run_id=runs.id WHERE room_id=? AND status IN ('pending','queued','running')) RETURNING `+roomColumns,
+		newRoomSessionID(), now, roomID, sessionID, roomID, roomID))
 	if errors.Is(err, chatroom.ErrNotFound) {
 		return room, chatroom.ErrConflict
 	}
@@ -60,12 +60,8 @@ AND NOT EXISTS(SELECT 1 FROM studio_execution_plans WHERE room_id=? AND status='
 		return room, err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE room_agents SET provider_session_id='',protocol_session_id='',native_storage_hint='',active_checkpoint_id=NULL,last_synced_seq=?,
-last_cumulative_input_tokens=0,last_cumulative_output_tokens=0,turn_status='idle',active_pid=0,last_context_tokens=0,context_occupancy_status='unknown',last_error='',updated_at=? WHERE room_id=?`,
+last_cumulative_input_tokens=0,last_cumulative_output_tokens=0,active_pid=0,last_context_tokens=0,context_occupancy_status='unknown',last_error='',updated_at=? WHERE room_id=?`,
 		room.NextSeq-1, now, roomID)
-	if err != nil {
-		return room, err
-	}
-	_, err = tx.ExecContext(ctx, `UPDATE studio_execution_plans SET status='canceled',revision=revision+1,updated_at=? WHERE room_id=? AND session_id=? AND status IN ('draft','paused')`, now, roomID, sessionID)
 	if err != nil {
 		return room, err
 	}

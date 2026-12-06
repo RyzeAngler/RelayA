@@ -41,20 +41,26 @@ test("SIGINT SIGTERM and repeated quit share one graceful shutdown and prevent p
   assert.equal(prevented, 2);
 });
 
-test("main establishes service origin before opening and does not reactivate while quitting", async (t) => {
+test("tray and activation restore the existing window; quitting releases keep-awake and stops services", async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "suxuan-main-"));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const app = new EventEmitter();
   Object.assign(app, { isPackaged: true, setName() {}, getPath: () => directory, commandLine: { getSwitchValue: () => "" },
-    requestSingleInstanceLock: () => true, whenReady: () => Promise.resolve(), quit() {} });
+    requestSingleInstanceLock: () => true, isReady: () => true, whenReady: () => Promise.resolve(),
+    quit() { app.emit("before-quit", { preventDefault() {} }); } });
   const calls = [];
   let origin;
-  const services = { start(value) { origin = value; calls.push("start"); return Promise.resolve([]); }, stop: async () => {} };
-  const window = { registerIpcHandlers() {}, focus() {}, async open() { assert.equal(origin, "http://127.0.0.1:45000"); calls.push("open"); } };
+  const services = { start(value) { origin = value; calls.push("start"); return Promise.resolve([]); }, stop: async () => { calls.push("stop"); } };
+  const window = { registerIpcHandlers() {}, getWindow() { return this; }, focus() { calls.push("focus"); }, async open() { assert.equal(origin, "http://127.0.0.1:45000"); calls.push("open"); } };
   const signals = new EventEmitter();
   Object.assign(signals, { env: { SUXUAN_DEV_URL: "http://attacker.invalid/", SUXUAN_DEV_API_TOKEN: "ignored" }, platform: "darwin", resourcesPath: directory });
-  const electron = { app, BrowserWindow: { getAllWindows: () => [] }, dialog: { showMessageBox: async () => assert.fail("startup failed") }, ipcMain: {},
-    Menu: { buildFromTemplate: () => ({ items: [{ submenu: { insert() {} } }] }), setApplicationMenu() {} }, MenuItem: class {} };
+  let trayItems;
+  const electron = { app, BrowserWindow: {}, dialog: { showMessageBox: async () => assert.fail("startup failed") }, ipcMain: {},
+    Menu: { buildFromTemplate: template => ({ template, items: [{ submenu: { insert() {} } }] }), setApplicationMenu() {} }, MenuItem: class {},
+    nativeImage: { createFromPath: () => ({ isEmpty: () => false, resize: () => ({}) }) },
+    Tray: class { setContextMenu(menu) { trayItems = menu.template; } setToolTip() {} destroy() { calls.push("destroy tray"); } },
+    powerSaveBlocker: { start(type) { calls.push(type); return 0; }, stop(id) { assert.equal(id, 0); calls.push("release"); } },
+  };
   const modules = {
     electron, "node:fs": require("node:fs"), "node:path": path,
     "./provider-environment.cjs": { buildProviderEnvironment: async () => ({}), createProviderEnvironmentResolver: (build) => build },
@@ -68,8 +74,21 @@ test("main establishes service origin before opening and does not reactivate whi
   });
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(calls, ["start", "open"]);
-  signals.emit("SIGINT");
+  const open = trayItems.find(item => item.label === "打开 Suxuan");
+  const keepAwake = trayItems.find(item => item.label === "防休眠保活");
+  const quit = trayItems.find(item => item.label === "退出 Suxuan");
+  open.click();
+  app.emit("activate");
+  app.emit("second-instance");
+  assert.deepEqual(calls, ["start", "open", "focus", "focus", "focus"]);
+  calls.length = 0;
+  assert.equal(keepAwake.checked, false);
+  keepAwake.click({ checked: true });
+  keepAwake.click({ checked: false });
+  keepAwake.click({ checked: true });
+  quit.click();
+  quit.click();
   app.emit("activate");
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(calls, ["start", "open"]);
+  assert.deepEqual(calls, ["prevent-app-suspension", "release", "prevent-app-suspension", "release", "destroy tray", "stop"]);
 });

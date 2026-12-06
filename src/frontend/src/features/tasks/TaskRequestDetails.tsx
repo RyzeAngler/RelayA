@@ -2,15 +2,8 @@ import { useState } from "react";
 import { ChevronDown, ChevronRight, Paperclip } from "lucide-react";
 import { formatFileAvailability, formatFileSize } from "../../lib/format";
 import type { TaskDetail } from "../../types/api";
-import { agentPalette } from "../studio/AgentIcon";
 
-export function TaskRequestDetails({
-  detail,
-  agentType,
-}: {
-  detail: TaskDetail;
-  agentType?: string;
-}) {
+export function TaskRequestDetails({ detail }: { detail: TaskDetail }) {
   const { payload } = detail;
   const [expanded, setExpanded] = useState(false);
   const hasDetails = Boolean(
@@ -19,13 +12,7 @@ export function TaskRequestDetails({
       payload.input_files.length,
   );
   return (
-    <section className="card-25d hub-request">
-      {agentType && (
-        <div
-          className="aura"
-          style={{ background: agentPalette(agentType).color }}
-        />
-      )}
+    <section className="surface-card hub-request">
       {hasDetails ? (
         <button
           type="button"

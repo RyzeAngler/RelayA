@@ -25,7 +25,7 @@ func (r *UsageRepository) ListQuotas(ctx context.Context, provider string) (_ []
 		args = append(args, provider)
 	}
 	query += " ORDER BY provider,pool_name"
-	rows, err := r.db.QueryContext(ctx, query, args...)
+	rows, err := r.reader.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

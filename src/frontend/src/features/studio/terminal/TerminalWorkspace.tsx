@@ -1,3 +1,5 @@
+import { motion } from "motion/react";
+import { GlassSelect } from "../../../components/GlassSelect";
 import { AgentIcon } from "../AgentIcon";
 import { useState } from "react";
 import { supportsNativeTUI, type RoomAgent } from "../../../types/studio";
@@ -28,29 +30,27 @@ export function TerminalWorkspace({
         entry.agent_type === agent.agent_type && supportsNativeTUI(entry),
     );
   return (
-    <aside className="run-col" aria-label="运行窗口">
+    <motion.aside
+      className="run-col"
+      aria-label="运行窗口"
+      initial={{ x: 8, opacity: 0 }}
+      animate={{ x: 0, opacity: 1 }}
+      exit={{ x: 8, opacity: 0 }}
+    >
       <header className="run-head">
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
           {agent && <AgentIcon type={agent.agent_type} size={14} />}
-          <select
+          <GlassSelect
             id="runSel"
-            aria-label="运行窗口成员"
-            value={agent?.id ?? ""}
-            onChange={(e) => selectAgent(e.target.value)}
-            style={{
-              background: "#27272a",
-              color: "#f4f4f5",
-              padding: "1px 6px",
-              borderRadius: 4,
-              fontSize: 11,
-            }}
-          >
-            {agents.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.display_name}
-              </option>
-            ))}
-          </select>
+            label="运行窗口成员"
+            value={agent?.id ?? null}
+            options={agents.map((item) => ({
+              value: item.id,
+              label: item.display_name,
+            }))}
+            disabled={!agent}
+            onChange={selectAgent}
+          />
           <span style={{ color: "#a1a1aa", fontSize: 11 }}>运行窗口</span>
         </div>
         <button
@@ -79,7 +79,7 @@ export function TerminalWorkspace({
         ) : (
           <ExecutionLog sessionID={sessionID} agent={agent} />
         ))}
-    </aside>
+    </motion.aside>
   );
 }
 function NativePane({

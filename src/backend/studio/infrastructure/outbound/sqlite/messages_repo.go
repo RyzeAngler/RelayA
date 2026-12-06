@@ -17,7 +17,7 @@ import (
 )
 
 type MessagesRepository struct {
-	db   *sql.DB
+	repositoryDB
 	live liveMessages
 }
 
@@ -25,14 +25,14 @@ func NewMessagesRepository(db *sql.DB) (*MessagesRepository, error) {
 	if db == nil {
 		return nil, errors.New("studio messages database is required")
 	}
-	return &MessagesRepository{db: db}, nil
+	return &MessagesRepository{repositoryDB: repositoryDB{db: db, reader: db}}, nil
 }
 
 const messageColumns = `id,room_id,seq,sender_kind,COALESCE(sender_agent_id,''),content_markdown,
 trace_steps_json,touched_files_json,conflict_alert_json,git_diff_stat,status,created_at,reply_to_message_id,request_digest,live_body_digest<>'' AND content_markdown=''`
 
 func (r *MessagesRepository) MessageByID(ctx context.Context, roomID, id string) (chatroom.RoomMessage, error) {
-	v, err := scanMessage(r.db.QueryRowContext(ctx, "SELECT "+messageColumns+" FROM room_messages WHERE room_id=? AND id=?", roomID, id))
+	v, err := scanMessage(r.reader.QueryRowContext(ctx, "SELECT "+messageColumns+" FROM room_messages WHERE room_id=? AND id=?", roomID, id))
 	if err == nil {
 		r.live.restore(&v)
 	}
@@ -86,10 +86,7 @@ func appendMessage(ctx context.Context, tx *sql.Tx, v chatroom.RoomMessage) (cha
 		v.Status = "completed"
 	}
 	v.CreatedAt = time.Now().UTC()
-	disk, live, err := messageForDisk(ctx, tx, v)
-	if err != nil {
-		return v, err
-	}
+	disk, live := messageForDisk(v)
 	normalizeMessageArrays(&v)
 	trace, touched, conflict, err := encodeMessage(&disk)
 	if err != nil {
@@ -129,14 +126,22 @@ func (r *MessagesRepository) UpdateMessage(ctx context.Context, v chatroom.RoomM
 			err = rollbackError(tx, err)
 		}
 	}()
-	disk, live, err := messageForDisk(ctx, tx, v)
+	v, live, err := updateMessage(ctx, tx, v)
 	if err != nil {
 		return v, err
 	}
+	if live {
+		return v, r.live.commit(tx, []chatroom.RoomMessage{v})
+	}
+	return v, tx.Commit()
+}
+
+func updateMessage(ctx context.Context, tx *sql.Tx, v chatroom.RoomMessage) (chatroom.RoomMessage, bool, error) {
+	disk, live := messageForDisk(v)
 	normalizeMessageArrays(&v)
 	trace, touched, conflict, err := encodeMessage(&disk)
 	if err != nil {
-		return v, err
+		return v, false, err
 	}
 	var previousStatus, previousContent, previousDigest string
 	originalSeq := v.Seq
@@ -145,37 +150,34 @@ func (r *MessagesRepository) UpdateMessage(ctx context.Context, v chatroom.RoomM
 	err = tx.QueryRowContext(ctx, `UPDATE room_messages SET seq=seq WHERE id=? AND room_id=? AND seq=? AND sender_kind=? AND COALESCE(sender_agent_id,'')=? RETURNING status,content_markdown,live_body_digest`,
 		v.ID, v.RoomID, v.Seq, v.SenderKind, v.SenderAgentID).Scan(&previousStatus, &previousContent, &previousDigest)
 	if err != nil {
-		return v, chatReadError(err)
+		return v, false, chatReadError(err)
 	}
 	if previousStatus != "queued" && previousStatus != "streaming" && (v.Status != previousStatus || disk.ContentMarkdown != previousContent || (previousDigest != "" && previousDigest != liveBodyDigest(live, v.ContentMarkdown))) {
-		return v, chatroom.ErrConflict
+		return v, false, chatroom.ErrConflict
 	}
 	if previousStatus == "streaming" && v.Status == "queued" {
-		return v, chatroom.ErrConflict
+		return v, false, chatroom.ErrConflict
 	}
 	if (previousStatus == "streaming" || previousStatus == "queued") && !v.InProgress() {
 		err = tx.QueryRowContext(ctx, `UPDATE rooms SET next_seq=next_seq+1,updated_at=? WHERE id=? RETURNING next_seq-1`, chatTime(time.Now().UTC()), v.RoomID).Scan(&v.Seq)
 		if err != nil {
-			return v, chatReadError(err)
+			return v, false, chatReadError(err)
 		}
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE room_messages SET seq=?,content_markdown=?,trace_steps_json=?,touched_files_json=?,
 conflict_alert_json=?,git_diff_stat=?,status=?,live_body_digest=? WHERE id=? AND room_id=? AND seq=? AND sender_kind=? AND COALESCE(sender_agent_id,'')=?`,
 		v.Seq, disk.ContentMarkdown, trace, touched, conflict, disk.GitDiffStat, v.Status, liveBodyDigest(live, v.ContentMarkdown), v.ID, v.RoomID, originalSeq, v.SenderKind, v.SenderAgentID)
 	if err != nil {
-		return v, chatWriteError(err)
+		return v, false, chatWriteError(err)
 	}
-	if live {
-		return v, r.live.commit(tx, []chatroom.RoomMessage{v})
-	}
-	return v, tx.Commit()
+	return v, live, nil
 }
 
 func (r *MessagesRepository) MessagesAfter(ctx context.Context, roomID string, after int64) ([]chatroom.RoomMessage, error) {
 	if after < 0 {
 		return nil, fmt.Errorf("%w: negative message cursor", chatroom.ErrInvalidArgument)
 	}
-	rows, err := queryMessages(ctx, r.db, "SELECT "+messageColumns+" FROM room_messages WHERE room_id=? AND seq>max(?,(SELECT session_start_seq FROM rooms WHERE id=room_id)) ORDER BY seq", roomID, after)
+	rows, err := queryMessages(ctx, r.reader, "SELECT "+messageColumns+" FROM room_messages WHERE room_id=? AND seq>max(?,(SELECT session_start_seq FROM rooms WHERE id=room_id)) ORDER BY seq", roomID, after)
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +191,7 @@ func (r *MessagesRepository) MessagesAfter(ctx context.Context, roomID string, a
 // It remains usable after restart without restoring the reply body to SQLite.
 func (r *MessagesRepository) MemoryAuthor(ctx context.Context, room, session, id, content string) (string, error) {
 	var source string
-	err := r.db.QueryRowContext(ctx, `SELECT d.directory FROM room_messages m
+	err := r.reader.QueryRowContext(ctx, `SELECT d.directory FROM room_messages m
     JOIN rooms r ON r.id=m.room_id JOIN studio_member_directories d ON d.room_id=m.room_id AND d.member_id=m.sender_agent_id
     WHERE m.room_id=? AND r.active_session_id=? AND m.seq>r.session_start_seq AND m.id=? AND m.sender_kind='agent'
     AND m.status='completed' AND m.live_body_digest=?`, room, session, id, liveBodyDigest(true, content)).Scan(&source)

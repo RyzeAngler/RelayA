@@ -23,7 +23,7 @@ it("recovers missed messages from a pending REST read without rolling back a liv
 
 describe("studioInvalidationKeys", () => {
   it("refreshes the room title in the sidebar and header after a user submission", () => {
-    for (const type of ["plan.created", "message.created"]) {
+    for (const type of ["run.created", "message.created"]) {
       const keys = studioInvalidationKeys({
         type,
         project_id: "p1",
@@ -33,6 +33,15 @@ describe("studioInvalidationKeys", () => {
       expect(keys).toContainEqual(["studio", "rooms", "p1"]);
       expect(keys).toContainEqual(["studio", "room", "r1"]);
     }
+  });
+  it("refreshes derived room member activity when only a turn update arrives", () => {
+    expect(
+      studioInvalidationKeys({ type: "turn.updated", room_id: "room-42" }),
+    ).toEqual([
+      ["studio", "room", "room-42"],
+      ["studio", "runs", "room-42"],
+      ["studio", "messages", "room-42"],
+    ]);
   });
   it("scopes streaming events strictly to the target room messages and never invalidates catalog or discovered", () => {
     const keys = studioInvalidationKeys({

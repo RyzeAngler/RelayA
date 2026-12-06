@@ -45,7 +45,6 @@ type Room struct {
 	ID                    string                                 `json:"id"`
 	ProjectID             string                                 `json:"project_id"`
 	Title                 string                                 `json:"title"`
-	MaxHandoffHops        int                                    `json:"max_handoff_hops"`
 	NextSeq               int64                                  `json:"next_seq"`
 	CreatedAt             time.Time                              `json:"created_at"`
 	UpdatedAt             time.Time                              `json:"updated_at"`

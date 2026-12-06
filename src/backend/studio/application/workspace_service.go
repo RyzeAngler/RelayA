@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
+	"golang.org/x/sync/semaphore"
 )
 
 // WorkspaceService coordinates durable workspace changes without exposing SQL.
@@ -18,7 +20,7 @@ type WorkspaceService struct {
 	RoomStore
 	MessageStore
 	ConsensusStore
-	turns     *RoomOrchestrator
+	turns     *RoomService
 	sessions  *SessionRolloverService
 	git       GitInspector
 	registrar NativeProjectRegistrar
@@ -26,7 +28,7 @@ type WorkspaceService struct {
 	lifecycle sync.Map
 }
 
-func NewWorkspaceService(projects ProjectStore, rooms RoomStore, messages MessageStore, consensus ConsensusStore, turns *RoomOrchestrator, sessions *SessionRolloverService, git GitInspector, events RoomEvents) (*WorkspaceService, error) {
+func NewWorkspaceService(projects ProjectStore, rooms RoomStore, messages MessageStore, consensus ConsensusStore, turns *RoomService, sessions *SessionRolloverService, git GitInspector, events RoomEvents) (*WorkspaceService, error) {
 	if projects == nil || rooms == nil || messages == nil || consensus == nil || turns == nil || sessions == nil || git == nil || events == nil {
 		return nil, errors.New("workspace service dependencies are required")
 	}
@@ -48,11 +50,11 @@ func (s *WorkspaceService) CreateProject(ctx context.Context, project chatroom.P
 	return s.ProjectStore.CreateProject(ctx, project)
 }
 func (s *WorkspaceService) DeleteProject(ctx context.Context, id string) error {
-	lock := s.projectLifecycle(id)
-	if !lock.TryLock() {
+	access := s.projectLifecycle(id)
+	if !access.TryAcquire(math.MaxInt64) {
 		return chatroom.ErrAgentBusy
 	}
-	defer lock.Unlock()
+	defer access.Release(math.MaxInt64)
 	if _, err := s.GetProject(ctx, id); err != nil {
 		return err
 	}
@@ -72,18 +74,18 @@ func (s *WorkspaceService) DeleteProject(ctx context.Context, id string) error {
 	}
 	return s.turns.WithIdleAgents(ctx, ids, func() error { return s.ProjectStore.DeleteProject(ctx, id) })
 }
-func (s *WorkspaceService) projectLifecycle(id string) *sync.RWMutex {
-	value, _ := s.lifecycle.LoadOrStore(id, new(sync.RWMutex))
-	return value.(*sync.RWMutex)
+func (s *WorkspaceService) projectLifecycle(id string) *semaphore.Weighted {
+	value, _ := s.lifecycle.LoadOrStore(id, semaphore.NewWeighted(math.MaxInt64))
+	return value.(*semaphore.Weighted)
 }
-func (s *WorkspaceService) roomLifecycle(ctx context.Context, id string) (*sync.RWMutex, error) {
+func (s *WorkspaceService) roomLifecycle(ctx context.Context, id string) (*semaphore.Weighted, error) {
 	room, err := s.GetRoom(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	return s.projectLifecycle(room.ProjectID), nil
 }
-func (s *WorkspaceService) agentLifecycle(ctx context.Context, id string) (*sync.RWMutex, error) {
+func (s *WorkspaceService) agentLifecycle(ctx context.Context, id string) (*semaphore.Weighted, error) {
 	agent, err := s.GetRoomAgent(ctx, id)
 	if err != nil {
 		return nil, err
@@ -95,10 +97,10 @@ func (s *WorkspaceService) DeleteRoom(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if !lock.TryLock() {
+	if !lock.TryAcquire(math.MaxInt64) {
 		return chatroom.ErrAgentBusy
 	}
-	defer lock.Unlock()
+	defer lock.Release(math.MaxInt64)
 	agents, err := s.ListRoomAgents(ctx, id)
 	if err != nil {
 		return err
@@ -114,19 +116,13 @@ func (s *WorkspaceService) DeleteRoomAgent(ctx context.Context, id string) error
 	if err != nil {
 		return err
 	}
-	if !lock.TryLock() {
+	if !lock.TryAcquire(math.MaxInt64) {
 		return chatroom.ErrAgentBusy
 	}
-	defer lock.Unlock()
+	defer lock.Release(math.MaxInt64)
 	return s.turns.WithIdleAgents(ctx, []string{id}, func() error { return s.RoomStore.DeleteRoomAgent(ctx, id) })
 }
 func (s *WorkspaceService) PostMessage(ctx context.Context, id string, input PostMessageRequest) (chatroom.RoomMessage, error) {
-	lock, err := s.roomLifecycle(ctx, id)
-	if err != nil {
-		return chatroom.RoomMessage{}, err
-	}
-	lock.RLock()
-	defer lock.RUnlock()
 	return s.turns.PostMessage(ctx, id, input)
 }
 func (s *WorkspaceService) CancelRoom(ctx context.Context, id string) error {
@@ -140,8 +136,10 @@ func (s *WorkspaceService) NewSession(ctx context.Context, id string) (SessionRo
 	if err != nil {
 		return SessionRolloverResult{}, err
 	}
-	lock.RLock()
-	defer lock.RUnlock()
+	if err := lock.Acquire(ctx, 1); err != nil {
+		return SessionRolloverResult{}, err
+	}
+	defer lock.Release(1)
 	result, err := s.sessions.Start(ctx, id)
 	if err != nil {
 		return result, err
@@ -157,20 +155,5 @@ func (s *WorkspaceService) NewSession(ctx context.Context, id string) (SessionRo
 // Recover records interrupted turns after a daemon restart without advancing
 // session cursors or pretending an unfinished provider response completed.
 func (s *WorkspaceService) Recover(ctx context.Context) error {
-	projects, err := s.ListProjects(ctx)
-	if err != nil {
-		return err
-	}
-	for _, project := range projects {
-		rooms, err := s.ListRooms(ctx, project.ID)
-		if err != nil {
-			return err
-		}
-		for _, room := range rooms {
-			if err := s.recoverRoom(ctx, room.ID); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return s.turns.Recover(ctx)
 }

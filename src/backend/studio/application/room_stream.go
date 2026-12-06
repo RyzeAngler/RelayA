@@ -12,7 +12,7 @@ import (
 const streamFlushInterval = 75 * time.Millisecond
 const streamFlushBytes = 4096
 
-func (o *RoomOrchestrator) captureSession(job *roomJob, agent *chatroom.RoomAgent, event agentruntime.NormalizedStreamEvent) error {
+func (o *TurnRunner) captureSession(job *roomJob, agent *chatroom.RoomAgent, event agentruntime.NormalizedStreamEvent) error {
 	candidate := *agent
 	changed := false
 	if event.ProviderSessionID != "" {
@@ -34,50 +34,55 @@ func (o *RoomOrchestrator) captureSession(job *roomJob, agent *chatroom.RoomAgen
 	return nil
 }
 
-// startStreamFlusher owns one dormant timer per running turn. The first
-// buffered delta arms it; subsequent deltas do not postpone the deadline.
-func (o *RoomOrchestrator) startStreamFlusher(job *roomJob) func() error {
+type streamEdit struct {
+	apply  func() error
+	result chan error
+}
+
+// The stream owner serializes provider deltas, timer flushes and peer conflict
+// notices. After it stops, peer edits are obsolete and the runner owns the reply.
+func (job *roomJob) useStream(apply func() error) error {
+	edit := streamEdit{apply: apply, result: make(chan error, 1)}
+	select {
+	case job.streamEdits <- edit:
+		return <-edit.result
+	case <-job.streamDone:
+		return nil
+	}
+}
+func (o *TurnRunner) startStreamFlusher(job *roomJob) func() error {
 	timer := time.NewTimer(streamFlushInterval)
 	timer.Stop()
 	job.flushTimer = timer
+	job.streamEdits = make(chan streamEdit)
+	job.streamDone = make(chan struct{})
 	stop := make(chan struct{})
-	done := make(chan error, 1)
+	var failure error
 	go func() {
+		defer close(job.streamDone)
+		defer timer.Stop()
 		for {
 			select {
 			case <-stop:
-				done <- nil
 				return
-			case <-job.context.Done():
-				done <- nil
-				return
+			case edit := <-job.streamEdits:
+				edit.result <- edit.apply()
 			case <-timer.C:
-				job.mu.Lock()
-				var err error
 				if job.pendingText.Len() > 0 {
-					err = o.saveTextBatch(job, nil)
-				}
-				job.mu.Unlock()
-				if err != nil {
-					job.cancel() // interrupt a provider waiting for its next tool result
-					done <- err
-					return
+					if failure = o.saveTextBatch(job, nil); failure != nil {
+						job.cancel()
+						return
+					}
 				}
 			}
 		}
 	}()
-	// The driver and its stream callbacks have returned before the join.
-	// A flush already inside a store/publish must finish before finalization.
-	return func() error {
-		timer.Stop()
-		close(stop)
-		return <-done
-	}
+	return func() error { close(stop); <-job.streamDone; return failure }
 }
 
-// recordStream is called with job.mu held. Text uses builders and bounded batches;
+// recordStream runs on the stream owner. Text uses builders and bounded batches;
 // provider JSON is retained for nontext events rather than every output token.
-func (o *RoomOrchestrator) recordStream(job *roomJob, event agentruntime.NormalizedStreamEvent, files []string) error {
+func (o *TurnRunner) recordStream(job *roomJob, event agentruntime.NormalizedStreamEvent, files []string) error {
 	job.message.TouchedFiles = mergeStrings(job.message.TouchedFiles, files)
 	if event.Type == agentruntime.TextDelta {
 		firstPending := job.pendingText.Len() == 0
@@ -100,8 +105,8 @@ func (o *RoomOrchestrator) recordStream(job *roomJob, event agentruntime.Normali
 	return o.saveMessage(job.context, job, "stream.event", &event)
 }
 
-// saveTextBatch is called with job.mu held.
-func (o *RoomOrchestrator) saveTextBatch(job *roomJob, files []string) error {
+// saveTextBatch runs on the stream owner.
+func (o *TurnRunner) saveTextBatch(job *roomJob, files []string) error {
 	event := flushText(job)
 	event.TouchedFiles = files
 	job.lastFlush = o.config.Clock.Now()

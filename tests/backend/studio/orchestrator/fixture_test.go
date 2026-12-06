@@ -17,6 +17,7 @@ import (
 	"github.com/suxuan/suxuan/src/backend/studio/domain/agentruntime"
 	"github.com/suxuan/suxuan/src/backend/studio/domain/chatroom"
 	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/gitinspect"
+	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/sessionfiles"
 	repo "github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/sqlite"
 	connection "github.com/suxuan/suxuan/src/backend/studio/infrastructure/sqlite"
 )
@@ -89,9 +90,9 @@ type clock struct{}
 func (clock) Now() time.Time { return time.Now() }
 
 type fixture struct {
-	planContext *application.PlanContextComposer
-	plans       *repo.PlansRepository
-	o           *application.RoomOrchestrator
+	turnContext *application.TurnContextComposer
+	runs        *repo.RunsRepository
+	o           *application.RoomService
 	rooms       *repo.RoomsRepository
 	messages    *repo.MessagesRepository
 	projects    *repo.ProjectsRepository
@@ -149,7 +150,7 @@ func prepareDirectory(t *testing.T, obs application.TurnObserver, withGit bool, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	room, err := rooms.CreateRoom(ctx, chatroom.Room{ProjectID: project.ID, Title: "fixture", MaxHandoffHops: 2})
+	room, err := rooms.CreateRoom(ctx, chatroom.Room{ProjectID: project.ID, Title: "fixture"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,11 +175,15 @@ func prepareDirectory(t *testing.T, obs application.TurnObserver, withGit bool, 
 
 	events := new(eventLog)
 	gate := application.NewRoomAgentGate()
-	composer, err := application.NewPlanContextComposer(consensus, rollover)
+	composer, err := application.NewTurnContextComposer(consensus, rollover)
 	if err != nil {
 		t.Fatal(err)
 	}
-	orchestrator, err := application.NewRoomOrchestrator(application.RoomOrchestratorConfig{PlanContext: composer, WorkspaceLock: application.NewWorkspaceLock(), Projects: projects, Rooms: rooms, Messages: messages, Gate: gate, Drivers: registry, Git: gitinspect.New(), Events: events, Observer: obs, Clock: clock{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	runs, err := repo.NewRunsRepository(db, db, messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orchestrator, err := application.NewRoomService(application.RoomServiceConfig{Context: composer, Runs: runs, Files: sessionfiles.Store{}, WorkspaceLock: application.NewWorkspaceLock(), Projects: projects, Rooms: rooms, Messages: messages, Gate: gate, Drivers: registry, Git: gitinspect.New(), Events: events, Observer: obs, Clock: clock{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,11 +194,7 @@ func prepareDirectory(t *testing.T, obs application.TurnObserver, withGit bool, 
 			t.Error(err)
 		}
 	})
-	plans, err := repo.NewPlansRepository(db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &fixture{planContext: composer, plans: plans, o: orchestrator, rooms: rooms, messages: messages, projects: projects, events: events, room: room, project: project, agents: agents, root: root, dbPath: dbPath, gate: gate, consensus: consensus, rollover: rollover}
+	return &fixture{turnContext: composer, runs: runs, o: orchestrator, rooms: rooms, messages: messages, projects: projects, events: events, room: room, project: project, agents: agents, root: root, dbPath: dbPath, gate: gate, consensus: consensus, rollover: rollover}
 }
 func eventually(t *testing.T, condition func() bool) {
 	t.Helper()

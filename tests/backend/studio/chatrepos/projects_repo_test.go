@@ -49,7 +49,7 @@ func newFixture(t *testing.T) *fixture {
 	must(t, err)
 	f.project, err = f.projects.CreateProject(t.Context(), chatroom.Project{Name: "Project", RootPath: t.TempDir()})
 	must(t, err)
-	f.room, err = f.rooms.CreateRoom(t.Context(), chatroom.Room{ProjectID: f.project.ID, Title: "Room", MaxHandoffHops: 2})
+	f.room, err = f.rooms.CreateRoom(t.Context(), chatroom.Room{ProjectID: f.project.ID, Title: "Room"})
 	must(t, err)
 	f.agent, err = f.rooms.CreateRoomAgent(t.Context(), chatroom.RoomAgent{RoomID: f.room.ID, AgentType: agentruntime.Codex, DisplayName: "Codex"})
 	must(t, err)
@@ -133,7 +133,7 @@ func TestRoomsAndAgentsPersistIdentityAndContextState(t *testing.T) {
 	must(t, err)
 	rooms, err := f.rooms.ListRooms(t.Context(), f.project.ID)
 	must(t, err)
-	if len(agents) != 1 || len(rooms) != 1 || rooms[0].MaxHandoffHops != 2 {
+	if len(agents) != 1 || len(rooms) != 1 {
 		t.Fatalf("room/agents = %+v %+v", rooms, agents)
 	}
 	must(t, f.rooms.DeleteRoom(t.Context(), f.room.ID))

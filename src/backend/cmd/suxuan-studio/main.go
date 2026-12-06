@@ -6,7 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/clireleases"
 	"log/slog"
 	"net"
 	"os"
@@ -25,6 +24,7 @@ import (
 	"github.com/suxuan/suxuan/src/backend/studio/application"
 	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/inbound/localrpc"
 	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/inbound/restapi"
+	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/clireleases"
 	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/outbound/gitinspect"
 	"github.com/suxuan/suxuan/src/backend/studio/infrastructure/sqlite"
 )
@@ -69,6 +69,7 @@ func main() {
 		}
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	slog.SetDefault(logger)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, cfg, logger); err != nil {
@@ -91,16 +92,16 @@ func run(ctx context.Context, cfg config, logger *slog.Logger) (err error) {
 		return fmt.Errorf("open Studio control store: %w", err)
 	}
 	defer func() { err = errors.Join(err, release()) }()
-	db, err := sqlite.Open(ctx, cfg.dbPath)
+	db, err := sqlite.OpenPools(ctx, cfg.dbPath)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
-	health, err := application.NewHealthService(db)
+	health, err := application.NewHealthService(db.ReaderDB)
 	if err != nil {
 		return err
 	}
-	services, err := buildRuntime(ctx, db, logger, cfg)
+	services, err := buildRuntime(ctx, db.WriterDB, db.ReaderDB, logger, cfg)
 	if err != nil {
 		return err
 	}
@@ -116,7 +117,7 @@ func run(ctx context.Context, cfg config, logger *slog.Logger) (err error) {
 	rest, err := restapi.New(restapi.Config{
 		Address: cfg.httpAddress, Token: cfg.apiToken,
 		AllowedOrigin: cfg.allowedOrigin, Logger: logger,
-	}, health, restapi.Runtime{Interactions: &services.turns.Interactions, Memory: services.memory, Releases: clireleases.NewChecker(), Catalog: services.registry, Models: services.registry, Terminals: services.terminals, Services: services.supervisor, Events: services.events, Workspace: services.workspace, Usage: services.usage, Diffs: gitinspect.New(), Planning: services.planning, Scheduler: services.scheduler})
+	}, health, restapi.Runtime{Interactions: &services.turns.Interactions, Memory: services.memory, Releases: clireleases.NewChecker(), Catalog: services.registry, Models: services.registry, Terminals: services.terminals, Services: services.supervisor, Events: services.events, Workspace: services.workspace, Usage: services.usage, Diffs: gitinspect.New(), Runs: services.turns})
 	if err != nil {
 		return err
 	}

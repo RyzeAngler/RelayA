@@ -16,15 +16,18 @@ import (
 )
 
 //go:embed schema.sql
-var schema string
+var preMemoryEditingSchema string
 
-//go:embed session_files.sql
-var sessionFilesSchema string
+//go:embed session_content.sql
+var sessionContentSchema string
+
+var schema = preMemoryEditingSchema + sessionContentSchema
 
 // ErrIncompatibleSchema rejects databases without a supported schema.
 var ErrIncompatibleSchema = errors.New("incompatible studio sqlite schema")
 
-// Open initializes an empty file or validates an existing current schema.
+// Open initializes an empty file, upgrades a recognized release, or validates
+// the existing current schema.
 // Connection pragmas are encoded in the DSN so replacement connections also
 // enforce foreign keys. File-backed storage is required for WAL durability.
 func Open(ctx context.Context, path string) (_ *sql.DB, err error) {
@@ -43,12 +46,21 @@ func Open(ctx context.Context, path string) (_ *sql.DB, err error) {
 	if info, statErr := os.Stat(absolute); statErr == nil && info.Size() > 0 {
 		// Closing even an idle writable SQLite connection can checkpoint an
 		// abandoned WAL. Check the contract before opening one on existing data.
-		if err := validateExistingFile(ctx, u); err != nil {
+		state, err := inspectExistingFile(ctx, u)
+		if err != nil {
 			return nil, err
+		}
+		if state == schemaLegacy || state == schemaBeforeMemoryEditing {
+			if err := upgradeStudio(ctx, u, absolute); err != nil {
+				return nil, err
+			}
 		}
 	} else if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
 		return nil, fmt.Errorf("inspect studio database file: %w", statErr)
 	}
+	query.Set("_txlock", "immediate")
+	query.Add("_pragma", "synchronous(NORMAL)")
+	u.RawQuery = query.Encode()
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
 		return nil, fmt.Errorf("open studio sqlite: %w", err)
@@ -65,42 +77,69 @@ func Open(ctx context.Context, path string) (_ *sql.DB, err error) {
 	return db, nil
 }
 
-func validateExistingFile(ctx context.Context, uri url.URL) (err error) {
+type schemaState int
+
+const (
+	schemaEmpty schemaState = iota
+	schemaCurrent
+	schemaLegacy
+	schemaBeforeMemoryEditing
+)
+
+func inspectExistingFile(ctx context.Context, uri url.URL) (_ schemaState, err error) {
 	query := uri.Query()
 	query.Set("mode", "ro")
 	uri.RawQuery = query.Encode()
 	db, err := sql.Open("sqlite", uri.String())
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
-	_, err = inspectSchema(ctx, db)
-	if errors.Is(err, errSessionMigration) {
-		return nil
-	}
-	return err
-}
-
-func inspectSchema(ctx context.Context, db *sql.DB) (empty bool, err error) {
 	objects, err := schemaObjects(ctx, db)
 	if err != nil {
-		return false, fmt.Errorf("inspect studio schema: %w", err)
+		return 0, fmt.Errorf("inspect existing studio database: %w", err)
 	}
+	return identifySchema(ctx, objects)
+}
+
+func identifySchema(ctx context.Context, objects map[string]string) (schemaState, error) {
 	if len(objects) == 0 {
-		return true, nil
+		return schemaEmpty, nil
 	}
-	err = validateSchema(ctx, objects)
-	return false, err
+	if err := validateSchema(ctx, objects); err == nil {
+		return schemaCurrent, nil
+	} else if !errors.Is(err, ErrIncompatibleSchema) {
+		return 0, err
+	}
+	matches, err := matchesSchema(ctx, objects, preMemoryEditingSchema)
+	if err != nil {
+		return 0, err
+	}
+	if matches {
+		return schemaBeforeMemoryEditing, nil
+	}
+	matches, err = matchesLegacyStudioSchema(ctx, objects)
+	if err != nil {
+		return 0, err
+	}
+	if matches {
+		return schemaLegacy, nil
+	}
+	return 0, ErrIncompatibleSchema
 }
 
 func initialize(ctx context.Context, db *sql.DB) error {
 	if err := checkIntegrity(ctx, db); err != nil {
 		return err
 	}
-	empty, err := inspectSchema(ctx, db)
-	migrate := errors.Is(err, errSessionMigration)
-	if err != nil && !migrate {
-		return err
+	objects, err := schemaObjects(ctx, db)
+	if err != nil {
+		return fmt.Errorf("inspect studio schema: %w", err)
+	}
+	if len(objects) > 0 {
+		if err := validateSchema(ctx, objects); err != nil {
+			return err
+		}
 	}
 	var journal string
 	if err := db.QueryRowContext(ctx, "PRAGMA journal_mode = WAL").Scan(&journal); err != nil {
@@ -109,11 +148,8 @@ func initialize(ctx context.Context, db *sql.DB) error {
 	if journal != "wal" {
 		return fmt.Errorf("studio WAL mode unavailable: %s", journal)
 	}
-	if empty {
-		return applySchema(ctx, db, schema+sessionFilesSchema)
-	}
-	if migrate {
-		return applySchema(ctx, db, sessionFilesSchema)
+	if len(objects) == 0 {
+		return applySchema(ctx, db, schema)
 	}
 	return nil
 }
@@ -143,11 +179,10 @@ func applySchema(ctx context.Context, db *sql.DB, ddl string) (err error) {
 		}
 	}()
 	// Journal mode is selected before the transaction, not inside schema DDL.
-	ddl = strings.ReplaceAll(ddl, "PRAGMA journal_mode = WAL;", "")
-	if _, err = tx.ExecContext(ctx, ddl); err != nil {
-		return fmt.Errorf("create studio schema: %w", err)
+	if err = createTables(ctx, tx, ddl); err != nil {
+		return err
 	}
-	if err = backfillMemberDirectories(ctx, tx); err != nil {
+	if err = setSchemaVersion(ctx, tx); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
@@ -155,3 +190,45 @@ func applySchema(ctx context.Context, db *sql.DB, ddl string) (err error) {
 	}
 	return nil
 }
+
+func createTables(ctx context.Context, tx *sql.Tx, ddl string) error {
+	ddl = strings.ReplaceAll(ddl, "PRAGMA journal_mode = WAL;", "")
+	if _, err := tx.ExecContext(ctx, ddl); err != nil {
+		return fmt.Errorf("create studio schema: %w", err)
+	}
+	return nil
+}
+
+// Pools separates serialized immediate write transactions from concurrent WAL snapshots.
+type Pools struct {
+	WriterDB *sql.DB
+	ReaderDB *sql.DB
+}
+
+func OpenPools(ctx context.Context, path string) (*Pools, error) {
+	writer, err := Open(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, errors.Join(err, writer.Close())
+	}
+	u := url.URL{Scheme: "file", Path: filepath.ToSlash(absolute)}
+	query := u.Query()
+	query.Set("mode", "ro")
+	query.Add("_pragma", "foreign_keys(1)")
+	query.Add("_pragma", "busy_timeout(5000)")
+	u.RawQuery = query.Encode()
+	reader, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return nil, errors.Join(err, writer.Close())
+	}
+	reader.SetMaxOpenConns(8)
+	if err = reader.PingContext(ctx); err != nil {
+		return nil, errors.Join(err, reader.Close(), writer.Close())
+	}
+	return &Pools{WriterDB: writer, ReaderDB: reader}, nil
+}
+
+func (p *Pools) Close() error { return errors.Join(p.ReaderDB.Close(), p.WriterDB.Close()) }
